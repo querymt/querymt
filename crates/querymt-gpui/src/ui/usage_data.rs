@@ -7,7 +7,7 @@
 //! can carry file paths and agent commands).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -71,8 +71,8 @@ impl QmtApp {
             .id("usage-data-info")
             .debug_selector(|| "usage-data-info".into())
             .flex_none()
-            .p(px(3.))
-            .rounded(px(6.))
+            .p(kit::rpx(3.))
+            .rounded(kit::rpx(6.))
             .cursor_pointer()
             .when(!in_setup, |el| {
                 el.on_click(cx.listener(|this, _, _, cx| {
@@ -103,7 +103,7 @@ impl QmtApp {
                     .px_1()
                     .children(SHARED.map(|(title, text)| {
                         v_flex()
-                            .gap(px(2.))
+                            .gap(kit::rpx(2.))
                             .child(
                                 div()
                                     .text_size(kit::rpx(12.5))

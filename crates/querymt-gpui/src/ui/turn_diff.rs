@@ -23,6 +23,8 @@ use crate::theme::Palette;
 /// Narrowest panel, and the room always left for the chat.
 pub(super) const MIN_W: f32 = 320.;
 const MIN_CHAT_W: f32 = 380.;
+/// With less than this left for the chat, the diff takes the whole page.
+pub(super) const LEAST_CHAT_W: f32 = 300.;
 /// Share of the page the panel takes until the user drags it.
 const DEFAULT_SHARE: f32 = 0.44;
 /// Height of the panel's top bar (file count, fold all, close).
@@ -68,7 +70,7 @@ pub(super) fn separator(id: &'static str, dragging: bool, p: &Palette) -> Statef
         .group(id)
         .debug_selector(move || id.into())
         .flex_none()
-        .w(px(SEPARATOR_W))
+        .w(kit::rpx(SEPARATOR_W))
         .h_full()
         .flex()
         .justify_center()
@@ -136,10 +138,15 @@ impl SessionPane {
         self.store.read(cx).prefs().diff_layout.unwrap_or_default()
     }
 
-    /// Panel width: dragged, remembered, or the default share, clamped so
-    /// the chat keeps its room.
+    /// Width of the chat and the panel together, in design pixels.
+    fn page_width(&self, window: &Window, cx: &App) -> f32 {
+        f32::from(window.viewport_size().width - self.reserved_w) / kit::rem_scale(cx)
+    }
+
+    /// Panel width in design pixels ([`kit::rpx`]): dragged, remembered, or
+    /// the default share, clamped so the chat keeps its room.
     fn turn_diff_width(&self, window: &Window, cx: &App) -> f32 {
-        let page = f32::from(window.viewport_size().width - self.reserved_w);
+        let page = self.page_width(window, cx);
         let default = (page * DEFAULT_SHARE).min(CHAT_MAX);
         let max = (page - MIN_CHAT_W - SEPARATOR_W).max(MIN_W);
         self.items
@@ -214,6 +221,11 @@ impl SessionPane {
         self.sync_turn_diff(range, cx);
         let p = self.palette(cx);
         let width = self.turn_diff_width(window, cx);
+        let page = self.page_width(window, cx);
+        if page < LEAST_CHAT_W + SEPARATOR_W + MIN_W {
+            // No room for both: the diff has the page until it is closed.
+            return self.turn_diff_panel(page, &p, cx).into_any_element();
+        }
         let dragging = self.items.turn_diff.drag.is_some();
         h_flex()
             .size_full()
@@ -246,7 +258,8 @@ impl SessionPane {
                         return;
                     };
                     // Dragging left widens the panel.
-                    let wanted = start + f32::from(x - ev.event.position.x);
+                    let moved = f32::from(x - ev.event.position.x) / kit::rem_scale(cx);
+                    let wanted = start + moved;
                     this.items.turn_diff.live_width = Some(wanted);
                     let clamped = this.turn_diff_width(window, cx);
                     this.items.turn_diff.live_width = Some(clamped);
@@ -275,7 +288,7 @@ impl SessionPane {
                 .id("turn-diff-body")
                 .debug_selector(|| "turn-diff-body".into())
                 .size_full()
-                .child(super::diff_view::PinRem::new(
+                .child(
                     diff.element(
                         p,
                         kit::mono_family(cx),
@@ -284,7 +297,7 @@ impl SessionPane {
                         false,
                     )
                     .size_full(),
-                ))
+                )
                 .into_any_element(),
             None => div()
                 .id("turn-diff-body")
@@ -298,7 +311,7 @@ impl SessionPane {
         };
         div()
             .flex_none()
-            .w(px(width))
+            .w(kit::rpx(width))
             .h_full()
             .pr_1p5()
             .pb_3()
@@ -307,7 +320,7 @@ impl SessionPane {
                     .id("turn-diff-panel")
                     .relative()
                     .size_full()
-                    .rounded(px(12.))
+                    .rounded(kit::rpx(12.))
                     .bg(p.surface)
                     .overflow_hidden()
                     .child(header)
@@ -337,7 +350,7 @@ impl SessionPane {
         let layout = self.diff_layout(cx);
         h_flex()
             .flex_none()
-            .h(px(HEADER_H))
+            .h(kit::rpx(HEADER_H))
             .pl_3()
             .pr_1p5()
             .gap_2()

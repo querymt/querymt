@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -102,7 +102,7 @@ pub(super) fn no_machines(p: &Palette) -> AnyElement {
 
 pub fn panel(p: &Palette) -> Div {
     v_flex()
-        .rounded(px(14.))
+        .rounded(kit::rpx(14.))
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
@@ -123,7 +123,7 @@ fn connection_details(mesh: Option<&crate::store::MeshStatus>, p: &Palette, cx: 
         .flex_wrap()
         .gap_x_4()
         .gap_y_1()
-        .px(px(14.4))
+        .px(kit::rpx(14.4))
         .pb_3()
         .text_xs()
         .text_color(p.muted)
@@ -160,7 +160,7 @@ fn connection_details(mesh: Option<&crate::store::MeshStatus>, p: &Palette, cx: 
                     h_flex()
                         .debug_selector(|| format!("relay-{host}-{state}"))
                         .gap_1p5()
-                        .child(kit::dot(if ok { p.success } else { p.warn }).size(px(6.)))
+                        .child(kit::dot(if ok { p.success } else { p.warn }).size(kit::rpx(6.)))
                         .child(div().font_semibold().text_color(p.muted).child("Relay"))
                         .child(div().font_family(mono.clone()).child(host.to_owned()))
                         .child(state)
@@ -351,7 +351,7 @@ impl QmtApp {
                 .gap_2()
                 .px_3()
                 .py_2()
-                .rounded(px(10.))
+                .rounded(kit::rpx(10.))
                 .bg(p.danger.opacity(0.1))
                 .text_sm()
                 .child(kit::icon(IconName::CircleAlert, 15., p.danger))
@@ -465,7 +465,7 @@ impl QmtApp {
                 });
                 h_flex()
                     .gap_2()
-                    .px(px(14.4))
+                    .px(kit::rpx(14.4))
                     .py_1p5()
                     .border_t_1()
                     .border_color(divider)
@@ -531,7 +531,7 @@ impl QmtApp {
                     .debug_selector(|| "mesh-details-toggle".into())
                     .cursor_pointer()
                     .gap_1()
-                    .px(px(14.4))
+                    .px(kit::rpx(14.4))
                     .py_2()
                     .border_t_1()
                     .border_color(divider)
@@ -904,7 +904,7 @@ impl QmtApp {
         };
         let card = self
             .modal_card(&p)
-            .w(px(440.))
+            .w(kit::rpx(440.))
             .child(div().text_lg().font_semibold().child(title))
             .child(div().text_sm().text_color(p.muted).child(detail))
             .when_some(forget, |card, checked| {

@@ -29,6 +29,8 @@ pub(crate) mod model_picker;
 mod nav;
 mod preview;
 mod profile_select;
+#[cfg(test)]
+pub(crate) mod scale_tests;
 pub(crate) mod segment_bar;
 mod selectable;
 mod session_pane;
@@ -42,6 +44,7 @@ mod sidebar;
 mod slash;
 mod smooth_scroll;
 mod start;
+mod switch;
 #[cfg(test)]
 pub(crate) mod test_window;
 mod text_menu;
@@ -68,6 +71,15 @@ use settings::SettingsTab;
 
 gpui_kit::actions!(querymt, [ToggleSidebar]);
 pub use keys::bind_keys;
+pub(crate) use text_settings::on_size_keys;
+#[cfg(test)]
+pub(crate) fn open_mcp_dialog_for_test(
+    store: Entity<AgentsStore>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    mcp_servers::open_add_dialog(store, None, window, cx);
+}
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use session_pane::{SessionPane, SessionPaneEvent};
 #[cfg(not(target_family = "wasm"))]
@@ -344,6 +356,8 @@ impl QmtApp {
                     }
                 }
                 this.open_pending_session(cx);
+                // The size keys of the quick panel or a dialog.
+                this.sync_size_inputs(window, cx);
                 if this.page == Page::Automations {
                     this.load_automations(false, cx);
                 }
@@ -798,12 +812,12 @@ impl QmtApp {
                 .id("agents-attention")
                 .debug_selector(|| "agents-attention".into())
                 .flex_none()
-                .size(px(7.))
+                .size(kit::rpx(7.))
                 .rounded_full()
                 .bg(p.warn)
                 .tooltip(move |window, cx| kit::wrap_tip(t.clone()).build(window, cx))
         };
-        if store.prefs().sidebar_collapsed {
+        if self.side.folded {
             let badge = match page {
                 Page::Inbox => Some((store.pending_request_count(), p.accent)),
                 Page::Agents => Some((store.connected_ids().len(), p.success)),
@@ -813,16 +827,16 @@ impl QmtApp {
             .map(|(count, color)| {
                 div()
                     .absolute()
-                    .top(px(-3.))
-                    .right(px(-3.))
-                    .min_w(px(18.))
-                    .h(px(18.))
-                    .px(px(3.))
+                    .top(kit::rpx(-3.))
+                    .right(kit::rpx(-3.))
+                    .min_w(kit::rpx(18.))
+                    .h(kit::rpx(18.))
+                    .px(kit::rpx(3.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .border_2()
+                    .border(kit::rpx(2.))
                     .border_color(p.bg)
                     .bg(color)
                     .text_size(kit::rpx(10.))
@@ -850,9 +864,9 @@ impl QmtApp {
                     el.child(
                         div()
                             .absolute()
-                            .bottom(px(1.))
-                            .right(px(1.))
-                            .p(px(1.5))
+                            .bottom(kit::rpx(1.))
+                            .right(kit::rpx(1.))
+                            .p(kit::rpx(1.5))
                             .rounded_full()
                             .bg(p.bg)
                             .child(trouble_dot(t)),
@@ -868,8 +882,8 @@ impl QmtApp {
             .id(label)
             .gap_2p5()
             .px_2()
-            .h(px(32.))
-            .rounded(px(8.))
+            .h(kit::rpx(32.))
+            .rounded(kit::rpx(8.))
             .cursor_pointer()
             .text_sm()
             .text_color(if active { p.text } else { p.muted })
@@ -919,7 +933,7 @@ impl QmtApp {
         let separator = || {
             div()
                 .flex_none()
-                .w(px(28.))
+                .w(kit::rpx(28.))
                 .py_0p5()
                 .child(kit::divider(&p))
         };
@@ -927,13 +941,16 @@ impl QmtApp {
         // card, no borders; tiles are ghost buttons that only fill on hover.
         div()
             .flex_none()
-            .w(px(RAIL_W))
+            .w(kit::rpx(RAIL_W))
             .h_full()
             .pl_2()
             .pb_2()
             .child(
                 v_flex()
+                    .id("rail")
                     .size_full()
+                    // Its items keep their size: a short window scrolls them.
+                    .overflow_y_scroll()
                     .items_center()
                     .pt_1()
                     .gap_1p5()
@@ -981,7 +998,14 @@ impl QmtApp {
                         cx,
                     ))
                     .child(separator())
-                    .child(div().flex_1().min_h_0().w_full().flex().child(tiles))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(kit::rpx(kit::RAIL_TILE))
+                            .w_full()
+                            .flex()
+                            .child(tiles),
+                    )
                     .child(separator())
                     .children(update_item)
                     .child(self.nav_item(
@@ -992,7 +1016,10 @@ impl QmtApp {
                         &p,
                         cx,
                     ))
-                    .child(self.collapse_button(true, cx)),
+                    // Folded for want of room, it cannot be expanded.
+                    .when(self.store.read(cx).prefs().sidebar_collapsed, |el| {
+                        el.child(self.collapse_button(true, cx))
+                    }),
             )
             .into_any_element()
     }
@@ -1000,18 +1027,18 @@ impl QmtApp {
     /// Width the sidebar (or the collapsed rail) takes from the window's left
     /// edge, including the hairline after the full sidebar.
     pub(super) fn sidebar_width(&self, cx: &App) -> Pixels {
-        if self.store.read(cx).prefs().sidebar_collapsed {
-            px(RAIL_W)
+        if self.side.folded {
+            kit::ui_px(cx, RAIL_W)
         } else {
-            px(self.side.width + 1.)
+            kit::ui_px(cx, self.side.width) + px(1.)
         }
     }
 
     fn render_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // The right-click menu floats over everything; it lives here so it
         // shows on every page.
-        let menu = self.render_side_menu(cx);
-        let bar = if self.store.read(cx).prefs().sidebar_collapsed {
+        let menu = self.render_side_menu(window, cx);
+        let bar = if self.side.folded {
             self.render_sidebar_rail(window, cx)
         } else {
             self.render_sidebar_full(window, cx)
@@ -1073,9 +1100,12 @@ impl QmtApp {
             .items_stretch()
             .child(
                 v_flex()
-                    .w(px(self.side.width))
+                    .id("sidebar")
+                    .w(kit::rpx(self.side.width))
                     .h_full()
-                    .pl(px(9.))
+                    // As the rail.
+                    .overflow_y_scroll()
+                    .pl(kit::rpx(9.))
                     .pr_2()
                     .pb_2()
                     .gap_0p5()
@@ -1145,7 +1175,7 @@ impl QmtApp {
                     ))
                     .child(div().pt_3().child(hairline()))
                     .children(open_header)
-                    .child(sessions_list)
+                    .child(v_flex().flex_1().min_h(kit::rpx(60.)).child(sessions_list))
                     .child(div().pt_1().pb_1().child(hairline()))
                     .children(update_item)
                     .child(
@@ -1277,6 +1307,7 @@ impl Render for QmtApp {
             self.side.drop_target = None;
         }
         self.sync_sidebar_width(window, cx);
+        self.text.page.keep(window.rem_size());
         let body = match self.page {
             Page::Start => self.render_start(cx).into_any_element(),
             Page::Sessions => self.render_sessions(cx).into_any_element(),
@@ -1438,6 +1469,7 @@ impl Render for QmtApp {
                                 .min_w_0()
                                 .h_full()
                                 .overflow_y_scroll()
+                                .track_scroll(&self.text.page.scroll)
                                 .child(body)
                         },
                     )),

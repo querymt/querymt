@@ -3,7 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -294,7 +294,7 @@ pub(super) fn editing_card(
         v_flex()
             .gap_1()
             .child(div().text_sm().font_medium().child("Invite link"))
-            .child(Input::new(input)),
+            .child(kit::input(input)),
     )
     .children(preview_view(v, p))
     .children(
@@ -433,7 +433,7 @@ fn ready_preview(
         .debug_selector(|| "join-preview".into())
         .gap_2()
         .p_3()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(surface)
         .child(
             h_flex()
@@ -483,7 +483,7 @@ fn pending_link_box(
     v_flex()
         .gap_2()
         .p_3()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(surface)
         .debug_selector(|| "join-pending-link".into())
         .child(

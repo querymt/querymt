@@ -29,17 +29,19 @@ impl QmtApp {
         let mono = kit::mono_family(cx);
         shown
             .iter()
-            .map(|&m| {
+            .enumerate()
+            .map(|(ix, &m)| {
                 let on = all || picked.iter().any(|x| x == m);
                 let model = SharedString::from(m.to_owned());
                 let (t_peer, t_pid, t_model) = (peer_id.clone(), pid.clone(), model.clone());
                 h_flex()
                     .id(kit::keyed("share-model", format!("{peer_id}/{pid}/{m}")))
                     .test_support()
+                    .debug_selector(move || format!("share-model-{ix}"))
                     .gap_2p5()
                     .px_3()
                     .py_1p5()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .when(!all, |el| {
                         el.cursor_pointer()
                             .hover(move |s| s.bg(hover))
@@ -152,12 +154,13 @@ impl QmtApp {
             .gap_3()
             .px_3()
             .py_2()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .bg(p.card)
             .cursor_pointer()
             .child(
                 v_flex()
                     .flex_1()
+                    .min_w_0()
                     .child(div().text_sm().font_medium().child("All models"))
                     .child(subtle_text(&p).child(format!(
                         "Every one of the {count}, and any {pid} adds later."
@@ -185,24 +188,28 @@ impl QmtApp {
             format!("{} of {count} models", picked.len())
         };
         let search = h_flex()
+            .debug_selector(|| "share-models-search".into())
             .pl_2p5()
             .pr_1()
-            .h(px(34.))
-            .rounded(px(10.))
+            .h(kit::rpx(34.))
+            .rounded(kit::rpx(10.))
             .bg(p.card)
             .border_1()
             .border_color(p.border)
             .child(kit::icon(IconName::Search, 15., p.dim))
             .child(
-                Input::new(&self.mesh.sharing.models_query)
+                kit::input(&self.mesh.sharing.models_query)
                     .appearance(false)
                     .flex_1(),
             );
         let card = v_flex()
             .id("share-models-card")
-            .w(px(520.))
-            .max_h(px(600.))
-            .rounded(px(16.))
+            .debug_selector(|| "share-models-card".into())
+            .w(kit::rpx(520.))
+            .max_w_full()
+            .max_h(kit::rpx(600.))
+            .min_h_0()
+            .rounded(kit::rpx(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -217,40 +224,53 @@ impl QmtApp {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .child(div().font_semibold().child(format!("{pid} models for {peer_name}")))
                             .child(div().text_xs().text_color(p.dim).child(
                                 "Which models the peer may use. Limits are set on the provider row.",
                             )),
                     )
                     .child(
-                        kit::icon_button("share-models-close", IconName::X, "Close")
-                            .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "share-models-close".into())
+                            .child(
+                                kit::icon_button("share-models-close", IconName::X, "Close")
+                                    .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                            ),
                     ),
             )
             .child(v_flex().px_4().gap_2().child(all_row).child(search))
             .child(
                 v_flex()
                     .id("share-models-list")
+                    .debug_selector(|| "share-models-list".into())
                     .flex_1()
-                    .min_h(px(220.))
+                    .min_h_0()
                     .overflow_y_scroll()
-                    .px_2()
-                    .py_2()
-                    .children(rows)
-                    .when(shown.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .p_6()
-                                .text_sm()
-                                .text_color(p.dim)
-                                .text_center()
-                                .child(if count == 0 {
-                                    "This provider lists no models right now."
-                                } else {
-                                    "No models match your search."
-                                }),
-                        )
-                    })
+                    .child(
+                        // A short list keeps this height where there is room.
+                        v_flex()
+                            .flex_none()
+                            .min_h(kit::rpx(220.))
+                            .px_2()
+                            .py_2()
+                            .children(rows)
+                            .when(shown.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .p_6()
+                                        .text_sm()
+                                        .text_color(p.dim)
+                                        .text_center()
+                                        .child(if count == 0 {
+                                            "This provider lists no models right now."
+                                        } else {
+                                            "No models match your search."
+                                        }),
+                                )
+                            }),
+                    )
                     .map(|el| self.smooth_scroll.region("share-models-list", el)),
             )
             .child(
@@ -263,6 +283,7 @@ impl QmtApp {
                     .child(subtle_text(&p).flex_1().child(footer_text))
                     .child(
                         kit::flat_btn("share-models-done", true, true, &p)
+                            .debug_selector(|| "share-models-done".into())
                             .child("Done")
                             .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
                     ),
@@ -282,7 +303,13 @@ impl QmtApp {
                 .items_center()
                 .justify_center()
                 .on_click(cx.listener(move |this, _, _, cx| close(this, cx)))
-                .child(card)
+                .child(
+                    // Inside a window smaller than it, where the list gives way.
+                    v_flex()
+                        .max_w(relative(0.96))
+                        .max_h(relative(0.96))
+                        .child(card),
+                )
                 .into_any_element(),
         )
     }

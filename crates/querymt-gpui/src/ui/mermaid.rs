@@ -237,14 +237,14 @@ const WHEEL_ZOOM_PER_LINE: f32 = 1.1;
 pub(crate) const BUTTON_STEP: f32 = 1.25;
 
 /// Uniform scale of a scene `scene_w` by `scene_h` in `avail_w`: down to fit
-/// the width and the [`MAX_H`] height, never up.
-pub(crate) fn fit_scale(scene_w: f64, scene_h: f64, avail_w: f64) -> f64 {
+/// the width and the height `max_h` ([`MAX_H`] at the normal rem), never up.
+pub(crate) fn fit_scale(scene_w: f64, scene_h: f64, avail_w: f64, max_h: f64) -> f64 {
     let mut scale: f64 = 1.0;
     if scene_w > 0.0 && avail_w.is_finite() && avail_w < scene_w {
         scale = scale.min((avail_w / scene_w).max(0.0));
     }
-    if scene_h > MAX_H {
-        scale = scale.min(MAX_H / scene_h);
+    if scene_h > max_h {
+        scale = scale.min(max_h / scene_h);
     }
     scale
 }
@@ -502,6 +502,7 @@ impl Element for DiagramElement {
         _: &mut App,
     ) -> (LayoutId, ()) {
         let (w, h) = (self.scene.width, self.scene.height);
+        let max_h = MAX_H * f64::from(f32::from(window.rem_size())) / BASE_REM;
         let layout = window.request_measured_layout(
             Style {
                 // Shrinks with the column; a diagram is never stretched. A
@@ -520,7 +521,7 @@ impl Element for DiagramElement {
                     AvailableSpace::MinContent => Some(0.0),
                     AvailableSpace::MaxContent => None,
                 });
-                let scale = fit_scale(w, h, avail.unwrap_or(f64::INFINITY));
+                let scale = fit_scale(w, h, avail.unwrap_or(f64::INFINITY), max_h);
                 size(px((w * scale) as f32), px((h * scale) as f32))
             },
         );
@@ -879,7 +880,7 @@ mod tests {
         let size = column(cx, handle);
         assert!(near(size.height, h), "{:?} vs {h}", size.height);
         assert_eq!(
-            fit_scale(f64::from(w), f64::from(h), f64::from(w) * 3.),
+            fit_scale(f64::from(w), f64::from(h), f64::from(w) * 3., MAX_H),
             1.0
         );
     }
@@ -888,13 +889,13 @@ mod tests {
     /// 40%; width still limits a wide one.
     #[test]
     fn fit_is_limited_by_width_and_by_the_height_cap() {
-        assert_eq!(fit_scale(300., 1200., 600.), 0.4);
-        assert_eq!(fit_scale(300., 100., 600.), 1.0);
-        assert_eq!(fit_scale(1200., 200., 600.), 0.5);
+        assert_eq!(fit_scale(300., 1200., 600., MAX_H), 0.4);
+        assert_eq!(fit_scale(300., 100., 600., MAX_H), 1.0);
+        assert_eq!(fit_scale(1200., 200., 600., MAX_H), 0.5);
         // Both: the smaller scale wins.
-        assert_eq!(fit_scale(1200., 2400., 600.), 0.2);
-        assert_eq!(fit_scale(1200., 960., 1200.), 0.5);
-        assert_eq!(fit_scale(0., 0., 600.), 1.0);
+        assert_eq!(fit_scale(1200., 2400., 600., MAX_H), 0.2);
+        assert_eq!(fit_scale(1200., 960., 1200., MAX_H), 0.5);
+        assert_eq!(fit_scale(0., 0., 600., MAX_H), 1.0);
     }
 
     const AREA: (f32, f32) = (400., 300.);

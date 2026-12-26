@@ -267,7 +267,7 @@ impl QmtApp {
                     h_flex()
                         .gap_3()
                         .px_4()
-                        .py(px(10.))
+                        .py(kit::rpx(10.))
                         .when(ix > 0, |el| el.border_t_1().border_color(kit::subtle(p).0))
                         .child(kit::dot(tone))
                         .child(
@@ -327,16 +327,19 @@ impl QmtApp {
         }
         let readiness = self.store.read(cx).readiness();
 
-        let progress = h_flex().justify_center().flex_wrap().gap(px(3.)).children(
-            steps.iter().copied().enumerate().map(|(ix, s)| {
+        let progress = h_flex()
+            .justify_center()
+            .flex_wrap()
+            .gap(kit::rpx(3.))
+            .children(steps.iter().copied().enumerate().map(|(ix, s)| {
                 let (done, current, reachable) = (s < step, s == step, s <= self.setup.visited);
                 let hover = kit::flat_fill(&p).1;
                 h_flex()
                     .id(("setup-step", ix))
-                    .gap(px(6.))
-                    .px(px(9.))
-                    .py(px(5.))
-                    .rounded(px(8.))
+                    .gap(kit::rpx(6.))
+                    .px(kit::rpx(9.))
+                    .py(kit::rpx(5.))
+                    .rounded(kit::rpx(8.))
                     .text_size(kit::rpx(12.5))
                     .text_color(if current {
                         p.text
@@ -353,7 +356,7 @@ impl QmtApp {
                     })
                     .child(
                         div()
-                            .w(px(16.))
+                            .w(kit::rpx(16.))
                             .flex()
                             .justify_center()
                             .text_size(kit::rpx(11.5))
@@ -364,8 +367,7 @@ impl QmtApp {
                             }),
                     )
                     .child(s.label())
-            }),
-        );
+            }));
 
         // The card's children (see the layout note below).
         let body: Vec<AnyElement> = match step {
@@ -497,8 +499,8 @@ impl QmtApp {
             .track_scroll(&self.setup.card_scroll)
             .px_6()
             .pt_5()
-            .pb(px(22.))
-            .rounded(px(14.))
+            .pb(kit::rpx(22.))
+            .rounded(kit::rpx(14.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -512,7 +514,7 @@ impl QmtApp {
             .py_10()
             .child(
                 v_flex()
-                    .w(px(SETUP_W))
+                    .w(kit::rpx(SETUP_W))
                     .max_w_full()
                     .max_h_full()
                     .min_h_0()
@@ -556,7 +558,7 @@ impl QmtApp {
             h_flex()
                 .gap_2()
                 .text_color(color)
-                .child(div().w(px(14.)).flex().justify_center().child(mark))
+                .child(div().w(kit::rpx(14.)).flex().justify_center().child(mark))
                 .child(text)
         });
         let hero = v_flex()
@@ -665,7 +667,7 @@ impl QmtApp {
                             .gap_2()
                             .px_3()
                             .py_2()
-                            .rounded(px(10.))
+                            .rounded(kit::rpx(10.))
                             .bg(p.success.opacity(0.1))
                             .text_sm()
                             .child(kit::icon(IconName::CircleCheck, 15., p.success))
@@ -754,8 +756,8 @@ impl QmtApp {
                 v_flex()
                     .debug_selector(|| "setup-model-list-frame".into())
                     .flex_shrink(1.)
-                    .h(px(MODEL_LIST_H))
-                    .min_h(px(MODEL_LIST_MIN_H))
+                    .h(kit::rpx(MODEL_LIST_H))
+                    .min_h(kit::rpx(MODEL_LIST_MIN_H))
                     .child(self.model_picker.update(cx, |picker, cx| {
                         picker.pinned_list(list, surface, px(0.), cx)
                     }))
@@ -844,7 +846,7 @@ impl QmtApp {
             h_flex()
                 .justify_between()
                 .gap_4()
-                .py(px(9.))
+                .py(kit::rpx(9.))
                 .text_sm()
                 .when(ix > 0, |el| el.border_t_1().border_color(kit::subtle(p).0))
                 .child(div().font_medium().child(label))
@@ -878,7 +880,7 @@ impl QmtApp {
                 h_flex()
                     .justify_between()
                     .gap_4()
-                    .py(px(9.))
+                    .py(kit::rpx(9.))
                     .text_sm()
                     .border_t_1()
                     .border_color(kit::subtle(p).0)
@@ -938,7 +940,7 @@ fn hero(mark: AnyElement, title: &'static str, description: &'static str, p: &Pa
         .child(div().text_xl().font_semibold().child(title))
         .child(
             div()
-                .max_w(px(480.))
+                .max_w(kit::rpx(480.))
                 .text_center()
                 .text_sm()
                 .text_color(p.muted)
@@ -958,7 +960,7 @@ fn error_strip(message: String, p: &Palette) -> Div {
         .gap_2()
         .px_3()
         .py_2()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(p.danger.opacity(0.1))
         .text_sm()
         .child(kit::icon(IconName::TriangleAlert, 15., p.danger))
@@ -970,7 +972,7 @@ fn facts_list(facts: Vec<(&'static str, String)>, p: &Palette) -> Div {
         h_flex()
             .justify_between()
             .gap_4()
-            .py(px(9.))
+            .py(kit::rpx(9.))
             .text_sm()
             .when(ix > 0, |el| el.border_t_1().border_color(kit::subtle(p).0))
             .child(div().font_medium().child(label))

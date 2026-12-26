@@ -286,14 +286,14 @@ impl QmtApp {
 
     pub(super) fn sessions_search(&self, p: &Palette) -> Div {
         h_flex()
-            .h(px(40.))
+            .h(kit::rpx(40.))
             .px_3()
             .gap_2()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.card)
             .child(kit::icon(IconName::Search, 15., p.dim))
             .child(
-                Input::new(&self.sessions.query)
+                kit::input(&self.sessions.query)
                     .appearance(false)
                     .cleanable(true)
                     .flex_1(),
@@ -324,10 +324,10 @@ impl QmtApp {
                     .id(label)
                     .gap_1p5()
                     .pb_2()
-                    .mb(px(-1.))
+                    .mb(kit::rpx(-1.))
                     .cursor_pointer()
                     .text_sm()
-                    .border_b_2()
+                    .border_b(kit::rpx(2.))
                     .border_color(if active { p.text } else { transparent_black() })
                     .text_color(if active { p.text } else { p.muted })
                     .when(active, |el| el.font_medium())
@@ -353,8 +353,8 @@ impl QmtApp {
                 .child(refinements.join(" · "))
                 .child(
                     kit::flat_btn("sessions-clear-refinements", true, true, &p)
-                        .h(px(24.))
-                        .px(px(8.))
+                        .h(kit::rpx(24.))
+                        .px(kit::rpx(8.))
                         .text_xs()
                         .child("Clear")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -408,7 +408,7 @@ impl QmtApp {
                 .gap_2()
                 .px_3()
                 .py_2()
-                .rounded(px(10.))
+                .rounded(kit::rpx(10.))
                 .bg(p.danger.opacity(0.1))
                 .text_sm()
                 .child(kit::icon(IconName::TriangleAlert, 15., p.danger))

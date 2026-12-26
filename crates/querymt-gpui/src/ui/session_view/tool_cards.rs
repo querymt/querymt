@@ -152,6 +152,12 @@ fn highlighted(
     (body, more_lines(key, lines.len(), max, rc))
 }
 
+/// A table cell with the kit's padding and least width, which are fixed
+/// pixels there, in the interface's unit.
+fn padded<E: Styled>(cell: E) -> E {
+    cell.px(kit::rpx(8.)).py(kit::rpx(4.)).min_w(kit::rpx(100.))
+}
+
 /// A description list with one row per `(label, value)`.
 fn labelled(rows: Vec<(SharedString, AnyElement)>) -> DescriptionList {
     DescriptionList::horizontal()
@@ -372,9 +378,14 @@ fn result_block(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         h_flex()
             .items_stretch()
             .gap_2()
-            .child(div().flex_none().w(px(2.)).when_some(gutter, |el, color| {
-                el.bg(color).debug_selector(|| "tool-error-gutter".into())
-            }))
+            .child(
+                div()
+                    .flex_none()
+                    .w(kit::rpx(2.))
+                    .when_some(gutter, |el, color| {
+                        el.bg(color).debug_selector(|| "tool-error-gutter".into())
+                    }),
+            )
             .child(
                 div()
                     .when(wrapped, |el| el.flex_1().min_w_0())
@@ -489,7 +500,7 @@ fn preview_row(id: &str, text: String, rc: &RenderCtx) -> AnyElement {
     let id = id.to_owned();
     div()
         .debug_selector(move || format!("tool-preview-{id}"))
-        .pl(px(36.))
+        .pl(kit::rpx(36.))
         .pr_2()
         .truncate()
         .text_xs()
@@ -1262,7 +1273,7 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
                 )
                 .into_any_element()
             } else {
-                div().flex_none().w(px(12.)).into_any_element()
+                div().flex_none().w(kit::rpx(12.)).into_any_element()
             };
             let key = row.key.clone();
             list = list.child(
@@ -1323,7 +1334,8 @@ pub(super) fn paths_attached(call: &ToolCall, paths: &PathsView, rc: &RenderCtx)
             .unwrap_or(0)
             .clamp(8, 40);
         let char_w = f32::from(rc.mono_px(CODE_PX)) * 0.62;
-        let cell_w = px(char_w * widest as f32 + f32::from(rc.mono_px(13.)) + 18.);
+        let cell_w =
+            px(char_w * widest as f32 + f32::from(rc.mono_px(13.)) + f32::from(rc.rem) * 1.125);
         let mut ix = 0;
         for group in &groups {
             if left == 0 {
@@ -1648,7 +1660,7 @@ fn shell_output(call: &ToolCall, shell: &ShellView, rc: &RenderCtx) -> AnyElemen
         h_flex()
             .items_stretch()
             .gap_2()
-            .child(div().flex_none().w(px(2.)).when(stderr, |el| {
+            .child(div().flex_none().w(kit::rpx(2.)).when(stderr, |el| {
                 el.bg(gutter).debug_selector(|| "stderr-gutter".into())
             }))
             .child(
@@ -1901,7 +1913,7 @@ fn note_line(
                 .child(
                     div()
                         .flex_none()
-                        .pt(px(2.))
+                        .pt(kit::rpx(2.))
                         .child(kit::icon(icon, 12., tone)),
                 )
                 .child(
@@ -1911,7 +1923,7 @@ fn note_line(
                         .when(!open, |el| el.truncate())
                         .child(gpui_kit::StyledText::new(text).with_highlights(styles)),
                 )
-                .child(div().flex_none().pt(px(2.)).child(kit::icon(
+                .child(div().flex_none().pt(kit::rpx(2.)).child(kit::icon(
                     if open {
                         IconName::ChevronDown
                     } else {
@@ -1990,10 +2002,10 @@ fn workspaces_table(all: &[Workspace], rc: &RenderCtx) -> AnyElement {
     let rows = all.iter().map(|w| {
         let owner = w.owner_session_id.clone();
         TableRow::new()
-            .child(TableCell::new().child(mono_text(w.branch.clone(), rc)))
-            .child(TableCell::new().child(selectable::text(w.lifecycle.clone())))
-            .child(TableCell::new().child(selectable::text(w.project.clone())))
-            .child(TableCell::new().child(match owner {
+            .child(padded(TableCell::new()).child(mono_text(w.branch.clone(), rc)))
+            .child(padded(TableCell::new()).child(selectable::text(w.lifecycle.clone())))
+            .child(padded(TableCell::new()).child(selectable::text(w.project.clone())))
+            .child(padded(TableCell::new()).child(match owner {
                 Some(id) => {
                     let tip = id.clone();
                     div()
@@ -2013,10 +2025,10 @@ fn workspaces_table(all: &[Workspace], rc: &RenderCtx) -> AnyElement {
                 .child(
                     TableHeader::new().child(
                         TableRow::new()
-                            .child(TableHead::new().child("Branch"))
-                            .child(TableHead::new().child("Lifecycle"))
-                            .child(TableHead::new().child("Project"))
-                            .child(TableHead::new().child("Owner")),
+                            .child(padded(TableHead::new()).child("Branch"))
+                            .child(padded(TableHead::new()).child("Lifecycle"))
+                            .child(padded(TableHead::new()).child("Project"))
+                            .child(padded(TableHead::new()).child("Owner")),
                     ),
                 )
                 .child(TableBody::new().children(rows)),
@@ -2153,7 +2165,7 @@ fn merge_card(key: &str, m: &MergeReply, rc: &RenderCtx) -> AnyElement {
 fn outcome_icon(icon: IconName, tone: Hsla) -> Div {
     div()
         .flex_none()
-        .pt(px(1.))
+        .pt(kit::rpx(1.))
         .child(kit::icon(icon, 13., tone))
 }
 
@@ -2483,7 +2495,7 @@ pub(super) fn question_card(call: &ToolCall, rc: &RenderCtx) -> Div {
                 div()
                     .id(SharedString::from(format!("q-all-{all_key}")))
                     .debug_selector(|| "question-all".into())
-                    .pl(px(2.))
+                    .pl(kit::rpx(2.))
                     .cursor_pointer()
                     .text_xs()
                     .text_color(p.dim)
@@ -2571,8 +2583,8 @@ fn answer_row(
     let tone = if chosen { p.accent } else { p.border_strong };
     let indicator = div()
         .flex_none()
-        .mt(px(2.))
-        .size(px(14.))
+        .mt(kit::rpx(2.))
+        .size(kit::rpx(14.))
         .flex()
         .items_center()
         .justify_center()
@@ -2580,13 +2592,13 @@ fn answer_row(
         .border_color(tone)
         .map(|el| {
             if multi {
-                el.rounded(px(4.)).when(chosen, |el| {
+                el.rounded(kit::rpx(4.)).when(chosen, |el| {
                     el.bg(p.accent)
                         .child(kit::icon(IconName::Check, 10., white()))
                 })
             } else {
                 el.rounded_full().when(chosen, |el| {
-                    el.child(div().size(px(6.)).rounded_full().bg(p.accent))
+                    el.child(div().size(kit::rpx(6.)).rounded_full().bg(p.accent))
                 })
             }
         });
@@ -2603,13 +2615,13 @@ fn answer_row(
         .items_start()
         .gap_2()
         .px_1()
-        .py(px(3.))
+        .py(kit::rpx(3.))
         .when(!chosen, |el| el.opacity(0.6))
         .child(indicator)
         .child(
             v_flex()
                 .min_w_0()
-                .gap(px(1.))
+                .gap(kit::rpx(1.))
                 .child(
                     h_flex()
                         .gap_2()
@@ -2649,7 +2661,7 @@ pub(super) fn reply_card(
             .debug_selector(|| "command-output".into())
             .px_3()
             .py_2()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .border_1()
             .border_color(p.border)
             .child(body)

@@ -182,7 +182,7 @@ impl QmtApp {
         let key = SharedString::from(format!("{}-{}", peer.id, scope.key()));
         let line = h_flex()
             .gap_2()
-            .min_h(px(28.))
+            .min_h(kit::rpx(28.))
             .child(label)
             .child(match quota {
                 Some(q) if finite => {
@@ -218,11 +218,16 @@ impl QmtApp {
                                 })
                                 .when(!q.active, |el| el.child(kit::chip("not applied", p))),
                         )
-                        .child(div().h(px(4.)).w_full().rounded_full().bg(p.chip).child(
-                            div().h_full().rounded_full().bg(bar_color).w(relative(
-                                fraction.max(if fraction > 0. { 0.02 } else { 0. }),
-                            )),
-                        ))
+                        .child(
+                            div()
+                                .h(kit::rpx(4.))
+                                .w_full()
+                                .rounded_full()
+                                .bg(p.chip)
+                                .child(div().h_full().rounded_full().bg(bar_color).w(relative(
+                                    fraction.max(if fraction > 0. { 0.02 } else { 0. }),
+                                ))),
+                        )
                         .child(usage_text(&key, q, p))
                 }
                 Some(q) => h_flex()
@@ -416,7 +421,7 @@ impl QmtApp {
             .gap_2()
             .px_3()
             .py_2p5()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .bg(p.chip)
             .child(
                 div()
@@ -429,8 +434,8 @@ impl QmtApp {
                     .gap_2()
                     .flex_wrap()
                     .child(
-                        kit::field_shell(focused, p).w(px(120.)).h(px(32.)).child(
-                            Input::new(&self.mesh.sharing.amount)
+                        kit::field_shell(focused, p).w(kit::rpx(120.)).h(kit::rpx(32.)).child(
+                            kit::input(&self.mesh.sharing.amount)
                                 .appearance(false)
                                 .aria_label("Limit amount")
                                 .disabled(busy)
@@ -512,7 +517,7 @@ impl QmtApp {
         let mut rows = Vec::new();
         for q in idle {
             let label = div()
-                .w(px(SCOPE_W))
+                .w(kit::rpx(SCOPE_W))
                 .flex_none()
                 .truncate()
                 .text_xs()

@@ -12,7 +12,7 @@ use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::turn_diff::{MIN_W, ResizeDrag, SEPARATOR_W, separator};
+use super::turn_diff::{LEAST_CHAT_W, MIN_W, ResizeDrag, SEPARATOR_W, separator};
 use super::{MIN_WINDOW_W, Page, QmtApp, SIDEBAR_W, kit};
 use crate::store::SessionSummary;
 use crate::store::sidebar::{SideList, tab_key};
@@ -47,6 +47,10 @@ pub(super) struct DropTarget {
 const GUTTERS: f32 = 17.;
 /// Room the sidebar leaves the chat, at the default interface size.
 const MIN_CHAT_W: f32 = 400.;
+/// The page beside the sidebar is at least this wide, in design pixels: the
+/// composer's toolbar fits. In a window with less room, a small one at a large
+/// interface size, the sidebar is its rail.
+const MIN_PAGE_W: f32 = 560.;
 /// How much one press of the shortcut widens the sidebar, and the width after
 /// which it goes back to the default.
 const WIDTH_STEP: f32 = 100.;
@@ -87,8 +91,14 @@ pub(super) struct SideUi {
     rail: VirtualSide,
     pub(super) drop_target: Option<DropTarget>,
     pub(super) menu: Option<SideMenu>,
-    /// Width of the expanded sidebar in this frame (`sync_sidebar_width`).
+    /// Width of the expanded sidebar in this frame, in design pixels
+    /// ([`kit::rpx`]), as it is dragged and saved (`sync_sidebar_width`).
     pub(super) width: f32,
+    /// The sidebar is its rail in this frame: collapsed by the user, or for
+    /// want of room ([`MIN_PAGE_W`]).
+    pub(super) folded: bool,
+    /// Width of the window in this frame, in design pixels.
+    pub(super) room: f32,
     /// The separator is held.
     pub(super) resize: Option<Resize>,
 }
@@ -112,6 +122,8 @@ impl Default for SideUi {
             drop_target: None,
             menu: None,
             width: SIDEBAR_W,
+            folded: false,
+            room: 0.,
             resize: None,
         }
     }
@@ -160,6 +172,8 @@ struct VirtualSide {
     items: Rc<Vec<SideItem>>,
     sigs: Vec<u64>,
     rows: Option<Rc<SideRows>>,
+    /// The interface size the rows were measured at.
+    scale: f32,
     /// The scroll handler (loading the next page) is installed.
     hooked: bool,
 }
@@ -171,14 +185,19 @@ impl Default for VirtualSide {
             items: Rc::default(),
             sigs: Vec::new(),
             rows: None,
+            scale: 1.,
             hooked: false,
         }
     }
 }
 
 impl VirtualSide {
-    fn sync(&mut self, items: Vec<SideItem>, rows: SideRows) {
-        // Rows have fixed heights: an item's identity is its signature.
+    fn sync(&mut self, items: Vec<SideItem>, rows: SideRows, scale: f32) {
+        if std::mem::replace(&mut self.scale, scale) != scale {
+            self.state.remeasure();
+        }
+        // At one interface size the rows have fixed heights: an item's
+        // identity is its signature.
         let sigs: Vec<u64> = items
             .iter()
             .map(|item| {
@@ -275,7 +294,7 @@ impl Render for DraggedTab {
         // Same size and layout as the row, so it stays under the pointer
         // where it was grabbed; see-through, lifted by a shadow.
         let shell = div()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .bg(p.card)
             .border_1()
             .border_color(p.border)
@@ -289,15 +308,15 @@ impl Render for DraggedTab {
         let shell = shell.debug_selector(|| "tab-drag-preview".into());
         match &self.look {
             TabLook::Tile => shell
-                .size(kit::RAIL_TILE)
+                .size(kit::rpx(kit::RAIL_TILE))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(kit::identicon(&self.seed, 30.))
                 .into_any_element(),
             TabLook::Pinned => shell
-                .w(px(self.width))
-                .h(px(28.))
+                .w(kit::rpx(self.width))
+                .h(kit::rpx(28.))
                 .px_2()
                 .flex()
                 .items_center()
@@ -312,7 +331,7 @@ impl Render for DraggedTab {
                 machine,
                 time,
             } => shell
-                .w(px(self.width))
+                .w(kit::rpx(self.width))
                 .px_2()
                 .py_1p5()
                 .flex()
@@ -371,15 +390,18 @@ fn take_keeping(
 }
 
 impl QmtApp {
+    fn turn_diff_shown(&self, cx: &App) -> bool {
+        self.page == Page::Session && self.pane.read(cx).turn_diff_range(cx).is_some()
+    }
+
     /// The widest sidebar that leaves the page its room: what the smallest
     /// window has beside the default sidebar, and enough for the chat (its
     /// composer grows with the text) beside an open turn diff.
     fn max_sidebar_width(&self, window: &Window, cx: &App) -> f32 {
-        let chat = f32::from(kit::rpx(MIN_CHAT_W).to_pixels(window.rem_size()));
-        let diff = self.page == Page::Session && self.pane.read(cx).turn_diff_range(cx).is_some();
+        let diff = self.turn_diff_shown(cx);
         let beside = if diff { SEPARATOR_W + MIN_W } else { 0. };
-        let page = (chat + beside).max(MIN_WINDOW_W - SIDEBAR_W - 1.);
-        (f32::from(window.viewport_size().width) - 1. - page).max(SIDEBAR_W)
+        let page = (MIN_CHAT_W + beside).max(MIN_WINDOW_W - SIDEBAR_W - 1.);
+        ((f32::from(window.viewport_size().width) - 1.) / kit::rem_scale(cx) - page).max(SIDEBAR_W)
     }
 
     /// Set the expanded sidebar's width for this frame: dragged, remembered
@@ -390,6 +412,15 @@ impl QmtApp {
             .or(self.store.read(cx).prefs().widths.sidebar_width)
             .unwrap_or(SIDEBAR_W)
             .clamp(SIDEBAR_W, self.max_sidebar_width(window, cx));
+        let room = f32::from(window.viewport_size().width) / kit::rem_scale(cx);
+        let page = if self.turn_diff_shown(cx) {
+            LEAST_CHAT_W + SEPARATOR_W + MIN_W
+        } else {
+            MIN_PAGE_W
+        };
+        self.side.room = room;
+        self.side.folded =
+            self.store.read(cx).prefs().sidebar_collapsed || room < SIDEBAR_W + 1. + page;
     }
 
     fn save_sidebar_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
@@ -403,8 +434,7 @@ impl QmtApp {
     pub(super) fn cycle_sidebar_width(&mut self, window: &Window, cx: &mut Context<Self>) {
         let next = self.side.width + WIDTH_STEP;
         let fits = next <= self.max_sidebar_width(window, cx).min(WIDEST_STEP);
-        let collapsed = self.store.read(cx).prefs().sidebar_collapsed;
-        if !collapsed && (fits || self.side.width > SIDEBAR_W) {
+        if !self.side.folded && (fits || self.side.width > SIDEBAR_W) {
             self.save_sidebar_width(fits.then_some(next), cx);
         }
     }
@@ -428,7 +458,7 @@ impl QmtApp {
         let line = separator("sidebar-separator", self.side.resize.is_some(), p)
             .absolute()
             .top_0()
-            .left(px((1. - SEPARATOR_W) / 2.))
+            .left(px(0.5) - kit::ui_px(cx, SEPARATOR_W / 2.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -448,7 +478,8 @@ impl QmtApp {
                 cx.listener(|this, ev: &DragMoveEvent<ResizeDrag>, window, cx| {
                     let max = this.max_sidebar_width(window, cx);
                     if let Some(resize) = &mut this.side.resize {
-                        let wanted = resize.start + f32::from(ev.event.position.x - resize.x);
+                        let moved = f32::from(ev.event.position.x - resize.x) / kit::rem_scale(cx);
+                        let wanted = resize.start + moved;
                         resize.live = Some(wanted.clamp(SIDEBAR_W, max));
                         cx.notify();
                     }
@@ -486,7 +517,7 @@ impl QmtApp {
         let pinned = store.sidebar_sessions(SideList::Pinned);
         let open = store.sidebar_sessions(SideList::Open);
         let (pinned_total, open_total) = (pinned.len(), open.len());
-        if store.prefs().sidebar_collapsed {
+        if self.side.folded {
             let mut rail: Vec<SessionSummary> = pinned.into_iter().cloned().collect();
             rail.extend(take_keeping(open, self.side.open_limit, current.as_deref()));
             return Shown {
@@ -585,7 +616,7 @@ impl QmtApp {
         } else {
             &mut self.side.full
         };
-        side.sync(items, rows);
+        side.sync(items, rows, kit::rem_scale(cx));
         if !side.hooked {
             side.hooked = true;
             let weak = cx.entity().downgrade();
@@ -701,7 +732,7 @@ impl QmtApp {
                         .debug_selector(move || id.into())
                         .px_2()
                         .py_1()
-                        .rounded(px(8.))
+                        .rounded(kit::rpx(8.))
                         .cursor_pointer()
                         .text_xs()
                         .text_color(p.dim)
@@ -758,7 +789,7 @@ impl QmtApp {
         // between them.
         div()
             .w_full()
-            .pb(px(gap))
+            .pb(kit::rpx(gap))
             .when(rail, |el| el.flex().justify_center())
             .child(body)
             .into_any_element()
@@ -779,8 +810,8 @@ impl QmtApp {
             .group(group.clone())
             .gap_2()
             .px_2()
-            .h(px(28.))
-            .rounded(px(8.))
+            .h(kit::rpx(28.))
+            .rounded(kit::rpx(8.))
             .text_color(if current { p.text } else { p.muted })
             .when(current, |el| el.bg(background))
             .when(!current, |el| el.hover(move |el| el.bg(hover_bg)))
@@ -843,7 +874,7 @@ impl QmtApp {
             .px_2()
             .py_1p5()
             .gap_0p5()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .when(current, |el| el.bg(background))
             .when(!current, |el| el.hover(move |el| el.bg(hover_bg)))
             .child(
@@ -938,8 +969,8 @@ impl QmtApp {
             el.child(
                 div()
                     .absolute()
-                    .top(px(-1.))
-                    .right(px(-1.))
+                    .top(kit::rpx(-1.))
+                    .right(kit::rpx(-1.))
                     .p_0p5()
                     .rounded_full()
                     .bg(p.bg)
@@ -954,9 +985,9 @@ impl QmtApp {
             el.child(
                 div()
                     .absolute()
-                    .bottom(px(1.))
-                    .right(px(1.))
-                    .p(px(1.5))
+                    .bottom(kit::rpx(1.))
+                    .right(kit::rpx(1.))
+                    .p(kit::rpx(1.5))
                     .rounded_full()
                     .bg(p.bg)
                     .child(waiting_dot(&s.id, &p)),
@@ -1133,7 +1164,11 @@ impl QmtApp {
 
     /// The right-click menu of a sidebar session (the actions of the
     /// session's own menu, Fork, Move, and Delete).
-    pub(super) fn render_side_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_side_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.side.menu.as_ref()?;
         let p = *palette(cx);
         let s = menu.session.clone();
@@ -1164,20 +1199,7 @@ impl QmtApp {
                 rt.is_some_and(|r| r.is_connected() && r.catalog.can_delete_sessions) && local,
             )
         };
-        let panel = v_flex()
-            .id("side-menu")
-            .w(px(220.))
-            .p_1()
-            .rounded(px(12.))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.side.menu = None;
-                cx.notify();
-            }))
+        let rows = v_flex()
             .child(
                 div()
                     .px_2()
@@ -1222,11 +1244,39 @@ impl QmtApp {
             .when(can_delete, |el| {
                 el.child(side_rule(&p)).child(side_delete_item(&s, &p, cx))
             });
+        // Longer than the window (a short one at a large interface size): the
+        // rows scroll. The frame does not, as a scrolling element leaves the
+        // mouse on its border, where the menu opens, to what is behind it.
+        let margin = kit::ui_px(cx, 8.);
+        let inset = window.client_inset().unwrap_or(px(0.));
+        let around = (margin + inset) * 2. + kit::ui_px(cx, 8.) + px(1.) * 2.;
+        let rows = div()
+            // Each session's menu starts at its top.
+            .id(kit::keyed("side-menu-rows", key))
+            .max_h(window.viewport_size().height - around)
+            .overflow_y_scroll()
+            .child(rows);
+        let panel = div()
+            .id("side-menu")
+            .debug_selector(|| "side-menu".into())
+            .w(kit::rpx(220.))
+            .p_1()
+            .rounded(kit::rpx(12.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.side.menu = None;
+                cx.notify();
+            }))
+            .child(self.smooth_scroll.region("side-menu", rows));
         Some(
             deferred(
                 anchored()
                     .position(menu.at)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(margin)
                     .child(panel),
             )
             .with_priority(3)
@@ -1288,25 +1338,25 @@ impl QmtApp {
 /// row's own edge.
 fn drop_line(after: bool, gap: Option<f32>, p: &Palette) -> Div {
     const H: f32 = 8.;
-    let edge = px(gap.map_or(0., |gap| -(gap / 2.) - H / 2.));
+    let edge = kit::rpx(gap.map_or(0., |gap| -(gap / 2.) - H / 2.));
     let color = p.muted;
     h_flex()
         .debug_selector(|| "tab-drop-line".into())
         .absolute()
         .left_0()
         .right_0()
-        .h(px(H))
+        .h(kit::rpx(H))
         .map(|m| if after { m.bottom(edge) } else { m.top(edge) })
         .child(
             div()
                 .flex_none()
-                .size(px(H))
+                .size(kit::rpx(H))
                 .rounded_full()
-                .border(px(1.5))
+                .border(kit::rpx(1.5))
                 .border_color(color)
                 .bg(p.bg),
         )
-        .child(div().flex_1().h(px(1.5)).bg(color))
+        .child(div().flex_1().h(kit::rpx(1.5)).bg(color))
 }
 
 /// One item of the sidebar session menu.
@@ -1476,10 +1526,10 @@ fn danger_item(
         .id(id)
         .debug_selector(move || id.into())
         .w_full()
-        .h(px(28.))
+        .h(kit::rpx(28.))
         .px_2()
         .gap_2()
-        .rounded(px(6.))
+        .rounded(kit::rpx(6.))
         .cursor_pointer()
         .text_sm()
         .text_color(p.danger)
@@ -1495,7 +1545,7 @@ pub(super) fn waiting_dot(session_id: &str, p: &Palette) -> Stateful<Div> {
         .id(kit::keyed("wait", session_id.to_string()))
         .debug_selector(move || selector)
         .flex_none()
-        .size(px(7.))
+        .size(kit::rpx(7.))
         .rounded_full()
         .bg(p.accent)
         .tooltip(|window, cx| kit::wrap_tip("Waiting for you").build(window, cx))
@@ -1642,6 +1692,9 @@ mod ui_tests {
     #[gpui_kit::test]
     fn forks_have_marked_rows(cx: &mut TestAppContext) {
         let (handle, app, _rpc, requests) = app(2, cx);
+        // Room for the sidebar at the larger size.
+        gpui_kit::VisualTestContext::from_window(handle, cx)
+            .simulate_resize(gpui_kit::size(px(1900.), px(1600.)));
         let store = app.read_with(cx, |app, _| app.store.clone());
         let child = |id: &str, origin: &str| SessionSummary {
             root: false,
@@ -2380,6 +2433,104 @@ mod ui_tests {
         assert!(has(handle, "side-move-top", cx) && !has(handle, "side-move-bottom", cx));
         menu_on(handle, "s3", cx);
         assert!(!has(handle, "side-move-top", cx) && has(handle, "side-move-bottom", cx));
+    }
+
+    /// The menu with all its actions, in a window too short for it at a large
+    /// interface size: it keeps inside the window and scrolls, and the wheel
+    /// over it moves no session under it.
+    #[gpui_kit::test]
+    fn a_menu_taller_than_the_window_scrolls(cx: &mut TestAppContext) {
+        use crate::ui::test_window::{fit, scroll};
+        let (handle, app, _rpc, requests) = app(3, cx);
+        title_support(&app, cx);
+        app.update(cx, |app, cx| {
+            app.store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.catalog.can_fork_sessions = true;
+                rt.catalog.sessions[0].pinned = false;
+                rt.connection.capabilities = Some(json!({
+                    "methods": ["querymt/session/setPinned", "querymt/session/setLifecycle",
+                        "querymt/session/setTitle"],
+                    "features": { "session_lifecycle": true }
+                }));
+            })
+        });
+        let bounds = |cx: &mut TestAppContext, id: &'static str| {
+            VisualTestContext::from_window(handle, cx)
+                .debug_bounds(id)
+                .expect(id)
+        };
+        for at in [
+            (16., 1300., 860.),
+            (16., 900., 560.),
+            (28., 900., 560.),
+            (32., 900., 560.),
+        ] {
+            fit(cx, handle, &app, at);
+            let (ui, _, height) = at;
+            let folded = app.read_with(cx, |app, _| app.side.folded);
+            if folded {
+                // The rail has no room for a session: scroll to it.
+                scroll(cx, handle, point(px(ui), px(height / 2.)), 3000.);
+            }
+            menu_on(handle, "s1", cx);
+            let menu = bounds(cx, "side-menu");
+            // It opens at the pointer, which is on the menu, not on the row
+            // behind it: another press there does not close it.
+            VisualTestContext::from_window(handle, cx).simulate_mouse_down(
+                point(menu.left(), menu.center().y),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            app.read_with(cx, |app, _| assert!(app.side.menu.is_some(), "{at:?}"));
+            let margin = px(ui / 2.);
+            assert!(menu.top() >= margin - px(1.), "{at:?}: {menu:?}");
+            assert!(menu.bottom() <= px(height), "{at:?}: {menu:?}");
+            let row = bounds(cx, "tab-test-agent/s1");
+            assert!(bounds(cx, "edit-title").top() >= menu.top(), "{at:?}");
+            // One size: rows do not shrink to fit.
+            for id in ["edit-title", "side-pin", "side-copy-id", "side-delete"] {
+                assert_eq!(bounds(cx, id).size.height, px(28. * ui / 16.), "{id}");
+            }
+
+            scroll(cx, handle, menu.center(), 3000.);
+            assert_eq!(bounds(cx, "side-menu"), menu, "{at:?}: it stays put");
+            assert_eq!(bounds(cx, "tab-test-agent/s1"), row, "{at:?}");
+            let delete = bounds(cx, "side-delete");
+            assert!(
+                delete.bottom() <= menu.bottom() && delete.top() >= menu.top(),
+                "{at:?}: Delete at {delete:?} in {menu:?}"
+            );
+            // A scroll chose nothing, and a click on the last action does
+            // only what it says: it asks first.
+            app.read_with(cx, |app, _| {
+                assert!(app.side.menu.is_some() && app.sessions.confirm_delete.is_none())
+            });
+            sent(&requests);
+            click(handle, "side-delete", cx);
+            app.update(cx, |app, cx| {
+                assert!(app.side.menu.is_none());
+                assert_eq!(app.sessions.confirm_delete.take().unwrap().id, "s1");
+                cx.notify();
+            });
+            assert!(sent(&requests).is_empty(), "nothing deleted");
+            render(handle, cx);
+
+            // Escape and a press outside close it.
+            menu_on(handle, "s1", cx);
+            VisualTestContext::from_window(handle, cx).simulate_keystrokes("escape");
+            app.read_with(cx, |app, _| assert!(app.side.menu.is_none(), "{at:?}"));
+            render(handle, cx);
+            menu_on(handle, "s1", cx);
+            let outside = point(menu.right() + px(20.), menu.center().y);
+            VisualTestContext::from_window(handle, cx).simulate_mouse_down(
+                outside,
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            app.read_with(cx, |app, _| assert!(app.side.menu.is_none(), "{at:?}"));
+            render(handle, cx);
+        }
     }
 
     /// `app(3)` on an agent that forks, with the menu's Fork clicked on s2.

@@ -599,10 +599,10 @@ mod diff_card_tests {
         assert!(vcx.debug_bounds("diff-footer").is_some(), "the footer");
     }
 
-    // appearance / Code size: an edit card's code follows the code size only,
-    // not the interface size, like the other tool cards
+    // appearance / Code size: an edit card's code grows with the interface
+    // size, like the other tool cards
     #[gpui_kit::test]
-    fn edit_card_code_ignores_the_interface_size(cx: &mut gpui_kit::TestAppContext) {
+    fn edit_card_code_follows_the_interface_size(cx: &mut gpui_kit::TestAppContext) {
         let (handle, pane) = open(
             cx,
             vec![edit("e1", &[("src/lib.rs", "a\nb\nc\n", "a\nB\nc\n")])],
@@ -615,10 +615,16 @@ mod diff_card_tests {
             cx.update(|cx| {
                 gpui_kit::component::Theme::update(cx, |t| t.font_size = gpui_kit::px(rem))
             });
-            assert_eq!(diff_card_height(cx, handle, "e1"), at_16, "interface {rem}");
+            let height = f32::from(diff_card_height(cx, handle, "e1"));
+            // Rows are whole device pixels, so each may be half of one off.
+            let wanted = f32::from(at_16) * rem / 16.;
+            assert!(
+                (height - wanted).abs() < 3.,
+                "interface {rem}: {height}, not {wanted}"
+            );
         }
-        // The rows are the code size's 1.6 lines, the same at any rem.
-        let code = cx.update(|cx| f32::from(gpui_kit::component::Theme::global(cx).mono_font_size));
+        // The rows are 1.6 times the code at this interface size.
+        let code = cx.update(|cx| f32::from(crate::ui::kit::mono_px(cx, 13.)));
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         let (first, last) = (
             vcx.debug_bounds("diff-line-1").expect("first line"),

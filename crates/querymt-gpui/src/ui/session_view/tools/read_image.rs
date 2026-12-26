@@ -37,7 +37,7 @@ pub(in super::super) fn read_image_card(call: &ToolCall, rc: &RenderCtx) -> Opti
                         true,
                         p,
                     )
-                    .h(px(24.))
+                    .h(kit::rpx(24.))
                     .debug_selector({
                         let id = call.id.clone();
                         move || format!("read-img-open-{id}")
@@ -90,9 +90,9 @@ fn preview(call: &ToolCall, image: &ToolImage, rc: &RenderCtx) -> AnyElement {
             div()
                 .id(SharedString::from(format!("read-img-{}", call.id)))
                 .debug_selector(move || selector)
-                .w(px(w))
-                .h(px(h))
-                .rounded(px(6.))
+                .w(kit::rpx(w))
+                .h(kit::rpx(h))
+                .rounded(kit::rpx(6.))
                 .border_1()
                 .border_color(p.border)
                 .overflow_hidden()

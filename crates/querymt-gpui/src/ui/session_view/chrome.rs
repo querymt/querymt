@@ -97,7 +97,7 @@ impl SessionPane {
                 .gap_2()
                 .px_4()
                 .py_2()
-                .rounded(px(14.))
+                .rounded(kit::rpx(14.))
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)
@@ -324,7 +324,7 @@ impl SessionPane {
                 .gap_2()
                 .px_3()
                 .py_2p5()
-                .rounded(px(12.))
+                .rounded(kit::rpx(12.))
                 .bg(kit::overlay_fill(p))
                 .border_1()
                 .border_color(p.border)
@@ -443,7 +443,7 @@ impl SessionPane {
                     Some(_) => p.dim,
                     None => start::reasoning_color(&level, p),
                 };
-                badged_tone(button, &text, color, p).into_any_element()
+                badged_tone(button, &text, color, p, cx).into_any_element()
             }
             None => button.into_any_element(),
         }
@@ -516,10 +516,10 @@ impl SessionPane {
             .id("s-mode")
             .debug_selector(|| "composer-mode".into())
             .flex_none()
-            .h(px(24.))
+            .h(kit::rpx(24.))
             .px_2()
             .items_center()
-            .rounded(px(Density::HUD_CONTROL_RADIUS))
+            .rounded(kit::rpx(Density::HUD_CONTROL_RADIUS))
             .text_xs()
             .text_color(p.muted)
             .cursor_pointer()
@@ -581,10 +581,10 @@ impl SessionPane {
                 .relative()
                 // Shrinks with the title (down to a few letters) on narrow windows.
                 .flex_shrink(1.)
-                .min_w(px(28.))
-                .max_w(px(180.))
+                .min_w(kit::rpx(28.))
+                .max_w(kit::rpx(180.))
                 .px_1()
-                .rounded(px(4.))
+                .rounded(kit::rpx(4.))
                 .cursor_pointer()
                 .text_sm()
                 .text_color(p.dim)
@@ -679,7 +679,7 @@ impl SessionPane {
             .child(
                 div()
                     .flex_shrink(1.)
-                    .min_w(px(24.))
+                    .min_w(kit::rpx(24.))
                     .text_sm()
                     .font_semibold()
                     .truncate()
@@ -775,7 +775,7 @@ impl SessionPane {
             .min_w_0()
             .gap_1()
             .px_1()
-            .rounded(px(4.))
+            .rounded(kit::rpx(4.))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(
@@ -909,7 +909,7 @@ impl SessionPane {
                 let row = if size > 0 {
                     let frac = (used as f32 / size as f32).clamp(0., 1.);
                     row.child(
-                        div().flex_1().min_w(px(16.)).h(px(5.)).rounded_full().bg(p.card_hover).child(
+                        div().flex_1().min_w(kit::rpx(16.)).h(kit::rpx(5.)).rounded_full().bg(p.card_hover).child(
                             div().h_full().rounded_full().w(relative(frac.max(0.01))).bg(p.accent),
                         ),
                     )
@@ -950,7 +950,7 @@ impl SessionPane {
                         .id(id)
                         .px_2()
                         .py_1()
-                        .rounded(px(6.))
+                        .rounded(kit::rpx(6.))
                         .text_xs()
                         .when(on, |el| el.bg(p.card_hover).text_color(p.text).shadow_sm())
                         .when(!on, |el| el.text_color(p.muted))
@@ -972,7 +972,7 @@ impl SessionPane {
                         h_flex()
                             .p_0p5()
                             .gap_0p5()
-                            .rounded(px(8.))
+                            .rounded(kit::rpx(8.))
                             .bg(p.bg)
                             .border_1()
                             .border_color(p.border.opacity(0.6))
@@ -1040,20 +1040,17 @@ impl SessionPane {
                 .gap_1p5()
                 .font_semibold()
                 .text_color(p.text)
-                .when(live.is_some(), |el| el.child(kit::dot(p.running).size(px(6.))))
+                .when(live.is_some(), |el| el.child(kit::dot(p.running).size(kit::rpx(6.))))
                 .child(kit::live_duration("usage-active", view.active_work_ms, live))
                 .when(counts.is_none(), |el| el.child(help()))
                 .into_any_element();
 
             v_flex()
                 .id("session-details-panel")
-                .absolute()
-                .top(px(32.))
-                .right_0()
-                .w(px(400.))
+                .w(kit::rpx(400.))
                 .p_3()
                 .gap_2p5()
-                .rounded(px(12.))
+                .rounded(kit::rpx(12.))
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)
@@ -1119,12 +1116,9 @@ impl SessionPane {
                 .filter(|c| !c.is_empty());
             v_flex()
                 .id("session-menu-panel")
-                .absolute()
-                .top(px(32.))
-                .right_0()
-                .w(px(220.))
+                .w(kit::rpx(220.))
                 .p_1()
-                .rounded(px(12.))
+                .rounded(kit::rpx(12.))
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)
@@ -1293,10 +1287,10 @@ impl SessionPane {
                 // Occludes the title bar's drag area (see `kit::title_chip`).
                 .occlude()
                 .flex_none()
-                .h(px(kit::TITLE_BTN))
+                .h(kit::rpx(kit::TITLE_BTN))
                 .px_1p5()
                 .gap_1()
-                .rounded(px(6.))
+                .rounded(kit::rpx(6.))
                 .cursor_pointer()
                 .text_xs()
                 .text_color(p.muted)
@@ -1334,15 +1328,12 @@ impl SessionPane {
             let panel = open.then(|| {
                 v_flex()
                     .id("plan-panel")
-                    .absolute()
-                    .top(px(32.))
-                    .right_0()
-                    .w(px(380.))
-                    .max_h(px(420.))
+                    .w(kit::rpx(380.))
+                    .max_h(kit::rpx(420.))
                     .overflow_y_scroll()
                     .p_3()
                     .gap_1p5()
-                    .rounded(px(12.))
+                    .rounded(kit::rpx(12.))
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
@@ -1378,7 +1369,7 @@ impl SessionPane {
                             .items_start()
                             .gap_2()
                             .text_xs()
-                            .child(div().pt(px(2.)).child(kit::icon(icon, 12., color)))
+                            .child(div().pt(kit::rpx(2.)).child(kit::icon(icon, 12., color)))
                             .child(
                                 div()
                                     .flex_1()
@@ -1402,7 +1393,7 @@ impl SessionPane {
                 .relative()
                 .flex_none()
                 .child(trigger)
-                .children(panel.map(|p| deferred(p).with_priority(1)))
+                .children(panel.map(under_button))
                 .into_any_element()
         })
     }
@@ -1512,7 +1503,7 @@ impl SessionPane {
                 .relative()
                 .flex_none()
                 .child(details_trigger)
-                .children(details_panel.map(|p| deferred(p).with_priority(1)))
+                .children(details_panel.map(under_button))
                 .into_any_element()
         });
         let right = plan_el
@@ -1523,7 +1514,7 @@ impl SessionPane {
                     .relative()
                     .flex_none()
                     .child(menu_trigger)
-                    .children(menu_panel.map(|p| deferred(p).with_priority(1)))
+                    .children(menu_panel.map(under_button))
                     .into_any_element(),
                 kit::title_icon_button(
                     "session-refresh",
@@ -1552,6 +1543,16 @@ pub(super) fn detached_notice_text(link: &crate::session::RemoteLink) -> Option<
     } else {
         format!("{node} is unreachable \u{2014} showing the last saved copy.")
     })
+}
+
+/// `panel` below the title-bar button it is a child of, their right edges in
+/// line.
+fn under_button(panel: impl IntoElement) -> Div {
+    div()
+        .absolute()
+        .top(kit::rpx(32.))
+        .right_0()
+        .child(kit::hung(panel, Anchor::TopRight))
 }
 
 #[cfg(test)]

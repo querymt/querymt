@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dialog::{DialogEntrance, DialogFooter};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -88,9 +88,8 @@ impl TitleMenuRow {
             if focus_input.replace(false) {
                 form.input.focus_handle(cx).focus(window, cx);
             }
-            builder
+            kit::dialog(builder, 454., cx)
                 .title(EDIT_TITLE)
-                .width(px(454.))
                 .centered()
                 .entrance(DialogEntrance::None)
                 .keyboard(true)
@@ -188,7 +187,7 @@ impl Render for TitleDialog {
         let idle = !self.pending;
         v_flex()
             .gap_3()
-            .child(Input::new(&self.input).disabled(!idle))
+            .child(kit::input(&self.input).disabled(!idle))
             .when_some(self.error.clone(), |el, error| {
                 let selector = format!("title-error:{error}");
                 el.child(

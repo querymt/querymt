@@ -78,7 +78,7 @@ impl QmtApp {
             .map_or("", |(_, label)| *label);
         let expiry = invite_expiry(rt, url, ttl_label);
 
-        let card = self.modal_card(&p).w(px(480.));
+        let card = self.modal_card(&p).w(kit::rpx(480.));
         let card = if let Some(url) = url {
             let copied = self.copied.as_deref() == Some("mesh-invite-link");
             // Owned once, for the text and the Copy action.
@@ -99,7 +99,7 @@ impl QmtApp {
                         div()
                             .debug_selector(|| "invite-qr".into())
                             .p_2()
-                            .rounded(px(10.))
+                            .rounded(kit::rpx(10.))
                             .bg(gpui_kit::white())
                             .child(qr)
                     })),

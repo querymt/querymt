@@ -1682,6 +1682,41 @@ mod tests {
         }
     }
 
+    /// Another interface size keeps the reader's place: the same part of the
+    /// same row at the top, or the end of the chat.
+    #[gpui_kit::test]
+    fn another_interface_size_keeps_the_place(cx: &mut TestAppContext) {
+        let asked = Asked::new(cx);
+        let resize = |cx: &mut TestAppContext, size: f32| {
+            cx.update(|cx| {
+                gpui_kit::component::Theme::update(cx, |t| t.font_size = px(size));
+            });
+            asked.draw(cx);
+        };
+        let at_end = |cx: &mut TestAppContext| {
+            (asked.pane).read_with(cx, |pane, _| pane.transcript.list.is_following_tail())
+        };
+        resize(cx, 24.);
+        assert!(at_end(cx));
+        resize(cx, 16.);
+
+        asked.scroll(cx, -710.);
+        let (row, inside) = asked.top(cx);
+        assert!(inside > px(4.), "inside a row: {inside:?}");
+        resize(cx, 24.);
+        let (row_24, inside_24) = asked.top(cx);
+        assert_eq!(row_24, row);
+        assert!(
+            (inside_24 - inside * 1.5).abs() < px(1.),
+            "{inside:?} at 16, {inside_24:?} at 24"
+        );
+        resize(cx, 16.);
+        let (back, inside_16) = asked.top(cx);
+        assert_eq!(back, row);
+        assert!((inside_16 - inside).abs() < px(1.));
+        assert!(!at_end(cx));
+    }
+
     /// A question is the transcript's last row: the chat follows to it, it
     /// scrolls away with the text, and what is typed into it stays and can be
     /// typed on. The dock says that the agent waits, and a click goes back.

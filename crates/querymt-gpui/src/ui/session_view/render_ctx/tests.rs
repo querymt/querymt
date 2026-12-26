@@ -791,10 +791,7 @@ fn compact_prose_uses_the_system_font_at_hud_size(cx: &mut gpui_kit::TestAppCont
         match size {
             Some(px) => {
                 assert_eq!(font, Some(crate::ui::kit::SYSTEM_UI));
-                assert_eq!(
-                    text_style.font_size,
-                    Some(gpui_kit::AbsoluteLength::Pixels(gpui_kit::px(px)))
-                );
+                assert_eq!(text_style.font_size, Some(crate::ui::kit::rpx(px).into()));
             }
             None => assert_eq!(font, None, "the main window keeps the theme's font"),
         }

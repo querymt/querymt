@@ -628,6 +628,12 @@ pub(crate) fn share_for_test(store: &mut AgentsStore, node: &str, incoming: Valu
     .expect("an access answer");
 }
 
+/// The test agent has the profiles `profiles` (besides its default).
+#[cfg(test)]
+pub(crate) fn profiles_for_test(store: &mut AgentsStore, profiles: Vec<Profile>) {
+    store.runtime_mut_for_test("test-agent").auth_state.profiles = profiles;
+}
+
 /// A connected agent with a model catalog: Anthropic (two), OpenAI (three),
 /// Google (one), then `bulk` models of the provider `bulk`.
 #[cfg(test)]

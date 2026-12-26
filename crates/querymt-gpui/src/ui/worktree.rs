@@ -2,8 +2,8 @@
 //! (desktop `WorktreeSessionDialog`).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -207,8 +207,8 @@ impl QmtApp {
                 .gap_1p5()
                 .child(div().text_sm().font_medium().child(label))
                 .child(
-                    kit::field_shell(focused, &p).h(px(34.)).child(
-                        Input::new(input)
+                    kit::field_shell(focused, &p).h(kit::rpx(34.)).child(
+                        kit::input(input)
                             .appearance(false)
                             .aria_label(label)
                             .disabled(pending || disabled)
@@ -219,7 +219,7 @@ impl QmtApp {
         };
         let card = self
             .modal_card(&p)
-            .w(px(480.))
+            .w(kit::rpx(480.))
             .child(div().text_lg().font_semibold().child(title))
             .child(div().text_sm().text_color(p.muted).child(description))
             .child(field("Name (optional)", &d.name, None, false))

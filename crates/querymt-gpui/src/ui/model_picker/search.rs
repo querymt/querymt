@@ -27,7 +27,7 @@ impl ModelPicker {
         h_flex()
             .pl_2p5()
             .pr_1()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.card)
             .border_1()
             .border_color(p.border)
@@ -109,7 +109,7 @@ impl ModelPicker {
             })
             // The name lets a film scene or a test find the field: `label:"Search models"`.
             .child(
-                Input::new(&self.query)
+                kit::input(&self.query)
                     .appearance(false)
                     .text_color(p.text)
                     .aria_label("Search models")

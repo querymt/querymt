@@ -84,6 +84,10 @@ deactivation, Esc (captured before the composer; it first closes the command lis
 sheet or the session pane's open list or popover, such as the pending quotes) or the shortcut. The window grows with
 the conversation (bottom edge fixed on macOS via AppKit; top-left fixed on Windows/X11)
 and can be dragged; its position is remembered per display in `Prefs.quick.positions`.
+Its sizes are design pixels at the normal interface size (`kit::ui_px`): the window is as
+much larger or smaller as the interface, at most as wide as the display (`width_on`), and
+follows a change of the size while a conversation is shown (`QuickPanel::scale`), which
+otherwise never shrinks it.
 
 ## Shortcut, instance, tray
 

@@ -156,9 +156,7 @@ const ERROR_DETAILS_KEY: &str = "@load-error-details-open";
 pub(super) const CHAT_MAX: f32 = 832.;
 /// Transcript column of a compact pane (the quick panel is 680 px wide).
 const COMPACT_CHAT_MAX: f32 = 640.;
-/// Size of the conversation's text in the HUD. Deliberately a fixed physical
-/// size, not rem-scaled: the HUD is a system-font overlay whose size is not
-/// part of the app's font-size appearance (undecided; see `Density::Compact`).
+/// Size of the conversation's text in the HUD.
 const COMPACT_PROSE_PX: f32 = 14.5;
 
 // ---------------------------------------------------------------------------

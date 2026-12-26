@@ -611,11 +611,16 @@ impl QmtApp {
             });
         }
         let p = *palette(cx);
+        // A short window has less room above it, and for its list.
+        let height = window.viewport_size().height;
+        let top = kit::ui_px(cx, 96.).min(height * 0.18);
+        let room = kit::ui_px(cx, 380.).min(height - top - kit::ui_px(cx, 72.));
         let card = div()
             .id("palette-card")
-            .w(px(560.))
+            .w(kit::rpx(560.))
+            .max_w(relative(0.96))
             .p_1()
-            .rounded(px(16.))
+            .rounded(kit::rpx(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -653,7 +658,7 @@ impl QmtApp {
                 this.palette_tab(window, cx);
                 cx.stop_propagation();
             }))
-            .child(self.palette_view(groups, &query, cx));
+            .child(self.palette_view(groups, &query, room, cx));
         Some(
             div()
                 .id("scrim-palette")
@@ -668,7 +673,7 @@ impl QmtApp {
                 .flex()
                 .justify_center()
                 .items_start()
-                .pt(px(96.))
+                .pt(top)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_palette(cx);
                     this.restore_focus(window, cx);
@@ -685,6 +690,7 @@ impl QmtApp {
         &self,
         groups: Vec<PaletteGroup>,
         query: &str,
+        max_h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // The kit does not filter (`filterable(false)`): the groups are
@@ -706,7 +712,7 @@ impl QmtApp {
         let on_select_targets = targets.clone();
         let mut command = Command::new(&self.palette_ui.state)
             .placeholder(placeholder)
-            .max_h(px(380.))
+            .max_h(max_h)
             .bordered(false)
             .filterable(false)
             // A new query rebuilds the groups on the next render.

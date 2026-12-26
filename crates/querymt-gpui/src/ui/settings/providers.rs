@@ -157,7 +157,7 @@ impl QmtApp {
         } else {
             v_flex()
                 .min_w_0()
-                .rounded(px(12.))
+                .rounded(kit::rpx(12.))
                 .bg(p.card)
                 .children(rows)
                 .into_any_element()
@@ -208,8 +208,8 @@ impl QmtApp {
             .relative()
             .min_w_0()
             .bg(if open { hover } else { p.card })
-            .when(first, |el| el.rounded_t(px(12.)))
-            .when(last, |el| el.rounded_b(px(12.)))
+            .when(first, |el| el.rounded_t(kit::rpx(12.)))
+            .when(last, |el| el.rounded_b(kit::rpx(12.)))
             .when(!first, |el| el.border_t_1().border_color(subtle_border))
             .child(
                 h_flex()
@@ -220,8 +220,8 @@ impl QmtApp {
                     .px_3()
                     .py_2()
                     .cursor_pointer()
-                    .when(first, |el| el.rounded_t(px(12.)))
-                    .when(last && !has_body, |el| el.rounded_b(px(12.)))
+                    .when(first, |el| el.rounded_t(kit::rpx(12.)))
+                    .when(last && !has_body, |el| el.rounded_b(kit::rpx(12.)))
                     .hover(move |s| s.bg(hover))
                     .child(kit::dot(strip.unwrap_or(p.status_muted)))
                     .child(
@@ -261,9 +261,9 @@ impl QmtApp {
                 el.child(
                     v_flex()
                         .min_w_0()
-                        .gap(px(7.2))
-                        .px(px(12.))
-                        .pb(px(12.))
+                        .gap(kit::rpx(7.2))
+                        .px(kit::rpx(12.))
+                        .pb(kit::rpx(12.))
                         .children(entry.and_then(|entry| provider_usage(Some(entry), p)))
                         .children(oauth_box)
                         .children(details),
@@ -337,7 +337,7 @@ impl QmtApp {
                 })
                 .child(
                     div()
-                        .size(px(28.))
+                        .size(kit::rpx(28.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -371,7 +371,7 @@ impl QmtApp {
                 v_flex()
                     .gap_2()
                     .p_3()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .bg(subtle_surface)
                     .child(div().text_size(kit::rpx(11.8)).text_color(p.muted).child(if flow.needs_code {
                         "A browser window opened. After approving, paste the callback URL or code here."
@@ -381,7 +381,7 @@ impl QmtApp {
                     .child(
                         h_flex()
                             .gap_2()
-                            .when(flow.needs_code, |el| el.child(Input::new(&self.settings.oauth_code).small().flex_1()))
+                            .when(flow.needs_code, |el| el.child(kit::small_input(&self.settings.oauth_code).flex_1()))
                             .when(!flow.needs_code, |el| el.child(div().flex_1()))
                             .child(kit::button(kit::keyed("oauth-cancel", pkey.clone())).small().label("Cancel").on_click(cx.listener(move |this, _, _, cx| {
                                 this.store.update(cx, |s, cx| s.cancel_oauth(&a, cx))
@@ -427,7 +427,7 @@ impl QmtApp {
             true,
             p,
         )
-        .min_w(px(128.))
+        .min_w(kit::rpx(128.))
         .justify_between()
         .child(current_label)
         .child(if method_pending {
@@ -471,10 +471,10 @@ impl QmtApp {
                             "prov-method-opt",
                             format!("{}:{value}", pr.provider),
                         ))
-                        .h(px(30.))
+                        .h(kit::rpx(30.))
                         .px_2()
                         .gap_2()
-                        .rounded(px(6.))
+                        .rounded(kit::rpx(6.))
                         .cursor_pointer()
                         .text_size(kit::rpx(12.))
                         .hover(move |s| s.bg(hover))
@@ -497,11 +497,11 @@ impl QmtApp {
                 v_flex()
                     .id(kit::keyed("prov-method-menu", pkey.clone()))
                     .absolute()
-                    .top(px(36.))
+                    .top(kit::rpx(36.))
                     .right_0()
-                    .w(px(160.))
+                    .w(kit::rpx(160.))
                     .p_1()
-                    .rounded(px(10.))
+                    .rounded(kit::rpx(10.))
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
@@ -629,13 +629,12 @@ impl QmtApp {
             let (a, prov) = (agent.clone(), pr.provider.clone());
             h_flex()
                 .gap_2()
-                .px(px(12.))
-                .py(px(11.2))
+                .px(kit::rpx(12.))
+                .py(kit::rpx(11.2))
                 .border_t_1()
                 .border_color(subtle_border)
                 .child(
-                    Input::new(&self.settings.key_input)
-                        .small()
+                    kit::small_input(&self.settings.key_input)
                         .flex_1()
                         .mask_toggle(),
                 )
@@ -682,11 +681,11 @@ impl QmtApp {
         let (subtle_border, subtle_surface) = (v.subtle_border, v.subtle_surface);
         let detail_row = |first: bool| {
             h_flex()
-                .min_h(px(54.))
+                .min_h(kit::rpx(54.))
                 .justify_between()
                 .gap_4()
-                .px(px(12.))
-                .py(px(10.4))
+                .px(kit::rpx(12.))
+                .py(kit::rpx(10.4))
                 .when(!first, |el| el.border_t_1().border_color(subtle_border))
         };
         let label = |title: &'static str, sub: Div| {
@@ -702,7 +701,7 @@ impl QmtApp {
                         .child(title),
                 )
                 .child(
-                    sub.mt(px(2.5))
+                    sub.mt(kit::rpx(2.5))
                         .text_size(kit::rpx(11.2))
                         .text_color(p.muted),
                 )
@@ -715,7 +714,7 @@ impl QmtApp {
 
         v_flex()
                     .mt_1()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .bg(subtle_surface)
                     .child(match select {
                         None => detail_row(true).child(label("Authentication", div().child("No credentials required"))),
@@ -745,7 +744,7 @@ impl QmtApp {
                         )
                     })
                     .when(!actions.is_empty(), |el| {
-                        el.child(h_flex().flex_wrap().gap(px(7.2)).px(px(12.)).py(px(11.2)).border_t_1().border_color(subtle_border).children(actions))
+                        el.child(h_flex().flex_wrap().gap(kit::rpx(7.2)).px(kit::rpx(12.)).py(kit::rpx(11.2)).border_t_1().border_color(subtle_border).children(actions))
                     })
                     .children(editor)
     }
@@ -794,12 +793,12 @@ impl QmtApp {
             v_flex()
                 .id("maint-progress")
                 .debug_selector(|| "maint-progress".into())
-                .mx(px(14.4))
-                .my(px(11.2))
+                .mx(kit::rpx(14.4))
+                .my(kit::rpx(11.2))
                 .px_3()
                 .py_2()
-                .gap(px(6.))
-                .rounded(px(8.))
+                .gap(kit::rpx(6.))
+                .rounded(kit::rpx(8.))
                 .border_1()
                 .border_color(subtle_border)
                 .bg(subtle_surface)
@@ -819,7 +818,7 @@ impl QmtApp {
                 .when_some(pr.percent, |el, pct| {
                     el.child(
                         div()
-                            .h(px(4.))
+                            .h(kit::rpx(4.))
                             .w_full()
                             .rounded_full()
                             .bg(subtle_border)
@@ -840,8 +839,8 @@ impl QmtApp {
         let failed_box = (!failed.is_empty()).then(|| {
             let n = failed.len();
             v_flex()
-                .px(px(14.4))
-                .py(px(8.8))
+                .px(kit::rpx(14.4))
+                .py(kit::rpx(8.8))
                 .border_t_1()
                 .border_color(subtle_border)
                 .child(
@@ -876,31 +875,28 @@ impl QmtApp {
                         })),
                 )
                 .when(failed_open, |el| {
-                    el.child(
-                        v_flex()
-                            .mt(px(8.8))
-                            .gap(px(5.6))
-                            .children(failed.iter().map(|(name, msg)| {
-                                h_flex()
-                                    .items_start()
-                                    .gap(px(11.2))
-                                    .text_size(kit::rpx(11.5))
-                                    .child(
-                                        div()
-                                            .min_w(px(112.))
-                                            .text_color(p.text)
-                                            .font_semibold()
-                                            .child(name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_color(p.muted)
-                                            .child(msg.clone()),
-                                    )
-                            })),
-                    )
+                    el.child(v_flex().mt(kit::rpx(8.8)).gap(kit::rpx(5.6)).children(
+                        failed.iter().map(|(name, msg)| {
+                            h_flex()
+                                .items_start()
+                                .gap(kit::rpx(11.2))
+                                .text_size(kit::rpx(11.5))
+                                .child(
+                                    div()
+                                        .min_w(kit::rpx(112.))
+                                        .text_color(p.text)
+                                        .font_semibold()
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(p.muted)
+                                        .child(msg.clone()),
+                                )
+                        }),
+                    ))
                 })
         });
         v_flex()
@@ -926,11 +922,11 @@ impl QmtApp {
                 let color = if is_err { p.danger } else { p.success };
                 el.child(
                     div()
-                        .mx(px(14.4))
-                        .my(px(11.2))
+                        .mx(kit::rpx(14.4))
+                        .my(kit::rpx(11.2))
                         .px_3()
                         .py_2()
-                        .rounded(px(8.))
+                        .rounded(kit::rpx(8.))
                         .bg(color.opacity(0.1))
                         .text_size(kit::rpx(12.))
                         .text_color(color)
@@ -947,7 +943,7 @@ impl QmtApp {
             .gap_2()
             .px_3()
             .py_2()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.danger.opacity(0.1))
             .text_sm()
             .child(kit::icon(IconName::CircleAlert, 15., p.danger))

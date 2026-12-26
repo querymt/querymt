@@ -12,7 +12,7 @@ pub(super) fn copied_badge(p: &Palette) -> Div {
         .px_1()
         .gap_1()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(kit::rpx(4.))
         .bg(p.card)
         .text_color(p.text)
         .whitespace_nowrap()
@@ -30,7 +30,7 @@ pub(super) fn copy_tooltip(
 ) -> Tooltip {
     Tooltip::element(move |_, _| match &value {
         Some(v) => v_flex()
-            .max_w(px(kit::TOOLTIP_MAX_W))
+            .max_w(kit::rpx(kit::TOOLTIP_MAX_W))
             .gap_0p5()
             .child(
                 div()
@@ -153,13 +153,13 @@ pub(super) fn render_failure(
         .gap_3()
         .px_4()
         .py_3()
-        .rounded(px(12.))
+        .rounded(kit::rpx(12.))
         .bg(tone.opacity(0.07))
         .border_1()
         .border_color(tone.opacity(0.22))
         .child(
             div()
-                .pt(px(1.))
+                .pt(kit::rpx(1.))
                 .child(kit::icon(IconName::TriangleAlert, 16., tone)),
         )
         .child(
@@ -245,7 +245,7 @@ pub(super) fn render_expansion(item_key: &str, expansion: &str, rc: &RenderCtx) 
         .min_w_0()
         .px_3p5()
         .py_2()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(p.card)
         .border_1()
         .border_color(p.border)
@@ -491,9 +491,9 @@ pub(super) fn turn_actions(
                     let _ = weak.update(cx, |this, cx| this.toggle_turn_diff(ix, cx));
                 })
                 .flex_none()
-                .gap(px(5.6))
-                .px(px(8.))
-                .py(px(4.5))
+                .gap(kit::rpx(5.6))
+                .px(kit::rpx(8.))
+                .py(kit::rpx(4.5))
                 .rounded_full()
                 .bg(p.chip)
                 .font_family(rc.mono.clone())
@@ -545,7 +545,7 @@ pub(super) fn render_user_attachment(
     let frame = div()
         .id(id)
         .flex_none()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .border_1()
         .border_color(p.border)
         .bg(p.card)
@@ -556,7 +556,7 @@ pub(super) fn render_user_attachment(
         Some(image) => {
             let (weak, key, hover) = (rc.weak.clone(), key.to_string(), p.accent);
             frame
-                .size(px(48.))
+                .size(kit::rpx(48.))
                 .cursor_pointer()
                 .hover(move |s| s.border_color(hover))
                 .on_click(move |_, _window, cx| {
@@ -565,7 +565,7 @@ pub(super) fn render_user_attachment(
                 .child(
                     img(image)
                         .size_full()
-                        .rounded(px(9.))
+                        .rounded(kit::rpx(9.))
                         .object_fit(ObjectFit::Cover),
                 )
                 .into_any_element()
@@ -575,7 +575,7 @@ pub(super) fn render_user_attachment(
             .gap_2()
             .px_2p5()
             .py_1p5()
-            .max_w(px(240.))
+            .max_w(kit::rpx(240.))
             .text_xs()
             .child(kit::icon(
                 if a.is_image() {
@@ -675,8 +675,8 @@ fn render_user_message(
                                 div()
                                     .min_w_0()
                                     .px_3p5()
-                                    .py(px(if rc.density.is_compact() { 6. } else { 8. }))
-                                    .rounded(px(rc.density.bubble_radius()))
+                                    .py(kit::rpx(if rc.density.is_compact() { 6. } else { 8. }))
+                                    .rounded(kit::rpx(rc.density.bubble_radius()))
                                     .bg(p.accent_dim),
                                 rc.density,
                             )
@@ -744,7 +744,7 @@ fn render_user_message(
         })
         .child(
             h_flex()
-                .h(px(26.))
+                .h(kit::rpx(26.))
                 .pr_1()
                 .gap_0p5()
                 .invisible()
@@ -758,7 +758,7 @@ fn render_user_message(
                             .debug_selector(|| "user-command-toggle".into())
                             .gap_0p5()
                             .px_1()
-                            .rounded(px(4.))
+                            .rounded(kit::rpx(4.))
                             .cursor_pointer()
                             .text_xs()
                             .text_color(p.dim)
@@ -827,13 +827,13 @@ pub(super) fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement 
             .gap_3()
             .px_4()
             .py_3()
-            .rounded(px(12.))
+            .rounded(kit::rpx(12.))
             .bg(p.warn.opacity(0.08))
             .border_1()
             .border_color(p.warn.opacity(0.25))
             .child(
                 div()
-                    .pt(px(1.))
+                    .pt(kit::rpx(1.))
                     .child(kit::icon(IconName::Gauge, 16., p.warn)),
             )
             .child(
@@ -883,7 +883,7 @@ pub(super) fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement 
 /// (design D15); the main window keeps the theme's font at its small size.
 pub(super) fn prose<E: Styled>(el: E, density: Density) -> E {
     if density.is_compact() {
-        el.text_size(px(COMPACT_PROSE_PX))
+        el.text_size(kit::rpx(COMPACT_PROSE_PX))
             .font_family(kit::SYSTEM_UI)
     } else {
         el.text_sm()
@@ -956,14 +956,14 @@ pub(super) fn row_frame(
         .w_full()
         .flex()
         .justify_center()
-        .px(px(rc.density.row_pad()))
+        .px(kit::rpx(rc.density.row_pad()))
         .when(top, |el| el.pt_1())
         .when(bottom, |el| el.pb_1())
         .when(reverted, |el| el.opacity(0.5))
         .child(
             div()
                 .w_full()
-                .max_w(px(rc.density.column_max()))
+                .max_w(kit::rpx(rc.density.column_max()))
                 .child(body),
         )
         .into_any_element()
@@ -1008,7 +1008,7 @@ pub(super) fn render_command(
         .w_full()
         .gap_2()
         .px_1p5()
-        .min_h(px(26.))
+        .min_h(kit::rpx(26.))
         .items_center()
         .rounded(rc.radius)
         .border_1()
@@ -1100,7 +1100,7 @@ pub(super) fn render_command(
             })
             .child(
                 h_flex()
-                    .h(px(26.))
+                    .h(kit::rpx(26.))
                     .pr_1()
                     .invisible()
                     .group_hover(group, |s| s.visible())
@@ -1220,7 +1220,7 @@ pub(super) fn render_compaction(item: &Item, c: &Compaction, rc: &RenderCtx) -> 
                             .id(SharedString::from(format!("ctoggle-{}", item.key)))
                             .gap_0p5()
                             .px_1()
-                            .rounded(px(4.))
+                            .rounded(kit::rpx(4.))
                             .cursor_pointer()
                             .text_color(p.dim)
                             .hover(move |s| s.text_color(hover_fg))
@@ -1265,7 +1265,7 @@ pub(super) fn render_compaction(item: &Item, c: &Compaction, rc: &RenderCtx) -> 
             .mt_2()
             .px_4()
             .py_3()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.card)
             .when_some(instructions, |el, text| {
                 el.child(

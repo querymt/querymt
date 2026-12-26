@@ -102,12 +102,12 @@ impl SessionPane {
             div()
                 .id("load-error-details")
                 .w_full()
-                .max_w(px(self.density.column_max()))
-                .max_h(px(320.))
+                .max_w(kit::rpx(self.density.column_max()))
+                .max_h(kit::rpx(320.))
                 .overflow_y_scroll()
                 .px_4()
                 .py_3()
-                .rounded(px(10.))
+                .rounded(kit::rpx(10.))
                 .bg(p.card)
                 .border_1()
                 .border_color(p.border)
@@ -117,7 +117,7 @@ impl SessionPane {
                 .whitespace_normal()
                 .children(
                     text.lines()
-                        .map(|l| div().min_h(px(14.)).child(l.to_string()))
+                        .map(|l| div().min_h(kit::rpx(14.)).child(l.to_string()))
                         .collect::<Vec<_>>(),
                 )
                 .map(|el| self.smooth_scroll.region("load-error-details", el))
@@ -300,7 +300,7 @@ impl SessionPane {
                                     // Top: start below the fade, so nothing is dimmed at rest.
                                     // Bottom: the composer floats over the list's end, so the
                                     // last message can scroll above it.
-                                    .pt(px(TRANSCRIPT_TOP_FADE_H))
+                                    .pt(kit::rpx(TRANSCRIPT_TOP_FADE_H))
                                     .pb(px(composer_h)),
                                 ),
                             )
@@ -334,7 +334,7 @@ impl SessionPane {
                                         .top_0()
                                         .left_0()
                                         .right_0()
-                                        .h(px(TRANSCRIPT_TOP_FADE_H))
+                                        .h(kit::rpx(TRANSCRIPT_TOP_FADE_H))
                                         .bg(linear_gradient(
                                             180.,
                                             linear_color_stop(p.bg, 0.),
@@ -367,12 +367,12 @@ impl SessionPane {
             };
             let can_cancel = running && !waiting;
             let (dim, mono) = (p.dim, kit::mono_family(cx));
-            halo_pill(h_flex().id("activity-bar"), &p, glass)
+            halo_pill(h_flex().id("activity-bar"), &p, glass, cx)
                 .debug_selector(|| "activity-bar".into())
                 .min_w_0()
                 .max_w_full()
                 .gap_2()
-                .px(px(11.))
+                .px(kit::rpx(11.))
                 .child(if waiting {
                     kit::icon(IconName::MessageCircleQuestionMark, 14., p.accent).into_any_element()
                 } else {
@@ -417,7 +417,7 @@ impl SessionPane {
                         let mono = mono.clone();
                         Tooltip::element(move |_, _| {
                             v_flex()
-                                .max_w(px(512.))
+                                .max_w(kit::rpx(512.))
                                 .gap_1()
                                 .when_some(cmd.clone(), |el, c| {
                                     el.child(div().font_family(mono.clone()).text_xs().child(c))
@@ -447,9 +447,9 @@ impl SessionPane {
                 "{count} waiting {}",
                 if count == 1 { "message" } else { "messages" }
             );
-            halo_pill(h_flex().id("waiting-bubble"), &p, glass)
-                .gap(px(6.4))
-                .px(px(9.6))
+            halo_pill(h_flex().id("waiting-bubble"), &p, glass, cx)
+                .gap(kit::rpx(6.4))
+                .px(kit::rpx(9.6))
                 .cursor_pointer()
                 .when(waiting_open, |el| {
                     el.text_color(text)
@@ -552,7 +552,7 @@ impl SessionPane {
                     );
                     div()
                         .flex_none()
-                        .size(px(24.))
+                        .size(kit::rpx(24.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -583,19 +583,19 @@ impl SessionPane {
                 });
                 h_flex()
                     .flex_none()
-                    .min_h(px(32.))
+                    .min_h(kit::rpx(32.))
                     .items_start()
                     .gap_2()
                     .pl_2()
-                    .pr(px(6.))
+                    .pr(kit::rpx(6.))
                     .py_1()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .bg(p.card)
                     .child(
                         h_flex()
                             .flex_none()
                             .gap_1()
-                            .h(px(20.))
+                            .h(kit::rpx(20.))
                             .text_size(kit::rpx(10.2))
                             .font_semibold()
                             .text_color(p.warn)
@@ -632,11 +632,11 @@ impl SessionPane {
                                 .id(kit::keyed("waiting-rm", id.clone()))
                                 .debug_selector(move || selector)
                                 .flex_none()
-                                .size(px(24.))
+                                .size(kit::rpx(24.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(8.))
+                                .rounded(kit::rpx(8.))
                                 .when(busy, |el| el.opacity(0.45))
                                 .when(!busy, |el| {
                                     el.cursor_pointer().hover(move |s| s.bg(p.card_hover))
@@ -655,8 +655,8 @@ impl SessionPane {
                 .id("waiting-panel")
                 .occlude()
                 .w_full()
-                .p(px(5.))
-                .rounded(px(12.))
+                .p(kit::rpx(5.))
+                .rounded(kit::rpx(12.))
                 .border_1()
                 .border_color(p.border)
                 .bg(kit::overlay_fill(&p))
@@ -664,9 +664,9 @@ impl SessionPane {
                 .child(
                     v_flex()
                         .id("waiting-list")
-                        .max_h(px(256.))
+                        .max_h(kit::rpx(256.))
                         .overflow_y_scroll()
-                        .gap(px(3.))
+                        .gap(kit::rpx(3.))
                         .children(rows)
                         .map(|el| self.smooth_scroll.region("waiting-list", el)),
                 )
@@ -694,7 +694,7 @@ impl SessionPane {
                 .gap_2()
                 .px_4()
                 .py_3()
-                .rounded(px(14.))
+                .rounded(kit::rpx(14.))
                 .bg(kit::overlay_fill(&p))
                 .border_1()
                 .border_color(p.border)
@@ -710,8 +710,8 @@ impl SessionPane {
             BoxShadow {
                 color: if self.glass { p.bg.opacity(0.) } else { p.bg },
                 offset: point(px(0.), px(0.)),
-                blur_radius: px(COMPOSER_HALO_BLUR),
-                spread_radius: px(COMPOSER_HALO_SPREAD),
+                blur_radius: kit::ui_px(cx, COMPOSER_HALO_BLUR),
+                spread_radius: kit::ui_px(cx, COMPOSER_HALO_SPREAD),
                 inset: false
             };
             COMPOSER_HALO_LAYERS
@@ -752,9 +752,9 @@ impl SessionPane {
             .bottom_0()
             .flex()
             .justify_center()
-            .px(px(self.density.row_pad()))
+            .px(kit::rpx(self.density.row_pad()))
             .pb_4()
-            .pt(px(COMPOSER_FADE_H))
+            .pt(kit::rpx(COMPOSER_FADE_H))
             // Fades in over the top strip, then stays a partial veil so text
             // that scrolled past is still faintly visible beside and below.
             .bg(linear_gradient(
@@ -769,7 +769,7 @@ impl SessionPane {
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(self.density.column_max()))
+                    .max_w(kit::rpx(self.density.column_max()))
                     .gap_2()
                     .children(mcp_notice.map(cover))
                     .child(dock)
@@ -937,15 +937,15 @@ impl SessionPane {
         // on the same row (and baseline) as the activity bar and bubbles.
         let scroll_pill = (!at_bottom).then(|| {
             let (hover, text) = (p.card, p.text);
-            halo_pill(div().id("scroll-latest"), &p, glass)
+            halo_pill(div().id("scroll-latest"), &p, glass, cx)
                 .ml_auto()
-                .w(px(32.))
+                .w(kit::rpx(32.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover).text_color(text))
-                .child(gpui_kit::component::Icon::new(IconName::ChevronDown).size(px(16.)))
+                .child(gpui_kit::component::Icon::new(IconName::ChevronDown).size(kit::rpx(16.)))
                 .tooltip(|window, cx| {
                     kit::wrap_tip("Scroll to latest message and follow new content")
                         .build(window, cx)
@@ -975,7 +975,7 @@ impl SessionPane {
                     .child(
                         h_flex()
                             .px_1()
-                            .gap(px(6.4))
+                            .gap(kit::rpx(6.4))
                             .min_w_0()
                             .children(waiting_bubble)
                             .children(quotes_bubble)
@@ -995,11 +995,11 @@ impl SessionPane {
                 el.child(
                     h_flex()
                         .flex_none()
-                        .mx(px(self.density.row_pad()))
+                        .mx(kit::rpx(self.density.row_pad()))
                         .gap_2()
                         .px_3()
                         .py_1p5()
-                        .rounded(px(8.))
+                        .rounded(kit::rpx(8.))
                         .bg(p.danger.opacity(0.1))
                         .text_xs()
                         .text_color(p.danger)
@@ -1051,13 +1051,13 @@ fn request_row(
 
 /// The pill of the dock row: a page-coloured fill with a feathered glow, or, over
 /// a material, the composer's faint pill (`dock_fill`).
-pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful<Div> {
+pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool, cx: &App) -> Stateful<Div> {
     let el = el
         // It floats over the transcript, see `floating_bottom`.
         .block_mouse_except_scroll()
         .flex_none()
         .h(kit::rpx(DOCK_ROW_H))
-        .rounded(px(8.))
+        .rounded(kit::rpx(8.))
         .text_color(p.muted);
     let (fill, border) = dock_fill(p, glass);
     if let Some(border) = border {
@@ -1068,22 +1068,22 @@ pub(super) fn halo_pill(el: Stateful<Div>, p: &Palette, glass: bool) -> Stateful
         BoxShadow {
             color: p.bg,
             offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(4.),
+            blur_radius: kit::ui_px(cx, 0.),
+            spread_radius: kit::ui_px(cx, 4.),
             inset: false,
         },
         BoxShadow {
             color: p.bg.opacity(0.85),
             offset: point(px(0.), px(0.)),
-            blur_radius: px(12.),
-            spread_radius: px(4.),
+            blur_radius: kit::ui_px(cx, 12.),
+            spread_radius: kit::ui_px(cx, 4.),
             inset: false,
         },
         BoxShadow {
             color: p.bg.opacity(0.5),
             offset: point(px(0.), px(0.)),
-            blur_radius: px(28.),
-            spread_radius: px(9.),
+            blur_radius: kit::ui_px(cx, 28.),
+            spread_radius: kit::ui_px(cx, 9.),
             inset: false,
         },
     ])

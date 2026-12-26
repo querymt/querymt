@@ -5,8 +5,8 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{h_flex, v_flex, window_paddings};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -157,6 +157,8 @@ pub(super) struct OptionSelect {
     /// Last painted trigger bounds per select and window height, to place the menu.
     pub(super) triggers: [Bounds<Pixels>; 2],
     pub(super) viewport_h: Pixels,
+    /// Width of the window without its frame, which the menu keeps inside.
+    pub(super) room_w: Pixels,
     /// Where the open select menu was placed (it overhangs the Options panel).
     pub(super) menu_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
 }
@@ -178,6 +180,7 @@ impl OptionSelect {
             scroll: ScrollHandle::new(),
             triggers: Default::default(),
             viewport_h: px(0.),
+            room_w: px(0.),
             menu_bounds: Default::default(),
         }
     }
@@ -324,7 +327,7 @@ impl QmtApp {
                 .child(div().flex_1().min_w_0().child(error))
                 .child(
                     kit::flat_btn("peer-profiles-retry", true, true, p)
-                        .h(px(26.))
+                        .h(kit::rpx(26.))
                         .child("Retry")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.store
@@ -484,8 +487,8 @@ impl QmtApp {
             let positioner = Positioner::side(trigger_bounds)
                 .placement(Placement::Bottom)
                 .align(Align::Start)
-                .offset(px(4.))
-                .margin(px(MENU_MARGIN))
+                .offset(kit::ui_px(cx, 4.))
+                .margin(kit::ui_px(cx, MENU_MARGIN))
                 .on_position({
                     let bounds = self.start.select.menu_bounds.clone();
                     move |pos| bounds.set(pos.bounds)
@@ -500,13 +503,20 @@ impl QmtApp {
                 .child(trigger)
                 .children(list)
                 .on_prepaint(move |bounds, window, cx| {
-                    let viewport = window.viewport_size().height;
+                    let viewport = window.viewport_size();
+                    let frame = window_paddings(window);
+                    let room_w = viewport.width - frame.left - frame.right;
                     let _ = this.update(cx, |this, cx| {
-                        let slot = &mut this.start.select.triggers[menu as usize];
-                        if *slot != bounds || this.start.select.viewport_h != viewport {
+                        let select = &mut this.start.select;
+                        let slot = &mut select.triggers[menu as usize];
+                        if *slot != bounds
+                            || select.viewport_h != viewport.height
+                            || select.room_w != room_w
+                        {
                             *slot = bounds;
-                            this.start.select.viewport_h = viewport;
-                            if this.start.select.menu == Some(menu) {
+                            select.viewport_h = viewport.height;
+                            select.room_w = room_w;
+                            if select.menu == Some(menu) {
                                 cx.notify();
                             }
                         }
@@ -517,13 +527,13 @@ impl QmtApp {
     }
 
     /// Row-list height that lets the menu fit on the roomier side of the trigger.
-    fn option_list_max_h(&self, menu: OptionMenu) -> Pixels {
+    fn option_list_max_h(&self, menu: OptionMenu, cx: &App) -> Pixels {
         let trigger = self.start.select.triggers[menu as usize];
         let below = self.start.select.viewport_h - trigger.bottom();
         let above = trigger.top();
         // Search box, paddings, gap, offset, window margin and frame inset.
-        let chrome = px(32. + 8. + 4. + 2. + 4. + MENU_MARGIN + 16.);
-        (below.max(above) - chrome).clamp(px(MIN_LIST_H), px(MAX_LIST_H))
+        let chrome = kit::ui_px(cx, 32. + 8. + 4. + 2. + 4. + MENU_MARGIN + 16.);
+        (below.max(above) - chrome).clamp(kit::ui_px(cx, MIN_LIST_H), kit::ui_px(cx, MAX_LIST_H))
     }
 
     fn render_option_menu(
@@ -543,7 +553,7 @@ impl QmtApp {
                     let id = item.id.clone();
                     let disabled = item.disabled;
                     let name = div()
-                        .max_w(px(180.))
+                        .max_w(kit::rpx(180.))
                         .truncate()
                         .text_color(if disabled { p.dim } else { p.text })
                         .font_weight(if checked {
@@ -568,17 +578,17 @@ impl QmtApp {
                         .flex_none()
                         .px_2()
                         .gap_3()
-                        .rounded(px(6.))
+                        .rounded(kit::rpx(6.))
                         .text_size(kit::rpx(12.))
                         .children(item.icon.map(|icon| kit::icon(icon, 13., p.dim)))
                         .map(|el| {
                             if disabled {
                                 // The reason below the name, never cut off.
-                                el.min_h(px(30.)).py_1().cursor_default().child(
+                                el.min_h(kit::rpx(30.)).py_1().cursor_default().child(
                                     v_flex().flex_1().min_w_0().child(name).child(description),
                                 )
                             } else {
-                                el.h(px(30.))
+                                el.h(kit::rpx(30.))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
                                     .when(ix == self.start.select.cursor, |el| el.bg(hover))
@@ -589,7 +599,7 @@ impl QmtApp {
                         .children(menu.tag(&item.id).map(|tag| {
                             div()
                                 .flex_none()
-                                .max_w(px(110.))
+                                .max_w(kit::rpx(110.))
                                 .truncate()
                                 .font_family(kit::mono_family(cx))
                                 .text_size(kit::rpx(11.))
@@ -597,8 +607,10 @@ impl QmtApp {
                                 .child(tag)
                         }))
                         .child(
-                            kit::icon(IconName::Check, 13., p.accent)
+                            div()
                                 .flex_none()
+                                .debug_selector(|| format!("opt-check-{}", item.id))
+                                .child(kit::icon(IconName::Check, 13., p.accent))
                                 .when(!checked, |el| el.invisible()),
                         )
                         .when(!disabled, |el| {
@@ -613,10 +625,12 @@ impl QmtApp {
 
         v_flex()
             .id(("opt-menu", menu as usize))
-            .w(px(460.))
+            .debug_selector(|| "opt-menu".into())
+            .w(kit::rpx(460.))
+            .max_w((self.start.select.room_w - kit::ui_px(cx, MENU_MARGIN * 2.)).max(px(0.)))
             .p_1()
             .gap_1()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -638,25 +652,24 @@ impl QmtApp {
             // Search box like the session list's.
             .child(
                 h_flex()
-                    .h(px(32.))
+                    .h(kit::rpx(32.))
                     .px_2p5()
                     .gap_2()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .bg(p.card)
                     .border_1()
                     .border_color(p.border)
                     .child(kit::icon(IconName::Search, 14., p.dim))
                     .child(
-                        Input::new(&self.start.select.query)
+                        kit::small_input(&self.start.select.query)
                             .appearance(false)
-                            .small()
                             .flex_1(),
                     ),
             )
             .child(
                 v_flex()
                     .id(("opt-list", menu as usize))
-                    .max_h(self.option_list_max_h(menu))
+                    .max_h(self.option_list_max_h(menu, cx))
                     .overflow_y_scroll()
                     .track_scroll(&self.start.select.scroll)
                     .children(rows)
@@ -706,6 +719,108 @@ mod tests {
         assert_eq!(select.cursor, 0, "one row: the cursor wraps onto itself");
         assert!(!select.step_cursor(true, 0));
         assert_eq!(select.cursor, 0);
+    }
+
+    /// The menu is wider than a small window at a large interface size: it
+    /// narrows to it, keeps its margins, and its rows their name, tag and
+    /// check mark; a row is chosen with the keyboard and the mouse.
+    #[gpui_kit::test]
+    fn the_menu_keeps_inside_a_narrow_window(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::test_window::{fit, scroll, settle};
+        use gpui_kit::{AppContext as _, Modifiers, VisualTestContext, px};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::launch::peer_fixture();
+        let profiles = (0..8).map(|i| {
+            let id = format!("team-profile-{i}");
+            profile(&id, &format!("Backend reviewer {i}"), "Reviews changes")
+        });
+        crate::store::launch::profiles_for_test(&mut store, profiles.collect());
+        let store = cx.update(|cx| cx.new(|_| store));
+        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
+            cx.new(|cx| crate::ui::QmtApp::new(store.clone(), window, cx))
+        });
+        let chosen = |cx: &mut gpui_kit::TestAppContext| {
+            store.read_with(cx, |s, _| s.launch_profile("test-agent").to_string())
+        };
+        for at in [
+            (16., 1300., 860.),
+            (16., 900., 560.),
+            (24., 900., 560.),
+            (28., 900., 560.),
+            (32., 900., 560.),
+            (32., 900., 700.),
+            (32., 1300., 860.),
+        ] {
+            let (ui, width, height) = at;
+            let open = |cx: &mut gpui_kit::TestAppContext| {
+                cx.update_window(handle, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.go(crate::ui::Page::Start, cx);
+                        app.start.options_open = true;
+                        app.open_option_menu(OptionMenu::Profile, window, cx);
+                    })
+                })
+                .unwrap();
+                settle(cx, handle);
+            };
+            let bounds = |cx: &mut gpui_kit::TestAppContext, id: &'static str| {
+                VisualTestContext::from_window(handle, cx)
+                    .debug_bounds(id)
+                    .unwrap_or_else(|| panic!("{at:?}: {id}"))
+            };
+            fit(cx, handle, &app, at);
+            cx.update(|cx| {
+                store.update(cx, |s, cx| {
+                    s.set_launch_profile("test-agent", DEFAULT_PROFILE, cx)
+                })
+            });
+            open(cx);
+            let menu = bounds(cx, "opt-menu");
+            // The menu is put on a whole pixel.
+            let margin = px(super::MENU_MARGIN * ui / 16. - 1.);
+            assert!(
+                menu.left() >= margin && menu.right() <= px(width) - margin,
+                "{at:?}: {menu:?}"
+            );
+            assert!(
+                menu.top() >= margin && menu.bottom() <= px(height) - margin,
+                "{at:?}: {menu:?}"
+            );
+            if ui == 16. {
+                assert_eq!(menu.size.width, px(460.));
+            }
+            let (row, check) = (
+                bounds(cx, "opt-row-default"),
+                bounds(cx, "opt-check-default"),
+            );
+            assert!(row.is_contained_within(&menu), "{at:?}: {row:?}");
+            assert!(check.is_contained_within(&row), "{at:?}: {check:?}");
+            let size = px(13. * ui / 16.);
+            assert!(
+                (check.size.width - size).abs() < px(1.),
+                "{at:?}: {check:?}"
+            );
+
+            // The keyboard: down one row.
+            VisualTestContext::from_window(handle, cx).simulate_keystrokes("down enter");
+            settle(cx, handle);
+            assert_eq!(chosen(cx), "team-profile-0", "{at:?}");
+
+            // The mouse: the last row, scrolled to.
+            open(cx);
+            let menu = bounds(cx, "opt-menu");
+            let first = bounds(cx, "opt-row-default");
+            scroll(cx, handle, first.center(), 3000.);
+            let last = bounds(cx, "opt-row-team-profile-7");
+            assert!(last.is_contained_within(&menu), "{at:?}: {last:?}");
+            VisualTestContext::from_window(handle, cx)
+                .simulate_click(last.center(), Modifiers::none());
+            settle(cx, handle);
+            assert_eq!(chosen(cx), "team-profile-7", "{at:?}");
+        }
     }
 
     #[test]

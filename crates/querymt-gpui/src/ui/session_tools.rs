@@ -368,7 +368,7 @@ fn tool_row(group: &str, tool: &ToolRow, p: &Palette) -> Stateful<Div> {
                     let tip_selector = tip_selector.clone();
                     div()
                         .debug_selector(move || tip_selector)
-                        .max_w(px(kit::TOOLTIP_MAX_W))
+                        .max_w(kit::rpx(kit::TOOLTIP_MAX_W))
                         .child(tip.clone())
                 })
                 .build(window, cx)
@@ -548,10 +548,9 @@ pub(crate) fn open_tools_dialog(
     let view = cx.new(|cx| SessionTools::new(store, key, cx));
     window.open_dialog(cx, {
         let view = view.clone();
-        move |dialog, _, _| {
-            dialog
+        move |dialog, _, cx| {
+            kit::dialog(dialog, 520., cx)
                 .title("Tools")
-                .width(px(520.))
                 .entrance(kit::DIALOG_ENTRANCE)
                 .child(view.clone())
         }

@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -704,13 +704,13 @@ impl SessionPane {
                 .absolute()
                 .top_2()
                 .right_4()
-                .w(px(340.))
-                .h(px(40.))
+                .w(kit::rpx(340.))
+                .h(kit::rpx(40.))
                 .pl_3()
                 .pr_1()
                 .gap_1()
                 .items_center()
-                .rounded(px(12.))
+                .rounded(kit::rpx(12.))
                 .bg(p.popover)
                 .border_1()
                 .border_color(p.border)
@@ -723,7 +723,7 @@ impl SessionPane {
                     cx.stop_propagation();
                 }))
                 .child(
-                    Input::new(&bar.input)
+                    kit::input(&bar.input)
                         .appearance(false)
                         .text_color(p.text)
                         .aria_label("Find in session")
@@ -734,7 +734,7 @@ impl SessionPane {
                     div()
                         .id("find-label")
                         .flex_none()
-                        .min_w(px(64.))
+                        .min_w(kit::rpx(64.))
                         .text_xs()
                         .text_right()
                         .text_color(p.dim)

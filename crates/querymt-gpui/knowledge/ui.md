@@ -442,14 +442,13 @@ last frame, since the kit exposes no scroll position; `SessionPane.items.diff_ca
 holds one `DiffView` per expanded edit card (`sync_diff_cards`, run at the top of
 `render_session`: created on expand, dropped on collapse or when the session changes), handed
 to the row renderer through `RenderCtx.diff_cards`. An edit card is as tall as its diff, up
-to `Density::diff_block_h` (scaled with the code size), and scrolls beyond it: the kit's list
+to `Density::diff_block_h` (scaled as code is), and scrolls beyond it: the kit's list
 cannot size itself to its rows, so `diff_view::section_rows` counts the rows the kit
 projects from each section's patch (hunk and fold rows, code rows per layout) and
-`DiffView::card_height` sizes them as the kit does, in device pixels, with the rem pinned at
-`DIFF_REM` (the viewer is drawn under `PinRem`). Keep `CONTEXT_LINES` and
+`DiffView::card_height` sizes them as the kit does, in device pixels, from the window's rem. Keep `CONTEXT_LINES` and
 `MIN_COLLAPSED_LINES` set on the state, or the count drifts from the drawing. When the
 lines scroll sideways the kit's horizontal scrollbar lies over the viewer's bottom, so the
-card adds `Scrollbar::width()`; overflow is estimated as the kit does (widest lines shaped
+card adds `Scrollbar::width()`, scaled; overflow is estimated as the kit does (widest lines shaped
 in the code font, plus gutters) against the card's width as last laid out
 (`DiffView::width_probe`, a canvas that re-renders the pane when it changes). An edit card's
 footer holds one control, the wrap toggle (`diff-wrap-<id>`; `wrap:<call id>` in `expanded`,
@@ -1119,21 +1118,48 @@ Settings > Appearance (font pickers, size inputs, presets).
   listed once with `all_font_names`; monospace ones found in the background by comparing
   the advance of `i` and `W`) and skipped, with a `warn!`, on a miss. On wasm only the
   bundled families are offered.
-- **Interface size vs code size.** The interface size is the window rem (`Root` sets it
-  from `Theme::font_size`). Code text is sized with `kit::mono_px(cx, px)`: the design px
-  times `kit::mono_scale` (code size / 13), in absolute pixels. Code blocks, diffs, tool
-  output and their scroll blocks follow the code size only, not the interface size, like an
-  editor's buffer font ("Code size 14" is 14 px code at any interface size). Padding around
-  code stays rem-based (`kit::rpx`). Inline code is the exception: it sets no size, so the
-  library keeps it at 0.875 of the surrounding text and it scales with that text (the
-  interface size in the main view, the fixed prose size in the HUD), not with the code size.
-  Mono text that only names the family and inherits its size (ids, labels) follows the
-  interface size.
+- **Everything follows the interface size**, like zoom in a browser. The interface size is
+  the window's rem (`Root` sets it from `Theme::font_size`); 16 is normal. Every size is
+  written in design pixels at 16 with `kit::rpx`, or `kit::ui_px(cx, ..)` where a `Pixels`
+  is needed (sums with measured sizes, shadows, window sizes). A width that is saved (the
+  sidebar, the turn changes panel) is in design pixels too. Plain `px` is for what keeps
+  its size: one-pixel lines, the window's frame, the system's window buttons, and values
+  that were measured. `sizes_follow_the_interface_size` in `src/source_budget_tests.rs`
+  fails on any other (`PLAIN_PIXELS` lists the exceptions), and `src/ui/scale_tests.rs`
+  paints pages and dialogs at one size and, in a window half as large again, at half as
+  much again, and compares every box.
+- **What the kit draws in fixed pixels** is set from our side: `theme::apply_with` scales
+  its corners, notifications and scrollbars (`scale_scrollbars`), `src/ui/switch.rs` is our
+  own switch, `kit::input`, `kit::small_input` and `kit::textarea` add the padding,
+  `kit::dialog` the width and padding. Use these, not the kit's own.
+- **Code size.** A setting of its own, meant at interface size 16: code grows with the
+  interface. Code text is sized with `kit::mono_px(cx, px)`: the design px times
+  `kit::mono_scale` (code size / 13, times the interface's scale). `Theme::mono_font_size`
+  stays the size as chosen, since the kit's diff viewer multiplies it by the rem itself.
+  Inline code sets no size, so the library keeps it at 0.875 of the text around it.
+- **The size changes while the app runs.** Lists that keep measured rows compare the rem
+  and call `ListState::remeasure`, which keeps the reader's place (`Transcript::sync`,
+  `VirtualSide::sync`, `SessionList::sync`, the log view). A page that scrolls as a whole
+  grows around what is at its top, or around the size setting while that is on screen
+  (`PagePlace`). Ctrl/Cmd with plus and minus
+  (`EnlargeInterface`, `ShrinkInterface`; not on the web, where the browser zooms) change
+  the setting by `SIZE_STEP`. They are app-wide actions (`text_settings::on_size_keys`), so
+  they work in the quick panel and in a dialog; the main window handles them itself where
+  it has the keyboard, to update the size input.
+- **Little room.** A larger interface leaves a window less room, as if it were smaller. The
+  sidebar is then its rail (`SideUi::folded`, `MIN_PAGE_W`) and scrolls, a dialog larger
+  than the window scrolls (`QmtApp::placed`), a menu moves inside the window and scrolls
+  (`kit::hung`, above the normal size only), the composer's toolbar and an agent's row wrap, the settings tabs go above
+  the page, and the turn changes take the whole page (`LEAST_CHAT_W`). The rows of a session's
+  right-click menu scroll inside its frame (`render_side_menu`), the share-models dialog
+  shortens its list only, the workspace suggestions go above the field when they do not fit
+  below it (`WorkspaceField::room`) and the Profile and Target menus narrow to the window
+  (`OptionSelect::room_w`). An event of the log view puts its preview, chips and status on a
+  second line when the preview would get less than `PREVIEW_W`; the list measures its rows.
 - **Tool cards share one code size**, `session_view::CODE_PX` (13 design px, the theme's
   own code size), for every card's text and the edit card's file header. The kit's diff
-  viewer sizes its code from the window rem (`rem * mono_font_size / 16`), so
-  `diff_view::PinRem` lays it out with the rem pinned at `DIFF_REM` (16): diff code is the
-  code size at any interface size, and `card_height` measures with the same rem. With the
+  viewer sizes its code from the window's rem (`rem * mono_font_size / 16`), which is the
+  same size, and `card_height` measures with that rem. With the
   edit card's wrap toggle on, `card_height` counts the rows each line wraps to
   (`section_layout` keeps the text of every row shown; the lines are shaped at the card's
   text width, the taller side of a pair in split), so a short diff stays short.
@@ -1153,7 +1179,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | File | Purpose |
 |------|---------|
 | `../src/ui/mod.rs` | `QmtApp` root view (the shell and its sub-states, composed in `QmtApp::new`), `Page`, `open_main_window` (returns a task); test-only hooks for the film harness (`show_page_for_test`); sidebar entries are findable by label through `.test_support()`. |
-| `../src/ui/test_window.rs` | Test-only synchronous window fixtures (`open`, `ready`) used where `gpui_kit::open_window` would need a turn of the loop. |
+| `../src/ui/test_window.rs` | Test-only synchronous window fixtures (`open`, `ready`) used where `gpui_kit::open_window` would need a turn of the loop. `fit` gives the main window an interface size and a size, `settle` draws until its layout rests, `scroll` scrolls at a point. |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
@@ -1176,9 +1202,11 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/session/quotes.rs` | `PendingQuote` and `compose_prompt`, the text a prompt with quotes is sent as. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards (the generic card `tool_card`, the acceptance and question cards), the shell card, ANSI colour mapping, and the `/worktree` reply cards (`reply_card`); their text is `selectable`. |
 | `../src/ui/session_view/tool_cards/worktree_gc.rs` | The `/worktree gc` report card (`gc_card`): headline, collapsible sections (`section_open`), rows, the note. A child module of `tool_cards.rs`. |
-| `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height, `PinRem`; `SessionPane::sync_diff_cards`. |
+| `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme), the edit card's fitted and wrapped height; `SessionPane::sync_diff_cards`. |
+| `../src/ui/switch.rs` | `Switch` (`kit::switch`): the kit's switch in the interface's unit. |
+| `../src/ui/scale_tests.rs` | Pages and dialogs at two interface sizes, box by box. |
 | `../src/ui/selectable.rs` | Selectable card text: `block` (one selection participant per card) and the `text`/`styled` runs inside it. |
-| `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator (`separator`, shared with the sidebar), header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`) under `PinRem`. |
+| `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator (`separator`, shared with the sidebar), header (counts, layout toggle, fold all, close), `TurnDiffView`; its viewer is at the code size (`CODE_PX`). |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots, the mark of a fork or worktree session (`child_mark`, shared with the Sessions page), the machine of a remote session next to its workspace (`place`); its width (`sync_sidebar_width` once per frame, `max_sidebar_width` keeps room for the chat and an open turn diff, the saved width stays), changed with the separator (double click: default) or Cmd/Ctrl+Shift+B; an open-session row is findable by `open-session|<session id>` in test builds (the film harness). |
 | `../src/ui/sessions/state.rs` | `SessionsUi`: the Sessions page state (search, filters, groups, list, delete confirmation); `sessions/regions.rs` is `render_sessions` by region. |

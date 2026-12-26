@@ -34,6 +34,12 @@ pub(super) struct WorkspacesPage {
 }
 
 impl WorkspacesPage {
+    /// The path field's text.
+    #[cfg(test)]
+    pub(super) fn input_for_test(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
     pub(super) fn new(
         store: Entity<AgentsStore>,
         smooth_scroll: SmoothScroll,
@@ -274,7 +280,7 @@ impl QmtApp {
         let p = *palette(cx);
         let card = self
             .modal_card(&p)
-            .w(px(440.))
+            .w(kit::rpx(440.))
             .child(div().text_lg().font_semibold().child(format!(
                 "Remove \u{201c}{}\u{201d} from Workspaces?",
                 workspace_name(&path)
@@ -397,7 +403,7 @@ impl QmtApp {
                     .child(
                         h_flex()
                             .gap_3()
-                            .px(px(14.4))
+                            .px(kit::rpx(14.4))
                             .py_4()
                             .child(kit::icon_tile(IconName::FolderOpen, false, &p))
                             .child(
@@ -498,7 +504,7 @@ impl QmtApp {
                             .child(
                                 div()
                                     .id(kit::keyed("workspace-path", key.clone()))
-                                    .mt(px(2.))
+                                    .mt(kit::rpx(2.))
                                     .text_xs()
                                     .font_family(kit::mono_family(cx))
                                     .text_color(p.muted)
@@ -508,7 +514,13 @@ impl QmtApp {
                                         kit::wrap_tip(tip_path.clone()).build(window, cx)
                                     }),
                             )
-                            .child(div().mt(px(1.)).text_xs().text_color(p.dim).child(meta)),
+                            .child(
+                                div()
+                                    .mt(kit::rpx(1.))
+                                    .text_xs()
+                                    .text_color(p.dim)
+                                    .child(meta),
+                            ),
                     )
                     .child(
                         h_flex()

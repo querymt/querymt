@@ -11,9 +11,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -170,7 +169,7 @@ fn titled_row(
     });
     h_flex()
         .gap_3()
-        .min_h(px(32.))
+        .min_h(kit::rpx(32.))
         .child(
             h_flex()
                 .flex_1()
@@ -251,11 +250,17 @@ fn usage_meter(quota: Option<&PeerQuota>, p: &Palette) -> Div {
         )))
         .child(
             div()
-                .w(px(64.))
-                .h(px(3.))
+                .w(kit::rpx(64.))
+                .h(kit::rpx(3.))
                 .rounded_full()
                 .bg(p.chip)
-                .child(div().h_full().w(px(64. * share)).rounded_full().bg(tone)),
+                .child(
+                    div()
+                        .h_full()
+                        .w(kit::rpx(64. * share))
+                        .rounded_full()
+                        .bg(tone),
+                ),
         )
 }
 

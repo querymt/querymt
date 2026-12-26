@@ -181,7 +181,7 @@ impl QmtApp {
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(880.))
+                    .max_w(kit::rpx(880.))
                     .min_h_full()
                     .py_6()
                     .items_center()
@@ -221,7 +221,7 @@ impl QmtApp {
             .w_full()
             .p_3()
             .gap_2()
-            .rounded(px(14.))
+            .rounded(kit::rpx(14.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -271,7 +271,7 @@ impl QmtApp {
     /// indenting.
     fn start_prompt(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let prompt = div()
-            .min_h(px(96.))
+            .min_h(kit::rpx(96.))
             .px_1()
             .capture_action(cx.listener(|this, a: &Enter, window, cx| {
                 let send = this.store.read(cx).prefs().send_shortcut;
@@ -288,11 +288,12 @@ impl QmtApp {
                 cx.stop_propagation();
                 this.cycle_launch_mode(true, cx);
             }))
-            .child(
+            .child(kit::textarea(
                 Textarea::new(&self.start.prompt)
                     .appearance(false)
                     .on_paste(paste_handler(cx)),
-            );
+                cx,
+            ));
         // A film scene clicks the prompt by this id (`find` needs an observed
         // element; see the demo-video skill's making-filmable notes).
         #[cfg(test)]
@@ -316,7 +317,7 @@ impl QmtApp {
         let launch_busy = v.launch_busy;
         let start = kit::button("start")
             .primary()
-            .w(px(120.))
+            .w(kit::rpx(120.))
             .when(!launch_busy, |button| button.icon(IconName::SendHorizontal))
             .label(if launch_busy { "Starting…" } else { "Start" })
             .map(|button| kit::loading_button(button, "start-spinner", launch_busy, 16.))
@@ -329,13 +330,14 @@ impl QmtApp {
             div().id("start-launch").test_support().child(start)
         };
         h_flex()
+            .flex_wrap()
             .gap_2()
             .child(plus)
             .child(model_button)
             .child(self.start_options(v, p, cx))
             .children(mcp_button)
             .child(div().flex_1())
-            .child(start)
+            .child(div().flex_none().ml_auto().child(start))
     }
 
     /// The Options button, naming what is not the default, and its panel.
@@ -350,7 +352,7 @@ impl QmtApp {
             .child("Options")
             .children(v.profile_summary.clone().map(|name| {
                 div()
-                    .max_w(px(220.))
+                    .max_w(kit::rpx(220.))
                     .truncate()
                     .text_xs()
                     .text_color(p.dim)
@@ -386,17 +388,17 @@ impl QmtApp {
                 &v.mode,
                 mode_tone(LAUNCH_MODES.iter().map(|m| m.0), &v.mode, p),
                 p,
+                cx,
             ))
             .when(self.start.options_open, |el| {
+                let panel =
+                    self.render_options_panel(&v.mode, &v.agent_choices, v.agent.as_deref(), p, cx);
                 el.child(
-                    deferred(self.render_options_panel(
-                        &v.mode,
-                        &v.agent_choices,
-                        v.agent.as_deref(),
-                        p,
-                        cx,
-                    ))
-                    .with_priority(1),
+                    div()
+                        .absolute()
+                        .top(kit::rpx(40.))
+                        .left_0()
+                        .child(kit::hung(panel, Anchor::TopLeft)),
                 )
             })
     }
@@ -474,7 +476,7 @@ fn no_agent_notice(v: &StartView, p: &Palette, cx: &mut Context<QmtApp>) -> Div 
         .w_full()
         .gap_3()
         .p_4()
-        .rounded(px(14.))
+        .rounded(kit::rpx(14.))
         .bg(p.surface)
         .border_1()
         .border_color(if healthy {
@@ -519,7 +521,7 @@ fn launch_banner(v: &StartView, p: &Palette, cx: &mut Context<QmtApp>) -> Option
             .gap_2()
             .px_3()
             .py_2()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.danger.opacity(0.1))
             .border_1()
             .border_color(p.danger.opacity(0.3))
@@ -582,7 +584,7 @@ fn recent_row(s: &SessionSummary, p: &Palette, cx: &Context<QmtApp>) -> impl Int
         .gap_3()
         .px_2()
         .py_1p5()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .hover(move |el| el.bg(hover))
         .child(kit::identicon(&s.id, 18.))
         .child(
@@ -604,7 +606,7 @@ fn recent_row(s: &SessionSummary, p: &Palette, cx: &Context<QmtApp>) -> impl Int
         .child(
             div()
                 .flex_none()
-                .max_w(px(160.))
+                .max_w(kit::rpx(160.))
                 .truncate()
                 .text_xs()
                 .text_color(p.dim)
@@ -613,7 +615,7 @@ fn recent_row(s: &SessionSummary, p: &Palette, cx: &Context<QmtApp>) -> impl Int
         .child(
             div()
                 .flex_none()
-                .w(px(36.))
+                .w(kit::rpx(36.))
                 .text_right()
                 .text_xs()
                 .text_color(p.dim)

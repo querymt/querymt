@@ -231,7 +231,7 @@ impl QmtApp {
                     .gap_2()
                     .px_3()
                     .py_2()
-                    .rounded(px(10.))
+                    .rounded(kit::rpx(10.))
                     .bg(p.warn.opacity(0.1))
                     .text_sm()
                     .child(kit::icon(IconName::TriangleAlert, 15., p.warn))
@@ -316,9 +316,9 @@ impl QmtApp {
 
         let card = v_flex()
             .id("delegate-card")
-            .w(px(if picking.is_some() { 620. } else { 560. }))
+            .w(kit::rpx(if picking.is_some() { 620. } else { 560. }))
             .max_w(relative(0.94))
-            .rounded(px(16.))
+            .rounded(kit::rpx(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -579,7 +579,7 @@ impl QmtApp {
             .collect();
         div()
             .id("delegate-list")
-            .max_h(px(380.))
+            .max_h(kit::rpx(380.))
             .overflow_y_scroll()
             // The dialog's surface, not the page, is behind the card.
             .child(
@@ -663,7 +663,7 @@ impl QmtApp {
             .child(
                 v_flex()
                     .flex_none()
-                    .max_w(px(220.))
+                    .max_w(kit::rpx(220.))
                     .items_end()
                     .gap_0p5()
                     .text_xs()
@@ -891,7 +891,7 @@ impl QmtApp {
                     .children(rows)
                     .map(|el| self.smooth_scroll.region("delegate-model-list", el));
                 let surface = p.surface;
-                v_flex().h(px(LIST_H)).child(self.model_picker.update(cx, |picker, cx| {
+                v_flex().h(kit::rpx(LIST_H)).child(self.model_picker.update(cx, |picker, cx| {
                     picker.pinned_list(list, surface, px(0.), cx)
                 }))
             })
@@ -961,7 +961,7 @@ fn notice(icon: IconName, tone: Hsla, text: &str, p: &Palette) -> Div {
         .gap_2()
         .px_3()
         .py_2()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(tone.opacity(0.1))
         .text_sm()
         .child(kit::icon(icon, 15., tone))

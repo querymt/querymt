@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState, Textarea};
 use gpui_kit::component::{
     Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, Theme, h_flex, v_flex,
 };
@@ -18,9 +19,11 @@ pub const REM_BASE_PX: f32 = 16.;
 /// A design length of `px` pixels at the default 16 px rem, as a rem length,
 /// so it grows and shrinks with the window's rem size (which `Root` keeps at
 /// the theme's `font_size`). At rem 16 it resolves to exactly `px` (dividing
-/// and multiplying by 16 is exact in binary floating point). Use it for text
-/// sizes, text line heights and rows sized to fit text; leave decorative
-/// geometry (radii, padding, gaps) alone.
+/// and multiplying by 16 is exact in binary floating point). Every size of
+/// the interface takes it: text, icons, widths, padding, gaps and corners, so
+/// a larger interface size enlarges the whole window like a browser's zoom.
+/// Plain `px` is for what must not grow: one-pixel lines and the window's own
+/// frame. Where a `Pixels` is needed, use [`ui_px`].
 pub fn rpx(px: f32) -> Rems {
     rems(px / REM_BASE_PX)
 }
@@ -29,11 +32,43 @@ pub fn rpx(px: f32) -> Rems {
 /// `font_size` over [`REM_BASE_PX`] (1.0 by default). For estimates made
 /// before a window exists or has been laid out, such as the quick panel's
 /// first height; once drawing, prefer [`rpx`], which follows the window.
-/// Exact at the default, like [`rpx`]. Only the quick panel (native only)
-/// needs it.
-#[cfg(not(target_family = "wasm"))]
+/// Exact at the default, like [`rpx`].
 pub fn rem_scale(cx: &App) -> f32 {
     f32::from(Theme::global(cx).font_size) / REM_BASE_PX
+}
+
+/// [`rpx`] as `Pixels`, for sums with measured sizes, shadows and window
+/// sizes.
+pub fn ui_px(cx: &App, design: f32) -> Pixels {
+    px(design * rem_scale(cx))
+}
+
+/// A text field with the kit's side padding and gap, which are fixed pixels in
+/// the kit, in the interface's unit.
+pub fn input(state: &Entity<InputState>) -> Input {
+    Input::new(state).px(rpx(10.)).gap(rpx(6.))
+}
+
+/// [`input`] in the kit's small size.
+pub fn small_input(state: &Entity<InputState>) -> Input {
+    Input::new(state).small().px(rpx(8.)).gap(rpx(4.))
+}
+
+/// A `Textarea` with the room its padding lacks at a larger interface size:
+/// the kit pads its lines by `(10, 8)` fixed pixels, which no style changes.
+pub fn textarea(input: Textarea, cx: &App) -> Div {
+    let missing = |pad: f32| (ui_px(cx, pad) - px(pad)).max(px(0.));
+    div().w_full().px(missing(10.)).py(missing(8.)).child(input)
+}
+
+/// A kit dialog, `width` wide and padded in the interface's unit. The kit
+/// keeps it inside the window.
+pub fn dialog(
+    dialog: gpui_kit::component::dialog::Dialog,
+    width: f32,
+    cx: &App,
+) -> gpui_kit::component::dialog::Dialog {
+    dialog.width(ui_px(cx, width)).p(rpx(16.))
 }
 
 /// The theme's corner radius (`Theme::radius`), for outlined rows that sit
@@ -48,18 +83,18 @@ pub fn mono_family(cx: &App) -> SharedString {
     Theme::global(cx).mono_font_family.clone()
 }
 
-/// How much the code size differs from the design's 13 px: the theme's
-/// `mono_font_size` over [`crate::theme::DEFAULT_MONO_SIZE`] (1.0 by default,
-/// exact like [`rpx`]). The size of every monospace text site is the
-/// design's size times this: see [`mono_px`].
+/// How much code is larger than the design's 13 px: the code size the user
+/// chose over [`crate::theme::DEFAULT_MONO_SIZE`], times [`rem_scale`], for
+/// code grows with the interface like everything else (1.0 by default, exact
+/// like [`rpx`]). The size of every monospace text site is the design's size
+/// times this: see [`mono_px`]. `Theme::mono_font_size` stays the size as
+/// chosen; the kit's diff viewer multiplies it by the window's rem itself.
 pub fn mono_scale(cx: &App) -> f32 {
-    f32::from(Theme::global(cx).mono_font_size) / crate::theme::DEFAULT_MONO_SIZE
+    f32::from(Theme::global(cx).mono_font_size) / crate::theme::DEFAULT_MONO_SIZE * rem_scale(cx)
 }
 
 /// A monospace text size or line height: the design's `design` pixels at the
-/// 13 px code size, times [`mono_scale`]. Absolute, like an editor's buffer
-/// font size: the code size is the px the user sets, whatever the interface
-/// size (the rem) is, so "Code size 14" is 14 px code. Every site that sets
+/// 13 px code size, times [`mono_scale`]. Every site that sets
 /// [`mono_family`] and a size takes the size from here, so the Code size
 /// setting reaches code blocks, diffs and tool output alike. (Markdown inline
 /// code is not one of them: it stays 0.875 of its surrounding text.)
@@ -124,7 +159,7 @@ pub fn keyed(name: &'static str, key: impl Into<SharedString>) -> ElementId {
 }
 
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Icon {
-    Icon::new(name).size(px(size)).text_color(color)
+    Icon::new(name).size(rpx(size)).text_color(color)
 }
 
 /// Icon and colour of a plan entry by its status: shared by the title-bar
@@ -350,10 +385,10 @@ fn btn_base(id: impl Into<ElementId>, enabled: bool, compact: bool, p: &Palette)
         .id(id)
         .flex_none()
         .justify_center()
-        .gap(px(if compact { 6.4 } else { 8. }))
-        .h(px(if compact { 32. } else { 36. }))
-        .px(px(if compact { 12. } else { 15.2 }))
-        .rounded(px(8.))
+        .gap(rpx(if compact { 6.4 } else { 8. }))
+        .h(rpx(if compact { 32. } else { 36. }))
+        .px(rpx(if compact { 12. } else { 15.2 }))
+        .rounded(rpx(8.))
         .border_1()
         .border_color(p.border)
         .bg(p.card)
@@ -433,14 +468,14 @@ pub fn flat_menu_btn(
         // A custom variant rests at a fifth of its colour: set the fill
         // itself so it matches a `flat_btn` (hover and press keep theirs).
         .bg(fill)
-        .h(px(32.))
-        .px(px(12.))
-        .rounded(px(8.))
+        .h(rpx(32.))
+        .px(rpx(12.))
+        .rounded(ui_px(cx, 8.))
         .accessibility_label(label.clone())
         .child(
             h_flex()
-                .gap(px(6.4))
-                .text_size(px(12.))
+                .gap(rpx(6.4))
+                .text_size(rpx(12.))
                 .font_weight(FontWeight(550.))
                 .text_color(p.text)
                 .when_some(icon_name, |el, name| el.child(icon(name, 12., p.text)))
@@ -466,9 +501,9 @@ pub fn field_focus_border(p: &Palette) -> Hsla {
 /// `appearance(false)` inside.
 pub fn field_shell(focused: bool, p: &Palette) -> Div {
     h_flex()
-        .px(px(10.))
+        .px(rpx(10.))
         .gap_2()
-        .rounded(px(8.))
+        .rounded(rpx(8.))
         .border_1()
         .border_color(if focused {
             field_focus_border(p)
@@ -549,7 +584,7 @@ pub fn flat_icon_btn(
     p: &Palette,
 ) -> Stateful<Div> {
     flat_btn(id, true, true, p)
-        .w(px(32.))
+        .w(rpx(32.))
         .px_0()
         .child(icon(name, 15., p.text))
         .tooltip(move |window, cx| wrap_tip(tooltip).build(window, cx))
@@ -562,10 +597,10 @@ pub fn flat_icon_btn(
 pub fn segment_bar(p: &Palette) -> Div {
     h_flex()
         .flex_none()
-        .h(px(SEGMENT_H))
+        .h(rpx(SEGMENT_H))
         .p_0p5()
         .gap_0p5()
-        .rounded(px(8.))
+        .rounded(rpx(8.))
         .bg(p.chip)
 }
 
@@ -585,7 +620,7 @@ pub fn usage_bar(used_percent: f64, color: Hsla, p: &Palette) -> Div {
     let fraction = (used_percent / 100.).clamp(0., 1.) as f32;
     div()
         .relative()
-        .h(px(4.))
+        .h(rpx(4.))
         .w_full()
         .rounded_full()
         .bg(p.chip)
@@ -661,7 +696,7 @@ pub fn account_meter(limit: &querymt::plugin::UsageLimit, expanded: bool, p: &Pa
     let label = div().truncate().text_color(p.muted).child(name.to_owned());
     let percent = div()
         .flex_none()
-        .min_w(px(36.))
+        .min_w(rpx(36.))
         .text_right()
         .font_semibold()
         .text_color(if level == UsageLevel::Normal {
@@ -673,7 +708,7 @@ pub fn account_meter(limit: &querymt::plugin::UsageLimit, expanded: bool, p: &Pa
     let time = h_flex()
         .gap_1()
         .flex_none()
-        .min_w(px(66.))
+        .min_w(rpx(66.))
         .text_color(p.dim)
         .when_some(reset_countdown(limit.resets_at, now_secs()), |el, t| {
             el.child(icon(IconName::RefreshCw, 11., p.dim)).child(t)
@@ -697,8 +732,8 @@ pub fn account_meter(limit: &querymt::plugin::UsageLimit, expanded: bool, p: &Pa
     } else {
         h_flex()
             .gap_2()
-            .child(div().w(px(65.)).child(label))
-            .child(div().w(px(54.)).child(bar))
+            .child(div().w(rpx(65.)).child(label))
+            .child(div().w(rpx(54.)).child(bar))
             .child(percent)
             .child(time)
     };
@@ -726,7 +761,7 @@ pub fn segment(id: impl Into<ElementId>, selected: bool, p: &Palette) -> Button 
     button(id)
         .small()
         .ghost()
-        .h(px(SEGMENT_H - 4.))
+        .h(rpx(SEGMENT_H - 4.))
         .selected(selected)
         .map(|b| {
             if selected {
@@ -745,7 +780,7 @@ pub const TOOLTIP_MAX_W: f32 = 320.;
 pub fn wrap_tip(text: impl Into<SharedString>) -> gpui_kit::component::tooltip::Tooltip {
     let text: SharedString = text.into();
     gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
-        div().max_w(px(TOOLTIP_MAX_W)).child(text.clone())
+        div().max_w(rpx(TOOLTIP_MAX_W)).child(text.clone())
     })
 }
 
@@ -755,7 +790,7 @@ pub fn live_tip(
     text: impl Fn(&App) -> SharedString + 'static,
 ) -> gpui_kit::component::tooltip::Tooltip {
     gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
-        div().max_w(px(TOOLTIP_MAX_W)).child(text(cx))
+        div().max_w(rpx(TOOLTIP_MAX_W)).child(text(cx))
     })
 }
 
@@ -840,7 +875,7 @@ impl BadgeSize {
 
 /// A badge in `color`: the text in it over a 19% tint of it on the card fill,
 /// cut out of the control with the palette's `surface`.
-pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette) -> Div {
+pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette, cx: &App) -> Div {
     badged(
         el,
         badge_tag(
@@ -849,6 +884,7 @@ pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette) -
             p.card.blend(color.opacity(0.19)),
             Some(p.surface),
             BadgeSize::TOOLBAR,
+            cx,
         )
         .into_any_element(),
         BadgeSize::TOOLBAR,
@@ -859,18 +895,25 @@ pub fn badged_tone(el: impl IntoElement, text: &str, color: Hsla, p: &Palette) -
 /// colour of the ring that cuts the tag out of the control (the colour the
 /// control sits on); none leaves the tag filled over the control's edge. The
 /// caller may give it an id and handlers.
-pub fn badge_tag(text: &str, fg: Hsla, bg: Hsla, cut_out: Option<Hsla>, size: BadgeSize) -> Div {
+pub fn badge_tag(
+    text: &str,
+    fg: Hsla,
+    bg: Hsla,
+    cut_out: Option<Hsla>,
+    size: BadgeSize,
+    cx: &App,
+) -> Div {
     div()
         .h(rpx(size.height))
-        .px(px(4.))
-        .rounded(px(4.))
+        .px(rpx(4.))
+        .rounded(rpx(4.))
         .bg(bg)
         .when_some(cut_out, |el, surface| {
             el.shadow(vec![BoxShadow {
                 color: surface,
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(0.),
-                spread_radius: px(2.),
+                spread_radius: ui_px(cx, 2.),
                 inset: false,
             }])
         })
@@ -889,8 +932,8 @@ pub fn badged(el: impl IntoElement, tag: AnyElement, size: BadgeSize) -> Div {
         .absolute()
         // CSS positions from inside the pill's 1px border; this wrapper is outside it.
         .top(rpx(size.top))
-        .left(px(6.))
-        .right(px(6.))
+        .left(rpx(6.))
+        .right(rpx(6.))
         .h(rpx(size.height))
         .justify_end()
         // The tag truncates at half the control's width.
@@ -914,11 +957,11 @@ pub fn title_chip(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
         .id(id)
         .occlude()
         .flex_none()
-        .size(px(TITLE_BTN))
+        .size(rpx(TITLE_BTN))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
+        .rounded(rpx(6.))
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_mouse_down(MouseButton::Left, claim_press)
@@ -956,10 +999,10 @@ pub fn menu_item(
     h_flex()
         .id(id)
         .w_full()
-        .h(px(28.))
+        .h(rpx(28.))
         .px_2()
         .gap_2()
-        .rounded(px(6.))
+        .rounded(rpx(6.))
         .cursor_pointer()
         .text_sm()
         .text_color(p.text)
@@ -1006,7 +1049,7 @@ pub fn page(content: impl IntoIterator<Item = AnyElement>) -> Div {
     div().w_full().flex().justify_center().px_8().py_6().child(
         v_flex()
             .w_full()
-            .max_w(px(PAGE_MAX_W))
+            .max_w(rpx(PAGE_MAX_W))
             .gap_5()
             .children(content),
     )
@@ -1044,7 +1087,7 @@ pub const DIALOG_ENTRANCE: gpui_kit::component::dialog::DialogEntrance =
 pub fn card(p: &Palette) -> Div {
     v_flex()
         .min_w_0()
-        .rounded(px(12.))
+        .rounded(rpx(12.))
         .overflow_hidden()
         .bg(p.card)
 }
@@ -1053,10 +1096,10 @@ pub fn card(p: &Palette) -> Div {
 pub fn card_row(first: bool, p: &Palette) -> Div {
     let (divider, _) = subtle(p);
     h_flex()
-        .min_h(px(59.))
+        .min_h(rpx(59.))
         .gap_4()
-        .px(px(14.4))
-        .py(px(11.5))
+        .px(rpx(14.4))
+        .py(rpx(11.5))
         .when(!first, |el| el.border_t_1().border_color(divider))
 }
 
@@ -1067,9 +1110,8 @@ pub fn card_mask(p: &Palette) -> impl IntoElement {
     corner_mask(12., p.bg)
 }
 
-/// Switch with the pointer cursor, like the app's buttons.
-pub fn switch(id: impl Into<ElementId>) -> gpui_kit::component::switch::Switch {
-    gpui_kit::component::switch::Switch::new(id).cursor_pointer()
+pub fn switch(id: impl Into<ElementId>) -> super::switch::Switch {
+    super::switch::Switch::new(id)
 }
 
 /// Copy-to-clipboard icon button that turns into a check once copied.
@@ -1103,17 +1145,19 @@ pub fn qr_code(text: &str, max: f32) -> Option<impl IntoElement> {
         canvas(
             |_, _, _| {},
             move |b, _, window, _| {
-                window.paint_quad(fill(
-                    Bounds::new(b.origin, size(px(side), px(side))),
-                    hsla(0., 0., 1., 1.),
-                ));
+                window.paint_quad(fill(b, hsla(0., 0., 1., 1.)));
+                // Whole device pixels, so that the modules stay sharp at
+                // every interface size; what is left widens the quiet zone.
+                let (side, scale) = (f32::from(b.size.width), window.scale_factor());
+                let module = (side / cells as f32 * scale + 0.01).floor().max(1.) / scale;
+                let edge = (side - module * cells as f32) / 2.;
                 let ink = hsla(0., 0., 0.08, 1.);
                 for y in 0..width {
                     for x in 0..width {
                         if dark[y * width + x] {
                             let o = point(
-                                b.origin.x + px((x + 4) as f32 * module),
-                                b.origin.y + px((y + 4) as f32 * module),
+                                b.origin.x + px(edge + (x + 4) as f32 * module),
+                                b.origin.y + px(edge + (y + 4) as f32 * module),
                             );
                             window.paint_quad(fill(
                                 Bounds::new(o, size(px(module), px(module))),
@@ -1125,7 +1169,7 @@ pub fn qr_code(text: &str, max: f32) -> Option<impl IntoElement> {
             },
         )
         .flex_none()
-        .size(px(side)),
+        .size(rpx(side)),
     )
 }
 
@@ -1156,17 +1200,17 @@ pub fn icon_tile(name: IconName, active: bool, p: &Palette) -> Div {
     div()
         .relative()
         .flex_none()
-        .size(px(34.4))
+        .size(rpx(34.4))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
+        .rounded(rpx(8.))
         .bg(if active { p.accent_dim } else { surface })
         .child(icon(name, 17., if active { p.accent } else { p.muted }))
 }
 
 pub fn dot(color: Hsla) -> Div {
-    div().flex_none().size(px(8.)).rounded_full().bg(color)
+    div().flex_none().size(rpx(8.)).rounded_full().bg(color)
 }
 
 pub fn status_color(state: &ConnState, p: &Palette) -> Hsla {
@@ -1204,7 +1248,7 @@ pub fn chip(text: impl Into<SharedString>, p: &Palette) -> Div {
     div()
         .flex_none()
         .px_2()
-        .py(px(1.))
+        .py(rpx(1.))
         .rounded_full()
         .bg(p.chip)
         .text_xs()
@@ -1216,7 +1260,7 @@ pub fn tone_chip(text: impl Into<SharedString>, fg: Hsla) -> Div {
     div()
         .flex_none()
         .px_2()
-        .py(px(1.))
+        .py(rpx(1.))
         .rounded_full()
         .bg(fg.opacity(0.14))
         .text_xs()
@@ -1260,7 +1304,7 @@ pub fn icon_chip(name: IconName, text: impl Into<SharedString>, p: &Palette) -> 
         .flex_none()
         .gap_1()
         .px_2()
-        .py(px(1.))
+        .py(rpx(1.))
         .rounded_full()
         .bg(p.chip)
         .text_xs()
@@ -1275,7 +1319,7 @@ pub fn icon_tone_chip(name: IconName, text: impl Into<SharedString>, fg: Hsla) -
         .flex_none()
         .gap_1()
         .px_2()
-        .py(px(1.))
+        .py(rpx(1.))
         .rounded_full()
         .bg(fg.opacity(0.14))
         .text_xs()
@@ -1326,8 +1370,62 @@ pub fn icon_button(
     button(id).ghost().small().icon(name).tooltip(tooltip)
 }
 
+/// `panel` hung from the control it is a child of, joined to the wrapper's
+/// place at `anchor`. A larger interface size leaves less room: there the
+/// panel moves where the window ends, and scrolls in a window smaller than it.
+pub fn hung(panel: impl IntoElement, anchor: Anchor) -> Hung {
+    Hung {
+        panel: panel.into_any_element(),
+        anchor,
+    }
+}
+
+/// See [`hung`].
+#[derive(IntoElement)]
+pub struct Hung {
+    panel: AnyElement,
+    anchor: Anchor,
+}
+
+impl RenderOnce for Hung {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let margin = ui_px(cx, 8.);
+        let room = window.viewport_size();
+        if rem_scale(cx) <= 1. {
+            let place = match self.anchor {
+                Anchor::TopRight => div().top_0().right_0(),
+                Anchor::BottomLeft => div().bottom_0().left_0(),
+                _ => div().top_0().left_0(),
+            };
+            return deferred(place.absolute().child(self.panel)).with_priority(1);
+        }
+        let panel = if room.height < ui_px(cx, SHORT_WINDOW) {
+            div()
+                .id("hung-panel")
+                .max_w(room.width - margin * 2.)
+                .max_h(room.height - margin * 2.)
+                .overflow_scroll()
+                .child(self.panel)
+                .into_any_element()
+        } else {
+            self.panel
+        };
+        deferred(
+            anchored()
+                .anchor(self.anchor)
+                .snap_to_window_with_margin(margin)
+                .child(panel),
+        )
+        .with_priority(1)
+    }
+}
+
+/// A window less tall than this, in design pixels, may not hold what usually
+/// fits: menus and the sidebar scroll in it.
+pub const SHORT_WINDOW: f32 = 520.;
+
 /// Size of a collapsed-sidebar tile.
-pub const RAIL_TILE: Pixels = px(38.);
+pub const RAIL_TILE: f32 = 38.;
 
 /// Flat ghost tile for the collapsed sidebar's navigation, sessions, and expand
 /// control (mirrors the desktop app's `.app-icon-link`): no border, faint fill
@@ -1338,9 +1436,9 @@ pub fn rail_button(id: impl Into<ElementId>, active: bool, p: &Palette) -> State
         .id(id)
         .relative()
         .flex_none()
-        .size(RAIL_TILE)
+        .size(rpx(RAIL_TILE))
         .justify_center()
-        .rounded(px(8.))
+        .rounded(rpx(8.))
         .cursor_pointer()
         .when(active, |el| el.bg(p.card))
         .hover(move |el| el.bg(hover))
@@ -1372,10 +1470,10 @@ pub fn stat_card(
 ) -> Div {
     div()
         .flex_1()
-        .min_w(px(120.))
+        .min_w(rpx(120.))
         .px_4()
         .py_3()
-        .rounded(px(12.))
+        .rounded(rpx(12.))
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
@@ -1540,14 +1638,14 @@ pub fn boot_mark(size: f32, p: &Palette) -> impl IntoElement {
     div()
         .flex_none()
         .relative()
-        .size(px(size))
+        .size(rpx(size))
         .children(BootMarkLayer::ALL.map(|layer| {
             svg()
                 .path(layer.path())
                 .absolute()
                 .top_0()
                 .left_0()
-                .size(px(size))
+                .size(rpx(size))
                 .text_color(layer.tint(p))
         }))
 }
@@ -1646,10 +1744,11 @@ pub fn sync_list_state(state: &ListState, old: &[u64], new: &[u64]) {
 }
 
 pub fn identicon(seed: &str, size: f32) -> impl IntoElement {
-    let paths = identicon_paths(seed, size);
+    let seed = seed.to_owned();
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
+            let paths = identicon_paths(&seed, f32::from(bounds.size.width));
             for (corners, color) in paths.iter() {
                 if let Some(path) = hexagon_at(corners, bounds.origin) {
                     window.paint_path(path, *color);
@@ -1658,7 +1757,7 @@ pub fn identicon(seed: &str, size: f32) -> impl IntoElement {
         },
     )
     .flex_none()
-    .size(px(size))
+    .size(rpx(size))
 }
 
 /// The six corners of one hexagon, relative to the identicon's origin.
@@ -1778,9 +1877,10 @@ pub fn ring(fraction: f32, size: f32, color: Hsla, track: Hsla) -> impl IntoElem
         |_, _, _| {},
         move |bounds, _, window, _| {
             let c = bounds.center();
-            let r = f32::from(bounds.size.width) / 2. - 1.5;
+            let scale = f32::from(bounds.size.width) / size;
+            let r = f32::from(bounds.size.width) / 2. - 1.5 * scale;
             let radii = point(px(r), px(r));
-            let mut path = PathBuilder::stroke(px(2.));
+            let mut path = PathBuilder::stroke(px(2. * scale));
             path.move_to(point(c.x + px(r), c.y));
             path.arc_to(radii, px(0.), true, true, point(c.x - px(r), c.y));
             path.arc_to(radii, px(0.), true, true, point(c.x + px(r), c.y));
@@ -1790,7 +1890,7 @@ pub fn ring(fraction: f32, size: f32, color: Hsla, track: Hsla) -> impl IntoElem
             let frac = fraction.clamp(0., 0.999);
             if frac > 0.01 {
                 let ang = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac;
-                let mut path = PathBuilder::stroke(px(2.));
+                let mut path = PathBuilder::stroke(px(2. * scale));
                 path.move_to(point(c.x, c.y - px(r)));
                 path.arc_to(
                     radii,
@@ -1806,7 +1906,7 @@ pub fn ring(fraction: f32, size: f32, color: Hsla, track: Hsla) -> impl IntoElem
         },
     )
     .flex_none()
-    .size(px(size))
+    .size(rpx(size))
 }
 
 /// Clockwise stroked arc from angle `a0` to `a1` (radians, 0 = 3 o'clock).
@@ -1848,9 +1948,9 @@ pub fn corner_mask(radius: f32, color: Hsla) -> impl IntoElement {
                 return;
             }
             let (x0, y0, x1, y1) = (b.origin.x, b.origin.y, b.right(), b.bottom());
-            let r = px(radius);
+            let r = rpx(radius).to_pixels(window.rem_size());
             // Cubic handle length for a quarter circle.
-            let c = px(radius * 0.5523);
+            let c = r * 0.5523;
             let corners = [
                 // (corner, edge point A, curve end B, control near A, control near B)
                 (
@@ -2010,7 +2110,7 @@ pub fn mcp_icon(size: f32, color: Hsla) -> Svg {
     svg()
         .path(crate::MCP_ICON_PATH)
         .flex_none()
-        .size(px(size))
+        .size(rpx(size))
         .text_color(color)
 }
 
@@ -2020,7 +2120,7 @@ pub fn provider_icon(provider: &str, size: f32, color: Hsla) -> AnyElement {
         Some(path) => svg()
             .path(path)
             .flex_none()
-            .size(px(size))
+            .size(rpx(size))
             .text_color(color)
             .into_any_element(),
         None => icon(IconName::Bot, size, color).into_any_element(),
@@ -2145,7 +2245,7 @@ impl RenderOnce for ActivitySpinner {
         let icon = svg()
             .path("icons/loader-circle.svg")
             .flex_none()
-            .size(px(self.size))
+            .size(rpx(self.size))
             .text_color(self.color.unwrap_or_else(|| window.text_style().color));
         if !cx.reduce_motion() {
             // Painted once; the window turns it in the scene it already has,
@@ -2201,7 +2301,7 @@ pub fn loading_icon_button(
         .ghost()
         .small()
         .when(size < 24., |button| button.xsmall())
-        .size(px(size))
+        .size(rpx(size))
         .px_0()
         .when(!loading, |button| button.icon(name))
         .tooltip(tooltip);

@@ -23,12 +23,10 @@ use gpui_kit::Focusable as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::input::{InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -422,11 +420,10 @@ impl McpServerForm {
             let id = row.id;
             h_flex()
                 .gap_2()
-                .child(Input::new(&row.name).small().flex_1().min_w_0())
+                .child(kit::small_input(&row.name).flex_1().min_w_0())
                 .when(pairs, |el| {
                     el.child(
-                        Input::new(&row.value)
-                            .small()
+                        kit::small_input(&row.value)
                             .flex_1()
                             .min_w_0()
                             .mask_toggle(),
@@ -473,7 +470,7 @@ impl Render for McpServerForm {
                 .child(Self::field(
                     "Command",
                     errors.command.as_ref(),
-                    Input::new(&self.command),
+                    kit::input(&self.command),
                     &p,
                 ))
                 .child(self.list(Group::Args, None, &p, cx))
@@ -484,7 +481,7 @@ impl Render for McpServerForm {
                 .child(Self::field(
                     "URL",
                     errors.url.as_ref(),
-                    Input::new(&self.url),
+                    kit::input(&self.url),
                     &p,
                 ))
                 .child(self.list(Group::Headers, errors.headers.as_ref(), &p, cx))
@@ -499,7 +496,7 @@ impl Render for McpServerForm {
             .child(Self::field(
                 "Name",
                 errors.name.as_ref(),
-                Input::new(&self.name),
+                kit::input(&self.name),
                 &p,
             ))
             .child(kind)
@@ -1027,14 +1024,18 @@ impl McpServerPicker {
             .map(|(ix, (label, lines))| {
                 group(label, p)
                     .when(ix > 0, |el| el.border_t_1().border_color(divider))
-                    .child(v_flex().gap(px(14.)).children(lines))
+                    .child(v_flex().gap(kit::rpx(14.)).children(lines))
             });
         // The answers stay in view: the list scrolls instead.
-        let room = window.viewport_size().height - px(150.) - window.rem_size() * 9.;
+        let room = window.viewport_size().height - kit::ui_px(cx, 150.) - window.rem_size() * 9.;
         let list = kit::card(p)
             .id("mcp-change-list")
             .text_sm()
-            .max_h((window.rem_size() * 24.).min(room).max(px(120.)))
+            .max_h(
+                (window.rem_size() * 24.)
+                    .min(room)
+                    .max(kit::ui_px(cx, 120.)),
+            )
             .overflow_y_scroll()
             .children(groups);
         v_flex()
@@ -1077,8 +1078,8 @@ impl McpServerPicker {
                         // As large as the button beside it; a long name gives way.
                         self.key_button(
                             kit::danger_btn("mcp-change-remove", true, p)
-                                .h(px(36.))
-                                .px(px(15.2))
+                                .h(kit::rpx(36.))
+                                .px(kit::rpx(15.2))
                                 .text_size(kit::rpx(13.1)),
                             &self.focus.remove,
                             p,
@@ -1245,7 +1246,7 @@ impl McpServerPicker {
                             h_flex()
                                 .items_start()
                                 .gap_3()
-                                .child(div().flex_none().w(px(14.)))
+                                .child(div().flex_none().w(kit::rpx(14.)))
                                 .child(
                                     v_flex()
                                         .flex_1()
@@ -1549,10 +1550,10 @@ fn server_menu(
 fn group(label: &'static str, p: &Palette) -> Div {
     v_flex()
         .min_w_0()
-        .px(px(14.4))
-        .pt(px(9.))
-        .pb(px(11.))
-        .gap(px(7.))
+        .px(kit::rpx(14.4))
+        .pt(kit::rpx(9.))
+        .pb(kit::rpx(11.))
+        .gap(kit::rpx(7.))
         .child(
             div()
                 .text_xs()
@@ -1665,7 +1666,7 @@ impl Render for McpServerPicker {
                     cx.stop_propagation();
                 }
             }))
-            .child(Input::new(&self.query).prefix(kit::icon(IconName::Search, 14., p.dim)))
+            .child(kit::input(&self.query).prefix(kit::icon(IconName::Search, 14., p.dim)))
             // The hint gives way to what failed, a reason does not.
             .when(reason.is_some() || error.is_none(), |el| {
                 el.child(
@@ -1716,9 +1717,8 @@ pub(super) fn open_picker(
             if initial_focus.replace(false) {
                 first.focus(window, cx);
             }
-            dialog
+            kit::dialog(dialog, 500., cx)
                 .title("MCP servers")
-                .width(px(500.))
                 .entrance(kit::DIALOG_ENTRANCE)
                 // Enter toggles the highlighted server; only Done, Escape
                 // and the close button close the dialog.
@@ -1772,9 +1772,8 @@ fn open_dialog(
         if initial_focus.replace(false) {
             name.focus_handle(cx).focus(window, cx);
         }
-        dialog
+        kit::dialog(dialog, 520., cx)
             .title(title)
-            .width(px(520.))
             .entrance(kit::DIALOG_ENTRANCE)
             .child(form.clone())
     });
@@ -1789,10 +1788,12 @@ pub(crate) fn confirm_delete(
     cx: &mut App,
 ) {
     use gpui_kit::component::dialog::DialogButtonProps;
-    window.open_alert_dialog(cx, move |alert, _, _| {
+    window.open_alert_dialog(cx, move |alert, _, cx| {
         let (store, id) = (store.clone(), id.clone());
         alert
             .entrance(kit::DIALOG_ENTRANCE)
+            .width(kit::ui_px(cx, 448.))
+            .p(kit::rpx(16.))
             .title(format!("Delete “{name}”?"))
             .description("Its stored secrets are removed. Sessions that use it show it as missing.")
             .button_props(

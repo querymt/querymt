@@ -101,13 +101,13 @@ pub(super) fn usage_ring(
                 .gap_1()
                 .px_1()
                 .py_0p5()
-                .rounded(px(6.))
+                .rounded(kit::rpx(6.))
                 .cursor_pointer()
                 .text_xs()
                 .text_color(if on { p.text } else { p.muted })
                 .when(on, |el| el.bg(hover))
                 .hover(move |s| s.bg(hover))
-                .child(div().size(px(7.)).rounded_full().bg(color))
+                .child(div().size(kit::rpx(7.)).rounded_full().bg(color))
                 .child(k.short())
                 .tooltip(move |window, cx| kit::wrap_tip(hint).build(window, cx))
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -379,13 +379,10 @@ impl SessionPane {
         };
         v_flex()
             .id("session-options-panel")
-            .absolute()
-            .bottom(px(40.))
-            .left_0()
-            .w(px(340.))
+            .w(kit::rpx(340.))
             .p_3()
             .gap_2()
-            .rounded(px(12.))
+            .rounded(kit::rpx(12.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -506,7 +503,7 @@ impl SessionPane {
             .debug_selector(|| "composer-input".into())
             .children(slash_list.map(|list| deferred(list).with_priority(1)))
             .px_1()
-            .when(!compact, |el| el.min_h(px(64.)))
+            .when(!compact, |el| el.min_h(kit::rpx(64.)))
             .when(compact, |el| el.flex_1().min_w_0())
             .capture_action(cx.listener(|this, a: &Enter, window, cx| {
                 // A compact composer always sends on Enter and breaks the
@@ -552,11 +549,12 @@ impl SessionPane {
             .when(compact, |el| {
                 el.child(kit::input_colours(&self.composer.prompt, p))
             })
-            .child(
+            .child(kit::textarea(
                 Textarea::new(&self.composer.prompt)
                     .appearance(false)
                     .on_paste(start::paste_handler(cx)),
-            );
+                cx,
+            ));
 
         // The HUD's composer floats: a pill of faint white over the glass
         // (the pane's own surface where there is none), lit along its top
@@ -567,11 +565,11 @@ impl SessionPane {
         v_flex()
             .relative()
             .w_full()
-            .when(compact, |el| el.py(px(6.)))
+            .when(compact, |el| el.py(kit::rpx(6.)))
             .when(!compact, |el| el.pt_1().pb_2())
             .px_2()
             .gap_1p5()
-            .rounded(px(self.density.composer_radius()))
+            .rounded(kit::rpx(self.density.composer_radius()))
             .bg(if compact && self.glass {
                 p.chip
             } else {
@@ -592,8 +590,8 @@ impl SessionPane {
                         .debug_selector(|| "composer-highlight".into())
                         .absolute()
                         .top_0()
-                        .left(px(14.))
-                        .right(px(14.))
+                        .left(kit::rpx(14.))
+                        .right(kit::rpx(14.))
                         .h(px(1.))
                         // A bevel: a light edge on the pill, faint on dark glass
                         // and bright on light glass, where the pill is a grey.
@@ -637,8 +635,15 @@ impl SessionPane {
                     )
                     .children(attachments)
                 } else {
+                    let row_left = Rc::new(Cell::new(px(0.)));
+                    let left = row_left.clone();
                     el.child(input).children(attachments).child(
                         h_flex()
+                            // First, so that the room after it is measured
+                            // against this row.
+                            .on_prepaint(move |bounds, _, _| left.set(bounds.left()))
+                            // Little room: the send button goes below.
+                            .flex_wrap()
                             .gap_2()
                             .pt_2()
                             .border_t_1()
@@ -647,23 +652,29 @@ impl SessionPane {
                             .children(model_button)
                             .children(options)
                             .children(mcp_button)
-                            .child(self.toolbar_room(cx))
-                            .child(actions),
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .child(self.toolbar_room(row_left, cx))
+                                    .child(div().flex_none().child(actions)),
+                            ),
                     )
                 }
             })
     }
 
     /// The free room of the toolbar, which decides whether the MCP servers
-    /// button says "Waiting for you" or only shows its dot.
-    fn toolbar_room(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// button says "Waiting for you" or only shows its dot. None is left once
+    /// the send button is on a line of its own, which starts at `row_left`.
+    fn toolbar_room(&self, row_left: Rc<Cell<Pixels>>, cx: &mut Context<Self>) -> impl IntoElement {
         let held = self
             .key(cx)
             .is_some_and(|key| self.store.read(cx).mcp_held(&key).is_some());
         let shown = self.composer.waiting_words && held;
         let this = cx.entity().downgrade();
         div().flex_1().on_prepaint(move |bounds, window, cx| {
-            let room = bounds.size.width;
+            let wrapped = bounds.left() <= row_left.get();
+            let room = if wrapped { px(0.) } else { bounds.size.width };
             let fits = if shown {
                 room > px(0.)
             } else {
@@ -704,7 +715,7 @@ impl SessionPane {
             match mode.as_ref().filter(|m| !m.current_label().is_empty()) {
                 Some(m) => {
                     let tone = mode_tone(m.choices.iter().map(|(v, _)| v.as_str()), &m.current, p);
-                    badged_tone(options_button, &m.current_label(), tone, p).into_any_element()
+                    badged_tone(options_button, &m.current_label(), tone, p, cx).into_any_element()
                 }
                 None => options_button.into_any_element(),
             };
@@ -717,8 +728,14 @@ impl SessionPane {
             .relative()
             .child(options_button)
             .when(self.composer.options_open, |el| {
+                let panel = self.session_options_panel(mode, pending, p, cx);
+                // Above the button, moved left where the window ends.
                 el.child(
-                    deferred(self.session_options_panel(mode, pending, p, cx)).with_priority(1),
+                    div()
+                        .absolute()
+                        .bottom(kit::rpx(40.))
+                        .left_0()
+                        .child(kit::hung(panel, Anchor::BottomLeft)),
                 )
             })
             .into_any_element()
@@ -753,7 +770,7 @@ impl SessionPane {
             .icon(icon)
             .label(label)
             // One width for both labels: holding Alt moves nothing.
-            .w(px(88.))
+            .w(kit::rpx(88.))
             .rounded_r_none()
             .tooltip(format!("{label}: {what} ({keys})"))
             .accessibility_label(format!("{label}: {what}"))
@@ -768,7 +785,7 @@ impl SessionPane {
         let menu = kit::button("send-delivery")
             .primary()
             .icon(IconName::ChevronDown)
-            .w(px(24.))
+            .w(kit::rpx(24.))
             .rounded_l_none()
             .tooltip("Choose how to send while the agent works")
             .accessibility_label("Choose how to send while the agent works")
@@ -801,7 +818,12 @@ impl SessionPane {
                     .child(main),
             )
             // A hairline between the halves, in the button's ink.
-            .child(div().w(px(1.)).h(px(32.)).bg(p.on_accent.opacity(0.3)))
+            .child(
+                div()
+                    .w(px(1.))
+                    .h(kit::rpx(32.))
+                    .bg(p.on_accent.opacity(0.3)),
+            )
             .child(menu)
     }
 

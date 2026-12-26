@@ -379,7 +379,13 @@ pub(super) fn servers_button<T: McpHost>(
                 ))
             })
             .when(state == Overall::Problem, |el| {
-                el.child(div().flex_none().size(px(6.)).rounded_full().bg(p.warn))
+                el.child(
+                    div()
+                        .flex_none()
+                        .size(kit::rpx(6.))
+                        .rounded_full()
+                        .bg(p.warn),
+                )
             })
             .when(words && row.held, |el| {
                 el.child(
@@ -1100,7 +1106,7 @@ pub(crate) mod tests {
             vcx.run_until_parked();
             let _ = shown(cx, "mcp-waiting");
         };
-        resize(cx, 700.);
+        resize(cx, 330.);
         assert!(shown(cx, "mcp-servers-button").is_some());
         assert!(shown(cx, "mcp-waiting").is_none(), "no room: only the dot");
         resize(cx, 1280.);

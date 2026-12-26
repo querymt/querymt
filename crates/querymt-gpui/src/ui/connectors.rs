@@ -4,8 +4,7 @@
 //! here, apart from the providers.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -49,7 +48,7 @@ pub(super) fn oauth_flow_box(
     v_flex()
         .gap_2()
         .p_3()
-        .rounded(px(8.))
+        .rounded(kit::rpx(8.))
         .bg(subtle(p).1)
         .child(
             div()
@@ -65,7 +64,7 @@ pub(super) fn oauth_flow_box(
             h_flex()
                 .gap_2()
                 .when(flow.needs_code, |el| {
-                    el.child(Input::new(oauth_code).small().flex_1())
+                    el.child(kit::small_input(oauth_code).flex_1())
                 })
                 .when(!flow.needs_code, |el| el.child(div().flex_1()))
                 .child(
@@ -154,7 +153,7 @@ impl QmtApp {
         } else {
             v_flex()
                 .min_w_0()
-                .rounded(px(12.))
+                .rounded(kit::rpx(12.))
                 .overflow_hidden()
                 .bg(p.card)
                 .children(rows.into_iter().enumerate().map(|(ix, (_, row))| {
@@ -224,12 +223,12 @@ impl QmtApp {
         }
         let (subtle_border, _) = subtle(p);
         v_flex()
-            .gap(px(12.8))
+            .gap(kit::rpx(12.8))
             .children(error)
             .child(
                 v_flex()
                     .min_w_0()
-                    .rounded(px(12.))
+                    .rounded(kit::rpx(12.))
                     .overflow_hidden()
                     .bg(p.card)
                     .children(rows.into_iter().enumerate().map(|(ix, (_, _, row))| {
@@ -337,8 +336,8 @@ impl QmtApp {
                         key.clone(),
                         p,
                     )
-                    .mx(px(12.))
-                    .mb(px(12.))
+                    .mx(kit::rpx(12.))
+                    .mb(kit::rpx(12.))
                 });
                 // What the line under the name says: the login state, and
                 // the host when the server can be attached.
@@ -366,18 +365,18 @@ impl QmtApp {
                             .relative()
                             .min_w_0()
                             .gap_3()
-                            .pl(px(18.))
-                            .pr(px(10.))
-                            .py(px(12.))
+                            .pl(kit::rpx(18.))
+                            .pr(kit::rpx(10.))
+                            .py(kit::rpx(12.))
                             // Signed in: the providers' leading status bar.
                             .when(connected, |el| {
                                 el.child(
                                     div()
                                         .absolute()
-                                        .left(px(7.))
-                                        .top(px(14.))
-                                        .bottom(px(14.))
-                                        .w(px(3.))
+                                        .left(kit::rpx(7.))
+                                        .top(kit::rpx(14.))
+                                        .bottom(kit::rpx(14.))
+                                        .w(kit::rpx(3.))
                                         .rounded_full()
                                         .bg(p.success),
                                 )
@@ -402,7 +401,7 @@ impl QmtApp {
                                     )
                                     .child(
                                         div()
-                                            .mt(px(3.2))
+                                            .mt(kit::rpx(3.2))
                                             .truncate()
                                             .text_size(kit::rpx(12.))
                                             .text_color(p.muted)
@@ -422,7 +421,7 @@ impl QmtApp {
                 .gap_2()
                 .px_3()
                 .py_2()
-                .rounded(px(10.))
+                .rounded(kit::rpx(10.))
                 .bg(p.danger.opacity(0.1))
                 .text_sm()
                 .child(kit::icon(IconName::CircleAlert, 15., p.danger))

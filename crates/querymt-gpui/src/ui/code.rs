@@ -390,7 +390,7 @@ fn code_card(
         .map_or(1, |n| n.to_string().len())
         .max(2);
     // The digits are as wide as the code size makes them.
-    let gutter = px(width as f32 * 7.5 * scale + 16.);
+    let digits = px(width as f32 * 7.5 * scale);
     let rows = (0..shown).map(|ix| {
         h_flex()
             .w_full()
@@ -399,17 +399,18 @@ fn code_card(
                 el.child(
                     div()
                         .flex_none()
-                        .w(gutter)
+                        .pl_1()
                         .pr_3()
-                        .text_right()
                         .text_color(p.dim.opacity(0.7))
                         .child(
-                            numbers
-                                .get(ix)
-                                .copied()
-                                .flatten()
-                                .map(|n| n.to_string())
-                                .unwrap_or_default(),
+                            div().w(digits).text_right().child(
+                                numbers
+                                    .get(ix)
+                                    .copied()
+                                    .flatten()
+                                    .map(|n| n.to_string())
+                                    .unwrap_or_default(),
+                            ),
                         ),
                 )
             })
@@ -430,7 +431,7 @@ fn code_card(
         // fill, so it paints nothing of its own (see `card_fill`).
         .when_some(card_fill(p, flat), |el, bg| el.bg(bg))
         .when(!flat, |el| {
-            el.rounded(px(8.)).border_1().border_color(p.border)
+            el.rounded(kit::rpx(8.)).border_1().border_color(p.border)
         })
         // Long lines wrap; no horizontal scrolling.
         .overflow_hidden()
