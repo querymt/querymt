@@ -136,7 +136,8 @@ pub(crate) struct Store {
 }
 
 fn push_unique(list: &mut Vec<String>, id: &str) {
-    if !list.iter().any(|existing| existing == id) {
+    // From the end: a load changes one turn after the other.
+    if !list.iter().rev().any(|existing| existing == id) {
         list.push(id.to_owned());
     }
 }
