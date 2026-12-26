@@ -622,7 +622,7 @@ pub(super) fn code_block(text: String, p: &Palette, mono: &SharedString, scale: 
         .w_full()
         .px_3()
         .py_2()
-        .rounded(px(8.))
+        .rounded(kit::rpx(8.))
         .bg(p.bg)
         .border_1()
         .border_color(p.border)
@@ -811,8 +811,8 @@ pub(super) fn card_heading(
         .child(
             div()
                 .w_full()
-                .px(px(17.6))
-                .pt(px(6.4))
+                .px(kit::rpx(17.6))
+                .pt(kit::rpx(6.4))
                 .child(div().w_full().h(px(1.)).bg(p.dim.opacity(0.35))),
         )
 }
@@ -1122,7 +1122,7 @@ pub(super) fn shell_plain(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
 /// `.session-tool-content`).
 pub(super) fn detail_well(p: &Palette) -> Div {
     div()
-        .ml(px(28.))
+        .ml(kit::rpx(28.))
         .mt_1()
         .mb_2()
         .pl_3()
@@ -1155,7 +1155,7 @@ pub(super) fn tool_card_frame(p: &Palette) -> Div {
     v_flex()
         .mt_1()
         .mb_2()
-        .rounded(px(8.))
+        .rounded(kit::rpx(8.))
         .border_1()
         .border_color(p.border.opacity(0.8))
         .overflow_hidden()
@@ -1332,7 +1332,7 @@ fn tool_row_trailing(
                 div()
                     .relative()
                     .flex_none()
-                    .size(px(13.))
+                    .size(kit::rpx(13.))
                     .child(
                         div()
                             .absolute()
@@ -1407,8 +1407,10 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         .debug_selector(move || row_selector)
         .gap_2()
         .px_1p5()
-        .min_h(px(if rc.density.is_compact() { 26. } else { 29. }))
-        .when(!attached, |el| el.rounded(px(rc.density.chip_radius())))
+        .min_h(kit::rpx(if rc.density.is_compact() { 26. } else { 29. }))
+        .when(!attached, |el| {
+            el.rounded(kit::rpx(rc.density.chip_radius()))
+        })
         .when(chip, |el| el.bg(p.chip).max_w_full())
         // Open + attached: the row becomes the card's header strip.
         .when(attached, |el| {
@@ -1422,7 +1424,7 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         .text_xs()
         .child(
             div()
-                .w(px(20.))
+                .w(kit::rpx(20.))
                 .flex_none()
                 .flex()
                 .justify_center()
@@ -1546,7 +1548,7 @@ pub(super) fn truncation_strip(call: &ToolCall, rc: &RenderCtx) -> Option<AnyEle
             true,
             p,
         )
-        .h(px(24.))
+        .h(kit::rpx(24.))
         .child("Try again")
         .on_click(load(id))
         .into_any_element(),
@@ -1556,7 +1558,7 @@ pub(super) fn truncation_strip(call: &ToolCall, rc: &RenderCtx) -> Option<AnyEle
             true,
             p,
         )
-        .h(px(24.))
+        .h(kit::rpx(24.))
         .child(kit::icon(IconName::ChevronsDown, 13., p.text))
         .child(format!("Show full {noun}"))
         .on_click(load(id))

@@ -235,8 +235,8 @@ fn accept_body(
 fn badge(text: impl Into<SharedString>, flat: bool, p: &Palette, t: &Tones) -> Div {
     h_flex()
         .flex_none()
-        .px(px(10.4))
-        .py(px(3.2))
+        .px(kit::rpx(10.4))
+        .py(kit::rpx(3.2))
         .rounded_full()
         .border_1()
         .text_xs()
@@ -281,9 +281,9 @@ fn card_btn(
         .id(id)
         .flex_none()
         .justify_center()
-        .h(px(36.))
-        .px(px(15.2))
-        .rounded(px(8.))
+        .h(kit::rpx(36.))
+        .px(kit::rpx(15.2))
+        .rounded(kit::rpx(8.))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -321,15 +321,15 @@ fn option_row(
 ) -> Stateful<Div> {
     let indicator = div()
         .flex_none()
-        .mt(px(2.))
-        .size(px(16.))
+        .mt(kit::rpx(2.))
+        .size(kit::rpx(16.))
         .flex()
         .items_center()
         .justify_center()
         .border_1()
         .map(|el| {
             if multi {
-                el.rounded(px(5.6))
+                el.rounded(kit::rpx(5.6))
                     .border_color(if checked { p.accent } else { p.border_strong })
                     .bg(if checked { p.accent } else { p.card })
                     .when(checked, |el| {
@@ -340,7 +340,7 @@ fn option_row(
                     .border_color(if checked { p.accent } else { p.border_strong })
                     .bg(p.card)
                     .when(checked, |el| {
-                        el.child(div().size(px(8.)).rounded_full().bg(p.accent))
+                        el.child(div().size(kit::rpx(8.)).rounded_full().bg(p.accent))
                     })
             }
         });
@@ -352,10 +352,10 @@ fn option_row(
         .w_full()
         .min_w_0()
         .items_start()
-        .gap(px(9.6))
-        .px(px(9.6))
-        .py(px(6.))
-        .rounded(px(8.))
+        .gap(kit::rpx(9.6))
+        .px(kit::rpx(9.6))
+        .py(kit::rpx(6.))
+        .rounded(kit::rpx(8.))
         .border_1()
         .border_color(transparent_black())
         .when(checked, |el| el.bg(checked_bg))
@@ -372,7 +372,7 @@ fn option_row(
         .child(
             v_flex()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(kit::rpx(2.))
                 .child(
                     div()
                         .text_size(kit::rpx(14.))
@@ -394,8 +394,8 @@ fn option_row(
 fn or_divider(t: &Tones, p: &Palette) -> Div {
     h_flex()
         .w_full()
-        .gap(px(10.4))
-        .px(px(9.6))
+        .gap(kit::rpx(10.4))
+        .px(kit::rpx(9.6))
         .child(div().flex_1().h(px(1.)).bg(t.subtle))
         .child(
             div()
@@ -800,7 +800,7 @@ impl RequestCards {
                     let empty = if multi { json!([]) } else { Value::from("") };
                     rows.push(
                         v_flex()
-                            .gap(px(4.5))
+                            .gap(kit::rpx(4.5))
                             .when(!locked, |el| el.child(or_divider(t, p)))
                             .child(
                                 option_row(
@@ -848,7 +848,7 @@ impl RequestCards {
                             .into_any_element(),
                     );
                 }
-                let list = v_flex().gap(px(2.)).min_w_0().children(rows);
+                let list = v_flex().gap(kit::rpx(2.)).min_w_0().children(rows);
                 if custom_active {
                     let input = self.draft_input(req, fix, true, window, cx);
                     v_flex()
@@ -933,7 +933,7 @@ impl RequestCards {
                 .group(group)
                 .flex_1()
                 .min_w_0()
-                .h(px(STEP_BAR))
+                .h(kit::rpx(STEP_BAR))
                 .overflow_hidden()
                 .child(fill)
                 .tooltip(move |window, cx| kit::wrap_tip(header.clone()).build(window, cx))
@@ -987,7 +987,7 @@ impl RequestCards {
                 .min_w_0()
                 .p(px(pad))
                 .when(bar.is_some(), |el| el.pt(px(pad + STEP_BAR)))
-                .rounded(px(CARD_RADIUS))
+                .rounded(kit::rpx(CARD_RADIUS))
                 .map(|el| {
                     if v.flat {
                         el.bg(t.pill)
@@ -1099,12 +1099,12 @@ impl RequestCards {
             div()
                 .id(kit::keyed("req-chevron", key.to_string()))
                 .flex_none()
-                .size(px(19.2))
-                .mt(px(if collapsed { 0. } else { 2. }))
+                .size(kit::rpx(19.2))
+                .mt(kit::rpx(if collapsed { 0. } else { 2. }))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(kit::rpx(8.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(t.row_hover))
                 .child(kit::icon(
@@ -1171,10 +1171,10 @@ impl RequestCards {
             h_flex()
                 .id(kit::keyed("req-open", key.to_string()))
                 .flex_none()
-                .gap(px(6.4))
-                .h(px(32.))
-                .px(px(12.))
-                .rounded(px(8.))
+                .gap(kit::rpx(6.4))
+                .h(kit::rpx(32.))
+                .px(kit::rpx(12.))
+                .rounded(kit::rpx(8.))
                 .bg(t.pill)
                 .text_size(kit::rpx(12.))
                 .font_weight(FontWeight(550.))
@@ -1237,7 +1237,7 @@ impl RequestCards {
             .children(open_session);
         h_flex()
             .w_full()
-            .gap(px(8.8))
+            .gap(kit::rpx(8.8))
             .map(|el| {
                 if collapsed {
                     el.items_center()
@@ -1307,7 +1307,7 @@ impl RequestCards {
                         .mt_3()
                         .px_3()
                         .py_2()
-                        .rounded(px(8.))
+                        .rounded(kit::rpx(8.))
                         .bg(fill)
                         .when_some(border, |el, c| el.border_1().border_color(c))
                         // A code block (the command asked about): the code size.
@@ -1352,7 +1352,7 @@ impl RequestCards {
                         .items_start()
                         .text_sm()
                         .text_color(p.muted)
-                        .child(div().flex_none().mt(px(2.)).child(kit::icon(
+                        .child(div().flex_none().mt(kit::rpx(2.)).child(kit::icon(
                             IconName::PlugZap,
                             14.,
                             p.muted,
@@ -1371,7 +1371,7 @@ impl RequestCards {
                         .mt_4()
                         .px_4()
                         .py_3()
-                        .rounded(px(12.))
+                        .rounded(kit::rpx(12.))
                         .border_1()
                         .border_color(t.danger_border)
                         .bg(t.danger_bg)
@@ -1485,8 +1485,8 @@ impl QmtApp {
             h_flex()
                 .gap_3()
                 .px_4()
-                .py(px(14.4))
-                .rounded(px(12.))
+                .py(kit::rpx(14.4))
+                .rounded(kit::rpx(12.))
                 .bg(t.pill)
                 .child(kit::icon(IconName::CircleCheck, 16., p.success))
                 .child(

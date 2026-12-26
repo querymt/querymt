@@ -76,7 +76,7 @@ const HAS_PROFILE_TEMPLATES: bool = cfg!(not(target_family = "wasm"));
 pub(super) fn settings_card(p: &Palette) -> Div {
     v_flex()
         .min_w_0()
-        .rounded(px(12.))
+        .rounded(kit::rpx(12.))
         .overflow_hidden()
         .bg(p.card)
 }
@@ -91,11 +91,11 @@ pub(super) fn simple_row(
 ) -> Div {
     let (subtle_border, _) = subtle(p);
     h_flex()
-        .min_h(px(59.))
+        .min_h(kit::rpx(59.))
         .justify_between()
         .gap_4()
-        .px(px(14.4))
-        .py(px(11.5))
+        .px(kit::rpx(14.4))
+        .py(kit::rpx(11.5))
         .when(!first, |el| el.border_t_1().border_color(subtle_border))
         .child(
             v_flex()
@@ -110,7 +110,7 @@ pub(super) fn simple_row(
                 )
                 .child(
                     div()
-                        .mt(px(3.2))
+                        .mt(kit::rpx(3.2))
                         .text_size(kit::rpx(12.))
                         .text_color(p.muted)
                         .child(desc.into()),
@@ -135,16 +135,16 @@ fn disclosure(
     v_flex()
         .border_t_1()
         .border_color(subtle_border)
-        .pt(px(5.6))
+        .pt(kit::rpx(5.6))
         .child(
             h_flex()
                 .id(id)
                 .w_full()
                 .justify_between()
                 .gap_4()
-                .px(px(10.4))
-                .py(px(9.6))
-                .rounded(px(8.))
+                .px(kit::rpx(10.4))
+                .py(kit::rpx(9.6))
+                .rounded(kit::rpx(8.))
                 .cursor_pointer()
                 .text_color(p.muted)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
@@ -153,7 +153,7 @@ fn disclosure(
                         .child(div().text_size(kit::rpx(12.5)).font_semibold().child(title))
                         .child(
                             div()
-                                .mt(px(2.4))
+                                .mt(kit::rpx(2.4))
                                 .text_size(kit::rpx(10.9))
                                 .text_color(p.dim)
                                 .child(desc),
@@ -170,7 +170,7 @@ fn disclosure(
                 ))
                 .on_click(on_toggle),
         )
-        .children(content.map(|c| c.mt(px(5.6))))
+        .children(content.map(|c| c.mt(kit::rpx(5.6))))
 }
 
 /// Desktop `.state-panel`: icon, title and explanation, an action on the right.
@@ -188,11 +188,11 @@ fn profile_state_panel(
         (subtle_surface, p.muted)
     };
     h_flex()
-        .min_h(px(84.))
-        .gap(px(12.8))
+        .min_h(kit::rpx(84.))
+        .gap(kit::rpx(12.8))
         .px_4()
-        .py(px(14.4))
-        .rounded(px(12.))
+        .py(kit::rpx(14.4))
+        .rounded(kit::rpx(12.))
         .bg(if error {
             p.danger.opacity(0.08)
         } else {
@@ -201,11 +201,11 @@ fn profile_state_panel(
         .child(
             div()
                 .flex_none()
-                .size(px(34.4))
+                .size(kit::rpx(34.4))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(kit::rpx(8.))
                 .bg(icon_bg)
                 .child(kit::icon(IconName::WandSparkles, 17., icon_fg)),
         )
@@ -213,7 +213,7 @@ fn profile_state_panel(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.9))
+                .gap(kit::rpx(2.9))
                 .child(
                     div()
                         .text_size(kit::rpx(13.4))
@@ -244,7 +244,7 @@ fn section_heading(title: &'static str, desc: &'static str, p: &Palette) -> Div 
         )
         .child(
             div()
-                .mt(px(3.2))
+                .mt(kit::rpx(3.2))
                 .text_size(kit::rpx(12.))
                 .text_color(p.muted)
                 .child(desc),
@@ -267,19 +267,19 @@ fn preview_palette(theme: ThemeId, accent: Accent) -> Palette {
 /// Miniature app window drawn in `pal`: sidebar, header, text lines and a
 /// composer with the accent dot.
 fn theme_mock(pal: &Palette) -> Div {
-    let bar = |w: f32| div().h(px(6.)).w(px(w)).rounded_full().bg(pal.border);
+    let bar = |w: f32| div().h(kit::rpx(6.)).w(px(w)).rounded_full().bg(pal.border);
     // One turn, like the transcript: the user bubble sits right on the accent
     // tint (`Palette::accent_dim`), the assistant reply is plain text lines.
     let user_bubble = h_flex().justify_end().child(
         h_flex()
-            .h(px(12.))
-            .w(px(48.))
-            .rounded(px(4.))
+            .h(kit::rpx(12.))
+            .w(kit::rpx(48.))
+            .rounded(kit::rpx(4.))
             .bg(pal.accent_dim),
     );
     h_flex()
         .size_full()
-        .rounded(px(8.))
+        .rounded(kit::rpx(8.))
         .border_1()
         .border_color(pal.border)
         .bg(pal.bg)
@@ -289,13 +289,18 @@ fn theme_mock(pal: &Palette) -> Div {
                 .h_full()
                 .w(relative(0.26))
                 .flex_none()
-                .gap(px(6.))
-                .p(px(8.))
+                .gap(kit::rpx(6.))
+                .p(kit::rpx(8.))
                 // Overflow clipping is rectangular; round the painted child
                 // to the frame's inner radius (8px minus its 1px border).
-                .rounded_l(px(7.))
+                .rounded_l(kit::rpx(7.))
                 .bg(pal.card)
-                .child(div().size(px(6.)).rounded(px(2.)).bg(pal.border))
+                .child(
+                    div()
+                        .size(kit::rpx(6.))
+                        .rounded(kit::rpx(2.))
+                        .bg(pal.border),
+                )
                 .child(bar(34.))
                 .child(bar(26.))
                 .child(bar(22.)),
@@ -305,22 +310,22 @@ fn theme_mock(pal: &Palette) -> Div {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .gap(px(6.))
-                .p(px(8.))
+                .gap(kit::rpx(6.))
+                .p(kit::rpx(8.))
                 .child(user_bubble)
                 .child(bar(72.))
                 .child(bar(52.))
                 .child(div().flex_1())
                 .child(
                     h_flex()
-                        .h(px(18.))
+                        .h(kit::rpx(18.))
                         .justify_end()
-                        .pr(px(5.))
-                        .rounded(px(5.))
+                        .pr(kit::rpx(5.))
+                        .rounded(kit::rpx(5.))
                         .border_1()
                         .border_color(pal.border)
                         .bg(pal.surface)
-                        .child(div().size(px(7.)).rounded_full().bg(pal.accent)),
+                        .child(div().size(kit::rpx(7.)).rounded_full().bg(pal.accent)),
                 ),
         )
 }
@@ -338,7 +343,7 @@ fn theme_preview(
         preview_palette(light, accent),
         preview_palette(dark, accent),
     );
-    let base = div().relative().w_full().h(px(THEME_PREVIEW_H));
+    let base = div().relative().w_full().h(kit::rpx(THEME_PREVIEW_H));
     match mode {
         Some(true) => base.child(theme_mock(&dark)),
         Some(false) => base.child(theme_mock(&light)),
@@ -352,7 +357,7 @@ fn theme_preview(
                 .right_0()
                 .w(relative(0.5))
                 .overflow_hidden()
-                .rounded_r(px(8.))
+                .rounded_r(kit::rpx(8.))
                 .border_l_1()
                 .border_color(p.border_strong)
                 .child(
@@ -374,10 +379,10 @@ type Binding = (Vec<&'static str>, &'static str);
 fn keycap(k: &str, p: &Palette, cx: &App) -> Div {
     div()
         .px_1p5()
-        .py(px(1.))
-        .min_w(px(22.))
+        .py(kit::rpx(1.))
+        .min_w(kit::rpx(22.))
         .text_center()
-        .rounded(px(5.))
+        .rounded(kit::rpx(5.))
         // Translucent fill, no outline: matches the segment track and stays
         // visible on the `card` rows the keycaps sit on.
         .bg(p.chip)
@@ -394,7 +399,7 @@ impl QmtApp {
         // Desktop: only agents with MCP servers to sign in to get the tab.
         let connectors = self.has_connectors(cx) || tab == SettingsTab::Connectors;
 
-        let nav = v_flex().w(px(220.)).flex_none().gap_0p5().children(
+        let nav = v_flex().w(kit::rpx(220.)).flex_none().gap_0p5().children(
             TABS.iter()
                 .filter(|t| HAS_PROFILE_TEMPLATES || t.0 != SettingsTab::Profiles)
                 .filter(|t| connectors || t.0 != SettingsTab::Connectors)
@@ -408,7 +413,7 @@ impl QmtApp {
                         .items_start()
                         .px_3()
                         .py_2()
-                        .rounded(px(10.))
+                        .rounded(kit::rpx(10.))
                         .cursor_pointer()
                         .when(active, |el| el.bg(p.card))
                         .hover(move |s| s.bg(hover))
@@ -687,7 +692,7 @@ impl QmtApp {
         let usage_data: Option<Div> = None;
 
         v_flex()
-            .gap(px(12.8))
+            .gap(kit::rpx(12.8))
             .child(sidebar)
             .children(quick)
             .child(setup)
@@ -810,16 +815,16 @@ impl QmtApp {
         let (hover, accent_dim, accent_fg) = (p.card_hover, p.accent_dim, p.accent);
         let theme_cards =
             h_flex()
-                .gap(px(12.))
+                .gap(kit::rpx(12.))
                 .children(modes.into_iter().map(|(card, id, label)| {
                     let selected = mode == card;
                     v_flex()
                         .id(id)
                         .flex_1()
                         .min_w_0()
-                        .gap(px(8.))
-                        .p(px(8.))
-                        .rounded(px(12.))
+                        .gap(kit::rpx(8.))
+                        .p(kit::rpx(8.))
+                        .rounded(kit::rpx(12.))
                         .border_1()
                         .cursor_pointer()
                         .map(|el| {
@@ -860,9 +865,9 @@ impl QmtApp {
             div()
                 .id("accent-theme")
                 .debug_selector(|| "accent-theme".into())
-                .size(px(26.))
+                .size(kit::rpx(26.))
                 .rounded_full()
-                .p(px(3.))
+                .p(kit::rpx(3.))
                 .border_2()
                 .border_color(if selected { color } else { transparent_black() })
                 .cursor_pointer()
@@ -886,9 +891,9 @@ impl QmtApp {
                     div()
                         .id(preset.id())
                         .debug_selector(move || format!("accent-{}", preset.id()))
-                        .size(px(26.))
+                        .size(kit::rpx(26.))
                         .rounded_full()
-                        .p(px(3.))
+                        .p(kit::rpx(3.))
                         .border_2()
                         .border_color(if selected { color } else { transparent_black() })
                         .cursor_pointer()
@@ -906,10 +911,10 @@ impl QmtApp {
                 }));
 
         v_flex()
-            .gap(px(12.8))
+            .gap(kit::rpx(12.8))
             .child(
                 v_flex()
-                    .gap(px(8.))
+                    .gap(kit::rpx(8.))
                     .child(section_heading(
                         "Application theme",
                         "Follow the system or pick a fixed theme.",
@@ -952,7 +957,7 @@ impl QmtApp {
         let open = self.settings.theme_menu == Some(dark);
         let trigger = flat_btn(kit::keyed("theme-select", key), true, true, p)
             .debug_selector(move || format!("theme-select-{key}"))
-            .min_w(px(176.))
+            .min_w(kit::rpx(176.))
             .justify_between()
             .child(current.label())
             .child(kit::icon(
@@ -977,72 +982,75 @@ impl QmtApp {
             }));
         let menu = open.then(|| {
             let hover = p.card_hover;
-            let items: Vec<AnyElement> = ThemeId::of_appearance(dark)
-                .into_iter()
-                .map(|theme| {
-                    let selected = theme == current;
-                    let swatch = theme.palette_swatches();
-                    h_flex()
-                        .id(kit::keyed("theme-option", theme.key()))
-                        .debug_selector(move || format!("theme-option-{}", theme.key()))
-                        .h(px(30.))
-                        .px_2()
-                        .gap_2()
-                        .flex_none()
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .text_size(kit::rpx(12.))
-                        .hover(move |s| s.bg(hover))
-                        .child(h_flex().flex_none().gap(px(2.)).children(swatch.map(|c| {
-                            div()
-                                .size(px(10.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(p.border_strong)
-                                .bg(c)
-                        })))
-                        .child(div().flex_1().truncate().child(theme.label()))
-                        .when(selected, |el| {
-                            el.child(
-                                div()
-                                    .debug_selector(move || {
-                                        format!("theme-selected-{}", theme.key())
-                                    })
-                                    .child(kit::icon(IconName::Check, 13., p.accent)),
-                            )
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.settings.theme_menu = None;
-                            this.store.update(cx, |s, cx| {
-                                s.update_prefs(
-                                    |prefs| {
-                                        let key = theme.key().to_string();
-                                        if dark {
-                                            prefs.theme_dark = key;
-                                        } else {
-                                            prefs.theme_light = key;
-                                        }
-                                    },
-                                    cx,
+            let items: Vec<AnyElement> =
+                ThemeId::of_appearance(dark)
+                    .into_iter()
+                    .map(|theme| {
+                        let selected = theme == current;
+                        let swatch = theme.palette_swatches();
+                        h_flex()
+                            .id(kit::keyed("theme-option", theme.key()))
+                            .debug_selector(move || format!("theme-option-{}", theme.key()))
+                            .h(kit::rpx(30.))
+                            .px_2()
+                            .gap_2()
+                            .flex_none()
+                            .rounded(kit::rpx(6.))
+                            .cursor_pointer()
+                            .text_size(kit::rpx(12.))
+                            .hover(move |s| s.bg(hover))
+                            .child(h_flex().flex_none().gap(kit::rpx(2.)).children(swatch.map(
+                                |c| {
+                                    div()
+                                        .size(kit::rpx(10.))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(p.border_strong)
+                                        .bg(c)
+                                },
+                            )))
+                            .child(div().flex_1().truncate().child(theme.label()))
+                            .when(selected, |el| {
+                                el.child(
+                                    div()
+                                        .debug_selector(move || {
+                                            format!("theme-selected-{}", theme.key())
+                                        })
+                                        .child(kit::icon(IconName::Check, 13., p.accent)),
                                 )
-                            });
-                            this.apply_theme(window, cx);
-                        }))
-                        .into_any_element()
-                })
-                .collect();
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.settings.theme_menu = None;
+                                this.store.update(cx, |s, cx| {
+                                    s.update_prefs(
+                                        |prefs| {
+                                            let key = theme.key().to_string();
+                                            if dark {
+                                                prefs.theme_dark = key;
+                                            } else {
+                                                prefs.theme_light = key;
+                                            }
+                                        },
+                                        cx,
+                                    )
+                                });
+                                this.apply_theme(window, cx);
+                            }))
+                            .into_any_element()
+                    })
+                    .collect();
             deferred(
                 v_flex()
                     .id(kit::keyed("theme-menu", key))
                     .debug_selector(move || format!("theme-menu-{key}"))
                     .absolute()
-                    .top(px(36.))
+                    .top(kit::rpx(36.))
                     .right_0()
-                    .w(px(232.))
-                    .max_h(px(320.))
+                    .w(kit::rpx(232.))
+                    .max_h(kit::rpx(320.))
                     .overflow_y_scroll()
                     .p_1()
-                    .rounded(px(10.))
+                    .rounded(kit::rpx(10.))
                     .bg(p.popover)
                     .border_1()
                     .border_color(p.border)
@@ -1181,7 +1189,7 @@ impl QmtApp {
         );
 
         v_flex()
-            .gap(px(12.8))
+            .gap(kit::rpx(12.8))
             .child(self.appearance_controls(p, cx))
             .child(text_card)
             .child(motion_card)
@@ -1274,7 +1282,7 @@ impl QmtApp {
         let row = |first: bool| {
             h_flex()
                 .gap_4()
-                .px(px(14.4))
+                .px(kit::rpx(14.4))
                 .py_2p5()
                 .when(!first, |el| el.border_t_1().border_color(subtle_border))
         };
@@ -1321,7 +1329,7 @@ impl QmtApp {
         )));
 
         v_flex()
-            .gap(px(12.8))
+            .gap(kit::rpx(12.8))
             .children(groups.into_iter().map(|(title, entries)| {
                 let composer = title == "Composer";
                 v_flex()
@@ -1372,7 +1380,7 @@ impl QmtApp {
         };
         let list = self.provider_rows(&v, cx);
         v_flex()
-            .gap(px(12.8))
+            .gap(kit::rpx(12.8))
             .when(!list_only, |el| el.child(Self::provider_overview(&v)))
             .when(v.usage_failed, |el| {
                 el.child(
@@ -1469,7 +1477,7 @@ impl QmtApp {
                     });
                     let end = h_flex().flex_none().gap_2().children(enable).child(
                         div()
-                            .size(px(28.))
+                            .size(kit::rpx(28.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1486,12 +1494,12 @@ impl QmtApp {
 
                     let detail_row = |label: &'static str, value: String| {
                         h_flex()
-                            .gap(px(11.2))
+                            .gap(kit::rpx(11.2))
                             .text_size(kit::rpx(11.2))
                             .text_color(p.muted)
                             .child(
                                 div()
-                                    .w(px(88.))
+                                    .w(kit::rpx(88.))
                                     .flex_none()
                                     .font_semibold()
                                     .text_color(p.dim)
@@ -1508,10 +1516,10 @@ impl QmtApp {
                     };
                     let details = open.then(|| {
                         v_flex()
-                            .gap(px(5.6))
-                            .px(px(12.))
-                            .py(px(10.4))
-                            .rounded(px(8.))
+                            .gap(kit::rpx(5.6))
+                            .px(kit::rpx(12.))
+                            .py(kit::rpx(10.4))
+                            .rounded(kit::rpx(8.))
                             .bg(subtle_surface)
                             .when(!t.tags.is_empty(), |el| {
                                 el.child(detail_row("Tags", t.tags.join(", ")))
@@ -1538,8 +1546,8 @@ impl QmtApp {
                         .relative()
                         .min_w_0()
                         .bg(if open { hover } else { p.card })
-                        .when(first, |el| el.rounded_t(px(12.)))
-                        .when(last, |el| el.rounded_b(px(12.)))
+                        .when(first, |el| el.rounded_t(kit::rpx(12.)))
+                        .when(last, |el| el.rounded_b(kit::rpx(12.)))
                         .when(!first, |el| el.border_t_1().border_color(subtle_border))
                         .child(
                             h_flex()
@@ -1547,12 +1555,12 @@ impl QmtApp {
                                 .relative()
                                 .min_w_0()
                                 .gap_3()
-                                .pl(px(18.))
-                                .pr(px(10.))
-                                .py(px(12.))
+                                .pl(kit::rpx(18.))
+                                .pr(kit::rpx(10.))
+                                .py(kit::rpx(12.))
                                 .cursor_pointer()
-                                .when(first, |el| el.rounded_t(px(12.)))
-                                .when(last && !has_body, |el| el.rounded_b(px(12.)))
+                                .when(first, |el| el.rounded_t(kit::rpx(12.)))
+                                .when(last && !has_body, |el| el.rounded_b(kit::rpx(12.)))
                                 .hover(move |s| s.bg(hover))
                                 // Enabled: the same leading green bar as a
                                 // connected provider.
@@ -1560,10 +1568,10 @@ impl QmtApp {
                                     el.child(
                                         div()
                                             .absolute()
-                                            .left(px(7.))
-                                            .top(px(14.))
-                                            .bottom(px(14.))
-                                            .w(px(3.))
+                                            .left(kit::rpx(7.))
+                                            .top(kit::rpx(14.))
+                                            .bottom(kit::rpx(14.))
+                                            .w(kit::rpx(3.))
                                             .rounded_full()
                                             .bg(p.success),
                                     )
@@ -1583,7 +1591,7 @@ impl QmtApp {
                                         )
                                         .child(
                                             div()
-                                                .mt(px(3.2))
+                                                .mt(kit::rpx(3.2))
                                                 .truncate()
                                                 .text_size(kit::rpx(12.))
                                                 .text_color(p.muted)
@@ -1602,9 +1610,9 @@ impl QmtApp {
                             el.child(
                                 v_flex()
                                     .min_w_0()
-                                    .gap(px(7.2))
-                                    .px(px(12.))
-                                    .pb(px(12.))
+                                    .gap(kit::rpx(7.2))
+                                    .px(kit::rpx(12.))
+                                    .pb(kit::rpx(12.))
                                     .children(feedback)
                                     .children(details),
                             )
@@ -1613,7 +1621,7 @@ impl QmtApp {
                 });
                 v_flex()
                     .min_w_0()
-                    .rounded(px(12.))
+                    .rounded(kit::rpx(12.))
                     .bg(p.card)
                     .children(rows)
                     .into_any_element()
@@ -1623,13 +1631,13 @@ impl QmtApp {
         let help_open = self.settings.templates_help_open;
         let help = help_open.then(|| {
             v_flex()
-                .px(px(14.4))
-                .py(px(12.))
-                .rounded(px(12.))
+                .px(kit::rpx(14.4))
+                .py(kit::rpx(12.))
+                .rounded(kit::rpx(12.))
                 .bg(subtle_surface)
                 .child(
                     div()
-                        .max_w(px(672.))
+                        .max_w(kit::rpx(672.))
                         .text_size(kit::rpx(12.))
                         .text_color(p.muted)
                         .child(
@@ -1652,7 +1660,7 @@ impl QmtApp {
             p,
         );
 
-        v_flex().gap(px(12.8)).child(list).child(help)
+        v_flex().gap(kit::rpx(12.8)).child(list).child(help)
     }
 }
 

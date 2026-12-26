@@ -101,13 +101,13 @@ pub(super) fn usage_ring(
                 .gap_1()
                 .px_1()
                 .py_0p5()
-                .rounded(px(6.))
+                .rounded(kit::rpx(6.))
                 .cursor_pointer()
                 .text_xs()
                 .text_color(if on { p.text } else { p.muted })
                 .when(on, |el| el.bg(hover))
                 .hover(move |s| s.bg(hover))
-                .child(div().size(px(7.)).rounded_full().bg(color))
+                .child(div().size(kit::rpx(7.)).rounded_full().bg(color))
                 .child(k.short())
                 .tooltip(move |window, cx| kit::wrap_tip(hint).build(window, cx))
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -380,12 +380,12 @@ impl SessionPane {
         v_flex()
             .id("session-options-panel")
             .absolute()
-            .bottom(px(40.))
+            .bottom(kit::rpx(40.))
             .left_0()
-            .w(px(340.))
+            .w(kit::rpx(340.))
             .p_3()
             .gap_2()
-            .rounded(px(12.))
+            .rounded(kit::rpx(12.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -506,7 +506,7 @@ impl SessionPane {
             .debug_selector(|| "composer-input".into())
             .children(slash_list.map(|list| deferred(list).with_priority(1)))
             .px_1()
-            .when(!compact, |el| el.min_h(px(64.)))
+            .when(!compact, |el| el.min_h(kit::rpx(64.)))
             .when(compact, |el| el.flex_1().min_w_0())
             .capture_action(cx.listener(|this, a: &Enter, window, cx| {
                 // A compact composer always sends on Enter and breaks the
@@ -567,11 +567,11 @@ impl SessionPane {
         v_flex()
             .relative()
             .w_full()
-            .when(compact, |el| el.py(px(6.)))
+            .when(compact, |el| el.py(kit::rpx(6.)))
             .when(!compact, |el| el.pt_1().pb_2())
             .px_2()
             .gap_1p5()
-            .rounded(px(self.density.composer_radius()))
+            .rounded(kit::rpx(self.density.composer_radius()))
             .bg(if compact && self.glass {
                 p.chip
             } else {
@@ -592,8 +592,8 @@ impl SessionPane {
                         .debug_selector(|| "composer-highlight".into())
                         .absolute()
                         .top_0()
-                        .left(px(14.))
-                        .right(px(14.))
+                        .left(kit::rpx(14.))
+                        .right(kit::rpx(14.))
                         .h(px(1.))
                         // A bevel: a light edge on the pill, faint on dark glass
                         // and bright on light glass, where the pill is a grey.
@@ -753,7 +753,7 @@ impl SessionPane {
             .icon(icon)
             .label(label)
             // One width for both labels: holding Alt moves nothing.
-            .w(px(88.))
+            .w(kit::rpx(88.))
             .rounded_r_none()
             .tooltip(format!("{label}: {what} ({keys})"))
             .accessibility_label(format!("{label}: {what}"))
@@ -768,7 +768,7 @@ impl SessionPane {
         let menu = kit::button("send-delivery")
             .primary()
             .icon(IconName::ChevronDown)
-            .w(px(24.))
+            .w(kit::rpx(24.))
             .rounded_l_none()
             .tooltip("Choose how to send while the agent works")
             .accessibility_label("Choose how to send while the agent works")
@@ -801,7 +801,12 @@ impl SessionPane {
                     .child(main),
             )
             // A hairline between the halves, in the button's ink.
-            .child(div().w(px(1.)).h(px(32.)).bg(p.on_accent.opacity(0.3)))
+            .child(
+                div()
+                    .w(px(1.))
+                    .h(kit::rpx(32.))
+                    .bg(p.on_accent.opacity(0.3)),
+            )
             .child(menu)
     }
 

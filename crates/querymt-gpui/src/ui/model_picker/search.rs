@@ -27,7 +27,7 @@ impl ModelPicker {
         h_flex()
             .pl_2p5()
             .pr_1()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.card)
             .border_1()
             .border_color(p.border)

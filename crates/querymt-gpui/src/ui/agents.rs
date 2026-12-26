@@ -236,7 +236,7 @@ impl QmtApp {
                                         )
                                         .child(
                                             div()
-                                                .mt(px(3.2))
+                                                .mt(kit::rpx(3.2))
                                                 .text_xs()
                                                 .text_color(p.warn)
                                                 .truncate()
@@ -332,7 +332,7 @@ impl QmtApp {
         if self.settings.confirm_reset {
             let card = self
                 .modal_card(p)
-                .w(px(460.))
+                .w(kit::rpx(460.))
                 .child(div().text_lg().font_semibold().child("Reset app data?"))
                 .child(div().text_sm().text_color(p.muted).child(
                     "Configured agents, saved MCP servers and preferences are removed and the \
@@ -396,7 +396,7 @@ impl QmtApp {
             };
             let card =
                 self.modal_card(p)
-                    .w(px(460.))
+                    .w(kit::rpx(460.))
                     .child(
                         div()
                             .text_lg()
@@ -452,7 +452,7 @@ impl QmtApp {
                 .unwrap_or_else(|| "the agent".into());
             let card = self
                 .modal_card(p)
-                .w(px(440.))
+                .w(kit::rpx(440.))
                 .child(
                     div()
                         .text_lg()
@@ -512,7 +512,7 @@ impl QmtApp {
                 .unwrap_or_default();
             let card = self
                 .modal_card(p)
-                .w(px(420.))
+                .w(kit::rpx(420.))
                 .child(
                     div()
                         .text_lg()
@@ -565,7 +565,7 @@ impl QmtApp {
                 .map_or_else(|| "the agent".to_string(), |c| c.name.clone());
             let card = self
                 .modal_card(p)
-                .w(px(440.))
+                .w(kit::rpx(440.))
                 .child(div().text_lg().font_semibold().child(format!(
                     "Turn mesh {} and restart {name}?",
                     if on { "on" } else { "off" }
@@ -623,7 +623,7 @@ impl QmtApp {
                     .child(div().text_xs().text_color(p.dim).child(help))
             };
             let card = self.modal_card(p)
-                .w(px(520.))
+                .w(kit::rpx(520.))
                 .child(
                     v_flex()
                         .child(div().text_lg().font_semibold().child(if editing { "Edit agent" } else { "Add agent" }))
@@ -719,7 +719,7 @@ impl QmtApp {
         v_flex()
             .gap_4()
             .p_5()
-            .rounded(px(16.))
+            .rounded(kit::rpx(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)

@@ -433,7 +433,7 @@ fn ready_preview(
         .debug_selector(|| "join-preview".into())
         .gap_2()
         .p_3()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(surface)
         .child(
             h_flex()
@@ -483,7 +483,7 @@ fn pending_link_box(
     v_flex()
         .gap_2()
         .p_3()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(surface)
         .debug_selector(|| "join-pending-link".into())
         .child(

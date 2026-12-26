@@ -141,11 +141,11 @@ impl QmtApp {
                 .child(
                     div()
                         .id(label)
-                        .max_h(px(140.))
+                        .max_h(kit::rpx(140.))
                         .overflow_y_scroll()
                         .px_3()
                         .py_2()
-                        .rounded(px(10.))
+                        .rounded(kit::rpx(10.))
                         .bg(p.chip)
                         .text_sm()
                         .text_color(p.muted)
@@ -161,7 +161,7 @@ impl QmtApp {
         };
         let card = self
             .modal_card(&p)
-            .w(px(520.))
+            .w(kit::rpx(520.))
             .child(div().text_lg().font_semibold().child("Create a new fork?"))
             .child(div().text_sm().text_color(p.muted).child(format!(
                 "A new independent session will branch from {source}. \

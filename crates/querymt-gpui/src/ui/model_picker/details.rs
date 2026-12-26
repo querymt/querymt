@@ -384,7 +384,7 @@ impl ModelPicker {
                 .text_xs()
                 .child(
                     div()
-                        .w(px(96.))
+                        .w(kit::rpx(96.))
                         .flex_none()
                         .text_color(p.dim)
                         .child(label.to_string()),

@@ -170,7 +170,7 @@ fn titled_row(
     });
     h_flex()
         .gap_3()
-        .min_h(px(32.))
+        .min_h(kit::rpx(32.))
         .child(
             h_flex()
                 .flex_1()
@@ -251,8 +251,8 @@ fn usage_meter(quota: Option<&PeerQuota>, p: &Palette) -> Div {
         )))
         .child(
             div()
-                .w(px(64.))
-                .h(px(3.))
+                .w(kit::rpx(64.))
+                .h(kit::rpx(3.))
                 .rounded_full()
                 .bg(p.chip)
                 .child(div().h_full().w(px(64. * share)).rounded_full().bg(tone)),

@@ -334,7 +334,7 @@ pub(super) struct RecipeUi {
 pub(super) fn tag(text: &str, color: Hsla) -> Div {
     div()
         .px_1()
-        .rounded(px(4.))
+        .rounded(kit::rpx(4.))
         .border_1()
         .border_color(color)
         .text_color(color)
@@ -348,14 +348,14 @@ pub(super) fn progress_bar(done: u64, total: Option<u64>, p: &Palette) -> Div {
         .filter(|t| *t > 0)
         .map_or(0.0, |t| (done as f32 / t as f32).clamp(0.0, 1.0));
     div()
-        .w(px(72.))
-        .h(px(4.))
-        .rounded(px(2.))
+        .w(kit::rpx(72.))
+        .h(kit::rpx(4.))
+        .rounded(kit::rpx(2.))
         .bg(p.border_strong)
         .child(
             div()
                 .h_full()
-                .rounded(px(2.))
+                .rounded(kit::rpx(2.))
                 .bg(p.accent)
                 .w(relative(fraction)),
         )
@@ -1226,7 +1226,7 @@ impl ModelPicker {
                         .text_xs()
                         .child(
                             div()
-                                .w(px(88.))
+                                .w(kit::rpx(88.))
                                 .flex_none()
                                 .text_color(p.dim)
                                 .child(label.to_string()),
@@ -1280,7 +1280,7 @@ impl ModelPicker {
                 .text_xs()
                 .child(
                     div()
-                        .w(px(88.))
+                        .w(kit::rpx(88.))
                         .flex_none()
                         .text_color(p.dim)
                         .child(label.to_string()),
@@ -1409,7 +1409,7 @@ impl ModelPicker {
                 {
                     facts.line.push_str(". Chosen when it is done.");
                 }
-                Some(progress_bar(done, total, p).w(px(64.)))
+                Some(progress_bar(done, total, p).w(kit::rpx(64.)))
             }
             _ => None,
         };

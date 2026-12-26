@@ -118,7 +118,7 @@ pub(crate) fn view_style(p: &Palette) -> TextViewStyle {
 
 /// [`view_style`] with code blocks sized by `mono_scale` ([`kit::mono_scale`]).
 pub(crate) fn view_style_scaled(p: &Palette, mono_scale: f32) -> TextViewStyle {
-    let radius = px(8.);
+    let radius = kit::rpx(8.);
     TextViewStyle::default()
         .with_foreground(p.text)
         .with_muted_foreground(p.muted)
@@ -517,10 +517,10 @@ fn glance_status_row(
             let active = tasks.active.min(tasks.total - done);
             let mut bar = h_flex()
                 .debug_selector(|| "session-glance-tasks".into())
-                .gap(px(2.))
-                .w(px(48.))
+                .gap(kit::rpx(2.))
+                .w(kit::rpx(48.))
                 .flex_shrink_0()
-                .h(px(4.));
+                .h(kit::rpx(4.));
             if tasks.total <= 12 {
                 for i in 0..tasks.total {
                     let color = if i < done {
@@ -602,7 +602,7 @@ fn glance_status_row(
                 )
                 .child(div().min_w_0().truncate().child(location)),
         )
-        .child(div().min_w_0().max_w(px(144.)).child(task_status))
+        .child(div().min_w_0().max_w(kit::rpx(144.)).child(task_status))
         .child(flags)
 }
 
@@ -1478,8 +1478,8 @@ fn inline_code_style(p: &Palette) -> StyleRefinement {
     StyleRefinement::default()
         .bg(Hsla::from(bg))
         .text_color(if builtin { Hsla::from(fg) } else { p.text })
-        .rounded(px(6.))
-        .px(px(5.))
+        .rounded(kit::rpx(6.))
+        .px(kit::rpx(5.))
 }
 
 /// A markdown table (rendered by a nested view of its own source, without
@@ -1610,9 +1610,9 @@ impl RenderOnce for TableCard {
                 el.child(
                     div()
                         .absolute()
-                        .top(px(4.))
-                        .right(px(4.))
-                        .rounded(px(6.))
+                        .top(kit::rpx(4.))
+                        .right(kit::rpx(4.))
+                        .rounded(kit::rpx(6.))
                         .bg(kit::overlay_fill(&p))
                         .opacity(opacity)
                         .child(button),
@@ -1714,7 +1714,7 @@ impl MermaidCard {
         };
         let readout = div()
             .id(SharedString::from(format!("{}-zoom", self.id)))
-            .min_w(px(36.))
+            .min_w(kit::rpx(36.))
             .text_center()
             .text_color(p.muted)
             .child(format!("{percent}%"));
@@ -1835,7 +1835,7 @@ impl RenderOnce for MermaidCard {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .border_1()
             .border_color(p.border)
             .bg(p.card)

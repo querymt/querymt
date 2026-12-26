@@ -368,7 +368,7 @@ fn tool_row(group: &str, tool: &ToolRow, p: &Palette) -> Stateful<Div> {
                     let tip_selector = tip_selector.clone();
                     div()
                         .debug_selector(move || tip_selector)
-                        .max_w(px(kit::TOOLTIP_MAX_W))
+                        .max_w(kit::rpx(kit::TOOLTIP_MAX_W))
                         .child(tip.clone())
                 })
                 .build(window, cx)

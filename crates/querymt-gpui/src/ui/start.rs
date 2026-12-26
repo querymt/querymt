@@ -238,7 +238,7 @@ pub(super) fn add_menu<T: McpHost>(
     AddTrigger {
         id: id.into(),
         base: base
-            .w(px(32.))
+            .w(kit::rpx(32.))
             .px_0()
             .justify_center()
             .rounded_full()
@@ -402,7 +402,7 @@ pub(super) fn drop_zone<T: AttachmentHost>(
         .id(id)
         .w_full()
         .relative()
-        .rounded(px(18.))
+        .rounded(kit::rpx(18.))
         .child(composer)
         // A transparent overlay (no `occlude`, so clicks still reach the
         // composer) that tints the composer's own surface while files hover.
@@ -411,7 +411,7 @@ pub(super) fn drop_zone<T: AttachmentHost>(
                 .id((id, 1usize))
                 .absolute()
                 .inset_0()
-                .rounded(px(18.))
+                .rounded(kit::rpx(18.))
                 .border_2()
                 .border_color(transparent_black())
                 .drag_over::<ExternalPaths>(move |style, _, _, _| {
@@ -589,12 +589,12 @@ pub(super) fn toolbar_button(id: &'static str, p: &Palette) -> Stateful<Div> {
     h_flex()
         .id(id)
         .flex_none()
-        .gap(px(6.72))
-        .h(px(32.))
-        .px(px(8.8))
+        .gap(kit::rpx(6.72))
+        .h(kit::rpx(32.))
+        .px(kit::rpx(8.8))
         .border_1()
         .border_color(transparent_black())
-        .rounded(px(8.))
+        .rounded(kit::rpx(8.))
         .bg(p.card)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -619,18 +619,18 @@ pub(super) fn model_toolbar_button(
         _ => (label, None),
     };
     toolbar_button(id, p)
-        .max_w(px(352.))
+        .max_w(kit::rpx(352.))
         .min_w_0()
-        .h(px(31.44))
+        .h(kit::rpx(31.44))
         .gap_0()
-        .pl(px(4.8))
-        .pr(px(9.6))
+        .pl(kit::rpx(4.8))
+        .pr(kit::rpx(9.6))
         .line_height(kit::rpx(16.))
         .font_medium()
         .child(
             h_flex()
                 .flex_none()
-                .size(px(23.68))
+                .size(kit::rpx(23.68))
                 .justify_center()
                 .child(if pending {
                     kit::spinner((id, 0usize), 14., p.muted).into_any_element()
@@ -642,21 +642,21 @@ pub(super) fn model_toolbar_button(
             div()
                 .flex_none()
                 .w(px(1.))
-                .h(px(17.28))
-                .ml(px(3.2))
-                .mr(px(6.4))
+                .h(kit::rpx(17.28))
+                .ml(kit::rpx(3.2))
+                .mr(kit::rpx(6.4))
                 .bg(p.border.opacity(0.55)),
         )
         .child(
             h_flex()
                 .min_w_0()
-                .gap(px(4.8))
+                .gap(kit::rpx(4.8))
                 .child(div().min_w_0().truncate().child(label))
                 // Never cut off by a long title.
                 .children(option.map(|name| {
                     div()
                         .flex_none()
-                        .max_w(px(140.))
+                        .max_w(kit::rpx(140.))
                         .truncate()
                         .child(format!("· {name}"))
                 }))
@@ -665,7 +665,13 @@ pub(super) fn model_toolbar_button(
                 })
                 // The provider's usage nears or reached its limit.
                 .when_some(usage, |el, color| {
-                    el.child(div().flex_none().size(px(6.)).rounded_full().bg(color))
+                    el.child(
+                        div()
+                            .flex_none()
+                            .size(kit::rpx(6.))
+                            .rounded_full()
+                            .bg(color),
+                    )
                 }),
         )
 }
@@ -945,12 +951,12 @@ impl QmtApp {
         v_flex()
             .id("options-panel")
             .absolute()
-            .top(px(40.))
+            .top(kit::rpx(40.))
             .left_0()
-            .w(px(340.))
+            .w(kit::rpx(340.))
             .p_3()
             .gap_2()
-            .rounded(px(12.))
+            .rounded(kit::rpx(12.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)

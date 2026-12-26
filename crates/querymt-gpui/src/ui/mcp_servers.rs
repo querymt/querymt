@@ -1027,7 +1027,7 @@ impl McpServerPicker {
             .map(|(ix, (label, lines))| {
                 group(label, p)
                     .when(ix > 0, |el| el.border_t_1().border_color(divider))
-                    .child(v_flex().gap(px(14.)).children(lines))
+                    .child(v_flex().gap(kit::rpx(14.)).children(lines))
             });
         // The answers stay in view: the list scrolls instead.
         let room = window.viewport_size().height - px(150.) - window.rem_size() * 9.;
@@ -1077,8 +1077,8 @@ impl McpServerPicker {
                         // As large as the button beside it; a long name gives way.
                         self.key_button(
                             kit::danger_btn("mcp-change-remove", true, p)
-                                .h(px(36.))
-                                .px(px(15.2))
+                                .h(kit::rpx(36.))
+                                .px(kit::rpx(15.2))
                                 .text_size(kit::rpx(13.1)),
                             &self.focus.remove,
                             p,
@@ -1245,7 +1245,7 @@ impl McpServerPicker {
                             h_flex()
                                 .items_start()
                                 .gap_3()
-                                .child(div().flex_none().w(px(14.)))
+                                .child(div().flex_none().w(kit::rpx(14.)))
                                 .child(
                                     v_flex()
                                         .flex_1()
@@ -1549,10 +1549,10 @@ fn server_menu(
 fn group(label: &'static str, p: &Palette) -> Div {
     v_flex()
         .min_w_0()
-        .px(px(14.4))
-        .pt(px(9.))
-        .pb(px(11.))
-        .gap(px(7.))
+        .px(kit::rpx(14.4))
+        .pt(kit::rpx(9.))
+        .pb(kit::rpx(11.))
+        .gap(kit::rpx(7.))
         .child(
             div()
                 .text_xs()

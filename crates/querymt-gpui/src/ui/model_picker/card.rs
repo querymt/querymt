@@ -227,7 +227,7 @@ impl ModelPicker {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .px_2()
-            .pb(px(LIST_PAD_BOTTOM))
+            .pb(kit::rpx(LIST_PAD_BOTTOM))
             .children(rows)
             .map(|el| self.smooth_scroll.region("model-list", el));
         let card = v_flex()
@@ -300,7 +300,7 @@ impl ModelPicker {
                     .max_w_full()
                     .h(kit::rpx(DIALOG_H))
                     .max_h_full()
-                    .rounded(px(16.))
+                    .rounded(kit::rpx(16.))
                     .bg(p.popover)
                     .border_1()
                     .border_color(p.border)

@@ -379,7 +379,13 @@ pub(super) fn servers_button<T: McpHost>(
                 ))
             })
             .when(state == Overall::Problem, |el| {
-                el.child(div().flex_none().size(px(6.)).rounded_full().bg(p.warn))
+                el.child(
+                    div()
+                        .flex_none()
+                        .size(kit::rpx(6.))
+                        .rounded_full()
+                        .bg(p.warn),
+                )
             })
             .when(words && row.held, |el| {
                 el.child(

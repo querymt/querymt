@@ -281,14 +281,14 @@ impl QmtApp {
         let pill = |el: Div| {
             el.px_2p5()
                 .py_1p5()
-                .rounded(px(8.))
+                .rounded(kit::rpx(8.))
                 .bg(rgba(0x18181bb3))
                 .text_color(white())
         };
         let round = |id: &'static str, icon: IconName, tip: &'static str| {
             div()
                 .id(id)
-                .size(px(36.))
+                .size(kit::rpx(36.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -335,16 +335,16 @@ impl QmtApp {
         let lightbox = div()
             .absolute()
             .top(HEADER_HEIGHT + px(INSET))
-            .left(px(INSET))
-            .right(px(INSET))
-            .bottom(px(INSET))
+            .left(kit::rpx(INSET))
+            .right(kit::rpx(INSET))
+            .bottom(kit::rpx(INSET))
             // Stage: scrolls once zoomed past the window; clicking around the image closes.
             .child(
                 div()
                     .id("preview-stage")
                     .absolute()
-                    .top(px(TOP_BAR))
-                    .bottom(px(BOTTOM_BAR))
+                    .top(kit::rpx(TOP_BAR))
+                    .bottom(kit::rpx(BOTTOM_BAR))
                     .left_0()
                     .right_0()
                     .overflow_scroll()
@@ -364,25 +364,30 @@ impl QmtApp {
                     .map(|el| self.smooth_scroll.region("preview-stage", el)),
             )
             .child(
-                h_flex().absolute().top_0().left_0().right(px(48.)).child(
-                    pill(
-                        h_flex()
-                            .max_w_full()
-                            .min_w_0()
-                            .gap_2()
-                            .text_sm()
-                            .font_medium(),
-                    )
-                    .child(div().min_w_0().truncate().child(name))
-                    .when(count > 1, |el| {
-                        el.child(
-                            div()
-                                .flex_none()
-                                .text_color(white().opacity(0.7))
-                                .child(format!("{} / {count}", index + 1)),
+                h_flex()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right(kit::rpx(48.))
+                    .child(
+                        pill(
+                            h_flex()
+                                .max_w_full()
+                                .min_w_0()
+                                .gap_2()
+                                .text_sm()
+                                .font_medium(),
                         )
-                    }),
-                ),
+                        .child(div().min_w_0().truncate().child(name))
+                        .when(count > 1, |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(white().opacity(0.7))
+                                    .child(format!("{} / {count}", index + 1)),
+                            )
+                        }),
+                    ),
             )
             .child(div().absolute().top_0().right_0().child(
                 round("preview-close", IconName::X, "Close image preview").on_click(cx.listener(
@@ -396,8 +401,8 @@ impl QmtApp {
                     div()
                         .absolute()
                         .left_0()
-                        .top(px(TOP_BAR))
-                        .bottom(px(BOTTOM_BAR))
+                        .top(kit::rpx(TOP_BAR))
+                        .bottom(kit::rpx(BOTTOM_BAR))
                         .flex()
                         .items_center()
                         .child(
@@ -413,8 +418,8 @@ impl QmtApp {
                     div()
                         .absolute()
                         .right_0()
-                        .top(px(TOP_BAR))
-                        .bottom(px(BOTTOM_BAR))
+                        .top(kit::rpx(TOP_BAR))
+                        .bottom(kit::rpx(BOTTOM_BAR))
                         .flex()
                         .items_center()
                         .child(
@@ -563,7 +568,7 @@ pub(super) fn attachment_strip<T: AttachmentHost>(
                         .pl_2()
                         .pr_1()
                         .py_0p5()
-                        .rounded(px(8.))
+                        .rounded(kit::rpx(8.))
                         .bg(p.card)
                         .text_xs()
                         .child(kit::icon(
@@ -577,7 +582,7 @@ pub(super) fn attachment_strip<T: AttachmentHost>(
                         ))
                         .child(
                             div()
-                                .max_w(px(200.))
+                                .max_w(kit::rpx(200.))
                                 .truncate()
                                 .font_medium()
                                 .child(a.name.clone()),
@@ -611,8 +616,8 @@ fn composer_thumb<T: AttachmentHost>(
         .id(kit::keyed("att-thumb", a.id.clone()))
         .relative()
         .flex_none()
-        .size(px(56.))
-        .rounded(px(10.))
+        .size(kit::rpx(56.))
+        .rounded(kit::rpx(10.))
         .border_1()
         .border_color(border)
         .bg(p.card)
@@ -623,20 +628,24 @@ fn composer_thumb<T: AttachmentHost>(
             cx.listener(move |this, _, window, cx| this.open_attachment_image(&id, window, cx)),
         )
         .child(
-            div().size_full().rounded(px(9.)).overflow_hidden().child(
-                img(image)
-                    .size_full()
-                    .rounded(px(9.))
-                    .object_fit(ObjectFit::Cover),
-            ),
+            div()
+                .size_full()
+                .rounded(kit::rpx(9.))
+                .overflow_hidden()
+                .child(
+                    img(image)
+                        .size_full()
+                        .rounded(kit::rpx(9.))
+                        .object_fit(ObjectFit::Cover),
+                ),
         )
         // Desktop: inside the thumbnail's top-right corner, so the composer
         // never clips it; as the last child it paints over the image.
         .child(
             div()
                 .absolute()
-                .top(px(2.))
-                .right(px(2.))
+                .top(kit::rpx(2.))
+                .right(kit::rpx(2.))
                 .child(remove_button(
                     kit::keyed("att-thumb-rm", a.id.clone()),
                     18.,
@@ -660,7 +669,7 @@ fn remove_button(
     div()
         .id(id)
         .flex_none()
-        .size(px(size))
+        .size(kit::rpx(size))
         .flex()
         .items_center()
         .justify_center()
@@ -678,7 +687,7 @@ fn remove_button(
         }])
         .text_color(fg)
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-        .child(gpui_kit::component::Icon::new(IconName::X).size(px(11.)))
+        .child(gpui_kit::component::Icon::new(IconName::X).size(kit::rpx(11.)))
         .tooltip(|window, cx| kit::wrap_tip("Remove").build(window, cx))
         .on_click(on_click)
 }

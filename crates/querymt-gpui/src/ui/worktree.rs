@@ -207,7 +207,7 @@ impl QmtApp {
                 .gap_1p5()
                 .child(div().text_sm().font_medium().child(label))
                 .child(
-                    kit::field_shell(focused, &p).h(px(34.)).child(
+                    kit::field_shell(focused, &p).h(kit::rpx(34.)).child(
                         Input::new(input)
                             .appearance(false)
                             .aria_label(label)
@@ -219,7 +219,7 @@ impl QmtApp {
         };
         let card = self
             .modal_card(&p)
-            .w(px(480.))
+            .w(kit::rpx(480.))
             .child(div().text_lg().font_semibold().child(title))
             .child(div().text_sm().text_color(p.muted).child(description))
             .child(field("Name (optional)", &d.name, None, false))

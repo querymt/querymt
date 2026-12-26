@@ -82,7 +82,7 @@ fn window_control(control: Control, p: &Palette) -> impl IntoElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(28.))
+        .size(kit::rpx(28.))
         .rounded_full()
         .cursor_pointer()
         .text_color(p.muted)
@@ -103,7 +103,7 @@ fn window_control(control: Control, p: &Palette) -> impl IntoElement {
             })
         })
         // ~15% larger than before (14px), within the title bar's 25% budget.
-        .child(gpui_kit::component::Icon::new(icon).size(px(16.)))
+        .child(gpui_kit::component::Icon::new(icon).size(kit::rpx(16.)))
 }
 
 impl QmtApp {
@@ -126,7 +126,7 @@ impl QmtApp {
                         .gap_1p5()
                         .px_2()
                         .py_0p5()
-                        .rounded(px(6.))
+                        .rounded(kit::rpx(6.))
                         .bg(p.card)
                         .text_xs()
                         .child(kit::icon(IconName::FolderOpen, 12., p.dim))
@@ -240,9 +240,9 @@ impl QmtApp {
         let mark_size = 22.;
         let small_mark = (mark_size * window.scale_factor()).round() <= 32.;
         let mark = div()
-            .size(px(mark_size))
+            .size(kit::rpx(mark_size))
             .flex_none()
-            .rounded(px(6.))
+            .rounded(kit::rpx(6.))
             .bg(p.accent)
             .child(
                 svg()

@@ -14,7 +14,7 @@ impl QmtApp {
         let (divider, surface) = kit::subtle(p);
         let panel = v_flex()
             .gap_4()
-            .px(px(14.4))
+            .px(kit::rpx(14.4))
             .pt_3()
             .pb_4()
             .border_t_1()
@@ -116,7 +116,7 @@ impl QmtApp {
             .gap_2()
             .px_3()
             .py_2p5()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.warn.opacity(0.08))
             .border_1()
             .border_color(p.warn.opacity(0.25))
@@ -667,7 +667,7 @@ impl QmtApp {
             subtle_text(p)
                 .px_3()
                 .py_2()
-                .rounded(px(8.))
+                .rounded(kit::rpx(8.))
                 .bg(p.chip)
                 .child("This machine has no models to share yet. Set up a provider in Settings → Providers.")
                 .into_any_element()
@@ -675,7 +675,7 @@ impl QmtApp {
             subtle_text(p)
                 .px_3()
                 .py_2()
-                .rounded(px(8.))
+                .rounded(kit::rpx(8.))
                 .bg(p.chip)
                 .child(format!(
                     "No providers shared yet: {} cannot use any model here. Add one above.",
@@ -699,7 +699,7 @@ impl QmtApp {
                         .gap_2()
                         .px_3()
                         .py_2()
-                        .rounded(px(10.))
+                        .rounded(kit::rpx(10.))
                         .border_1()
                         .border_color(p.border)
                         .bg(p.card)
@@ -863,7 +863,7 @@ impl QmtApp {
         let (t_peer, t_pid, t_model) = (peer_id.to_owned(), pid.to_owned(), g.clone());
         h_flex()
             .id(kit::keyed("model-gone", format!("{row_key}/{g}")))
-            .min_h(px(28.))
+            .min_h(kit::rpx(28.))
             .gap_2()
             .text_xs()
             .child(kit::icon(IconName::TriangleAlert, 12., p.warn))
@@ -973,8 +973,8 @@ impl QmtApp {
             .py_2()
             // Its hover fill follows the card's rounded corners (a clip is
             // square).
-            .rounded_t(px(9.))
-            .when(!open, |el| el.rounded_b(px(9.)))
+            .rounded_t(kit::rpx(9.))
+            .when(!open, |el| el.rounded_b(kit::rpx(9.)))
             .when(!forced, |el| {
                 el.cursor_pointer()
                     .hover(|s| s.bg(p.card_hover))
@@ -1025,7 +1025,7 @@ impl QmtApp {
         // actions). The provider's own limit comes first.
         let scope_label = |text: String, mono: bool, color: Hsla| {
             div()
-                .w(px(SCOPE_W))
+                .w(kit::rpx(SCOPE_W))
                 .flex_none()
                 .min_w_0()
                 .truncate()
@@ -1120,7 +1120,7 @@ impl QmtApp {
                 .child(line)
         }));
         v_flex()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .overflow_hidden()
             .border_1()
             .border_color(p.border)

@@ -1929,9 +1929,9 @@ impl QuickPanel {
             // Over a drag area: a press here is the button's (design D18).
             .occlude()
             .flex_none()
-            .size(px(30.))
+            .size(kit::rpx(30.))
             .justify_center()
-            .rounded(px(CONTROL_RADIUS))
+            .rounded(kit::rpx(CONTROL_RADIUS))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .tooltip(move |window, cx| match &key {
@@ -1996,10 +1996,10 @@ impl QuickPanel {
                     .debug_selector(|| "quick-title".into())
                     .occlude()
                     .min_w_0()
-                    .h(px(30.))
+                    .h(kit::rpx(30.))
                     .px_2()
                     .gap_1p5()
-                    .rounded(px(CONTROL_RADIUS))
+                    .rounded(kit::rpx(CONTROL_RADIUS))
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.card_hover))
                     .child(
@@ -2084,9 +2084,9 @@ impl QuickPanel {
                 .occlude()
                 .flex_none()
                 .h(kit::rpx(LABEL_HEIGHT))
-                .px(px(LABEL_PAD))
+                .px(kit::rpx(LABEL_PAD))
                 .items_center()
-                .rounded(px(CONTROL_RADIUS))
+                .rounded(kit::rpx(CONTROL_RADIUS))
                 .text_xs()
                 .text_color(p.muted)
                 .when(pending, |el| el.opacity(0.6))
@@ -2101,7 +2101,7 @@ impl QuickPanel {
         );
         let model_live = run.can_pick_model && !run.model_pending;
         let model = part("quick-run-model", run.model_pending)
-            .child(div().max_w(px(220.)).truncate().child(run.model))
+            .child(div().max_w(kit::rpx(220.)).truncate().child(run.model))
             .tooltip(move |window, cx| {
                 kit::tip_with_key(model_tip.clone(), &OpenModelPicker, window).build(window, cx)
             })
@@ -2348,11 +2348,11 @@ impl QuickPanel {
                     let second = cards
                         .next()
                         .unwrap_or_else(|| div().flex_1().min_w_0().into_any_element());
-                    grid_rows.push(h_flex().gap(px(GRID_GAP)).child(first).child(second));
+                    grid_rows.push(h_flex().gap(kit::rpx(GRID_GAP)).child(first).child(second));
                 }
                 (
                     v_flex()
-                        .gap(px(GRID_GAP))
+                        .gap(kit::rpx(GRID_GAP))
                         .children(grid_rows)
                         .into_any_element(),
                     "quick-picker-cards",
@@ -2476,7 +2476,7 @@ impl QuickPanel {
             .gap_3()
             .px_2()
             .py_1p5()
-            .rounded(px(ROW_RADIUS))
+            .rounded(kit::rpx(ROW_RADIUS))
             // One highlight: the row the keyboard is on, which the pointer
             // moves too. There is no separate hover colour to compete with it.
             .when(selected, |el| el.bg(p.card_hover))
@@ -2554,7 +2554,7 @@ impl QuickPanel {
                 el.child(
                     div()
                         .flex_none()
-                        .w(px(LIVE_BAR_WIDTH))
+                        .w(kit::rpx(LIVE_BAR_WIDTH))
                         .children(bar.map(|b| live_bar_element(&b, ix, look, &p))),
                 )
             })
@@ -2562,7 +2562,7 @@ impl QuickPanel {
                 div()
                     .debug_selector(move || time_sel)
                     .flex_none()
-                    .w(px(TIME_WIDTH))
+                    .w(kit::rpx(TIME_WIDTH))
                     .text_right()
                     .text_xs()
                     .text_color(p.dim)
@@ -2613,7 +2613,7 @@ impl QuickPanel {
                 None => (Vec::new(), 0),
             };
             let bar = div()
-                .h(px(14.))
+                .h(kit::rpx(14.))
                 .flex()
                 .items_center()
                 .child(live_bar_element(&bar, ix, look, &p));
@@ -2629,7 +2629,7 @@ impl QuickPanel {
                     };
                     h_flex()
                         .debug_selector(move || format!("quick-card-line:{ix}:{content}"))
-                        .h(px(16.))
+                        .h(kit::rpx(16.))
                         .gap_1p5()
                         .items_center()
                         .child(div().flex_none().child(kit::icon(icon, 11., colour)))
@@ -2648,13 +2648,13 @@ impl QuickPanel {
             let more = (hidden > 0).then(|| {
                 div()
                     .debug_selector(move || format!("quick-card-more:{ix}:{hidden}"))
-                    .h(px(16.))
+                    .h(kit::rpx(16.))
                     .text_xs()
                     .text_color(p.dim)
                     .child(format!("+{hidden} more"))
             });
             v_flex()
-                .gap(px(3.))
+                .gap(kit::rpx(3.))
                 .child(bar)
                 .children(lines)
                 .children(more)
@@ -2666,9 +2666,9 @@ impl QuickPanel {
             .flex_1()
             .min_w_0()
             .px_2()
-            .py(px(6.))
-            .gap(px(3.))
-            .rounded(px(ROW_RADIUS))
+            .py(kit::rpx(6.))
+            .gap(kit::rpx(3.))
+            .rounded(kit::rpx(ROW_RADIUS))
             .bg(p.card)
             .when(selected, |el| el.bg(p.card_hover))
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
@@ -2676,7 +2676,7 @@ impl QuickPanel {
             }))
             .child(
                 h_flex()
-                    .h(px(20.))
+                    .h(kit::rpx(20.))
                     .gap_2()
                     .items_center()
                     .child(
@@ -2694,7 +2694,7 @@ impl QuickPanel {
             )
             .child(
                 div()
-                    .h(px(16.))
+                    .h(kit::rpx(16.))
                     .truncate()
                     .text_xs()
                     .text_color(p.muted)
@@ -2721,9 +2721,9 @@ impl QuickPanel {
                 .flex_none()
                 .h(kit::rpx(LABEL_HEIGHT))
                 .gap_1()
-                .px(px(LABEL_PAD))
+                .px(kit::rpx(LABEL_PAD))
                 .items_center()
-                .rounded(px(CONTROL_RADIUS))
+                .rounded(kit::rpx(CONTROL_RADIUS))
                 .text_color(p.muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(chip_fill).text_color(hover_text))
@@ -2734,7 +2734,7 @@ impl QuickPanel {
             None => vec![
                 div()
                     .flex_none()
-                    .px(px(LABEL_PAD))
+                    .px(kit::rpx(LABEL_PAD))
                     .text_color(p.muted)
                     .child("No agent connected")
                     .into_any_element(),
@@ -2763,7 +2763,7 @@ impl QuickPanel {
                             .debug_selector(|| "quick-agent".into())
                             .flex_none()
                             .h(kit::rpx(LABEL_HEIGHT))
-                            .px(px(LABEL_PAD))
+                            .px(kit::rpx(LABEL_PAD))
                             .flex()
                             .items_center()
                             .text_color(p.muted)
@@ -2790,13 +2790,19 @@ impl QuickPanel {
                         .tooltip(move |window, cx| {
                             kit::tip_with_stroke(mode_tip.clone(), "tab").build(window, cx)
                         })
-                        .child(div().flex_none().size(px(6.)).rounded_full().bg(mode_tone))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(kit::rpx(6.))
+                                .rounded_full()
+                                .bg(mode_tone),
+                        )
                         // As wide as the widest mode's name, so cycling the
                         // mode does not move the labels after it: the other
                         // names are laid out at no height beside the shown one.
                         .child(
                             v_flex()
-                                .max_w(px(90.))
+                                .max_w(kit::rpx(90.))
                                 .child(
                                     div()
                                         .truncate()
@@ -2918,10 +2924,10 @@ impl QuickPanel {
         // stay drag area (design D18).
         let label_row = h_flex()
             .w_full()
-            .ml(px(BAR_TEXT_INSET - LABEL_PAD))
+            .ml(kit::rpx(BAR_TEXT_INSET - LABEL_PAD))
             .h(kit::rpx(LABEL_HEIGHT))
             .items_center()
-            .gap(px(2.))
+            .gap(kit::rpx(2.))
             .text_size(kit::rpx(LABEL_TEXT))
             .line_height(kit::rpx(LABEL_HEIGHT))
             .children(labels)
@@ -2941,9 +2947,9 @@ impl QuickPanel {
             )
             .w_full()
             .min_h(kit::rpx(BAR_HEIGHT - 2.))
-            .pt(px(7.))
-            .pb(px(5.))
-            .gap(px(2.))
+            .pt(kit::rpx(7.))
+            .pb(kit::rpx(5.))
+            .gap(kit::rpx(2.))
             .pl_4()
             .pr_3()
             .font_family(kit::SYSTEM_UI)
@@ -3693,7 +3699,7 @@ fn live_bar_element(bar: &LiveBar, ix: usize, look: RowLook, p: &Palette) -> Div
     } else {
         (base, base, base.opacity(0.22))
     };
-    let track = |el: Div| el.h(px(BAR)).w_full().rounded_full().bg(pending);
+    let track = |el: Div| el.h(kit::rpx(BAR)).w_full().rounded_full().bg(pending);
     if bar.indeterminate {
         // Nothing to count: a segment slides along the track.
         let left = look.slide * (1. + SLIDE_WIDTH) - SLIDE_WIDTH;
@@ -3728,7 +3734,7 @@ fn live_bar_element(bar: &LiveBar, ix: usize, look: RowLook, p: &Palette) -> Div
         )
     } else {
         segment_bar::track(n)
-            .h(px(BAR))
+            .h(kit::rpx(BAR))
             .children(bar.sections.iter().enumerate().map(|(i, s)| {
                 let colour = match s {
                     BarSection::Done => done,

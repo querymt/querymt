@@ -48,16 +48,16 @@ enum Step {
 fn step_row(id: &'static str, label: String, step: Step, p: &Palette) -> Div {
     h_flex()
         .gap_2p5()
-        .h(px(24.))
+        .h(kit::rpx(24.))
         .child(match step {
             Step::Done => kit::icon(IconName::CircleCheck, 16., p.success).into_any_element(),
             Step::Active => kit::spinner(id, 16., p.accent).into_any_element(),
             Step::Todo => div()
-                .size(px(16.))
+                .size(kit::rpx(16.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(kit::dot(p.dim).size(px(6.)))
+                .child(kit::dot(p.dim).size(kit::rpx(6.)))
                 .into_any_element(),
         })
         .child(
@@ -181,7 +181,7 @@ impl QmtApp {
 
         let p = *palette(cx);
         let v = JoinView::read(self.store.read(cx))?;
-        let card = self.modal_card(&p).w(px(500.));
+        let card = self.modal_card(&p).w(kit::rpx(500.));
         let card = match &v.stage {
             JoinStage::ConfirmRestart { sessions } => {
                 cards::confirm_restart_card(card, &v, *sessions, &p, cx)

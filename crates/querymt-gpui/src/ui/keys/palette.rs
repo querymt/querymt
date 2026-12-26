@@ -613,9 +613,9 @@ impl QmtApp {
         let p = *palette(cx);
         let card = div()
             .id("palette-card")
-            .w(px(560.))
+            .w(kit::rpx(560.))
             .p_1()
-            .rounded(px(16.))
+            .rounded(kit::rpx(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -668,7 +668,7 @@ impl QmtApp {
                 .flex()
                 .justify_center()
                 .items_start()
-                .pt(px(96.))
+                .pt(kit::rpx(96.))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_palette(cx);
                     this.restore_focus(window, cx);
@@ -706,7 +706,7 @@ impl QmtApp {
         let on_select_targets = targets.clone();
         let mut command = Command::new(&self.palette_ui.state)
             .placeholder(placeholder)
-            .max_h(px(380.))
+            .max_h(kit::rpx(380.))
             .bordered(false)
             .filterable(false)
             // A new query rebuilds the groups on the next render.

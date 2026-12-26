@@ -970,7 +970,7 @@ impl DiffView {
                     })
                     .flex_1()
                     .min_w_0()
-                    .gap(px(7.2))
+                    .gap(kit::rpx(7.2))
                     .text_color(p.dim)
                     .child(kit::icon(IconName::FileCode, 15., p.dim))
                     .child(

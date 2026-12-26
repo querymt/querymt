@@ -324,7 +324,7 @@ impl QmtApp {
                 .child(div().flex_1().min_w_0().child(error))
                 .child(
                     kit::flat_btn("peer-profiles-retry", true, true, p)
-                        .h(px(26.))
+                        .h(kit::rpx(26.))
                         .child("Retry")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.store
@@ -543,7 +543,7 @@ impl QmtApp {
                     let id = item.id.clone();
                     let disabled = item.disabled;
                     let name = div()
-                        .max_w(px(180.))
+                        .max_w(kit::rpx(180.))
                         .truncate()
                         .text_color(if disabled { p.dim } else { p.text })
                         .font_weight(if checked {
@@ -568,17 +568,17 @@ impl QmtApp {
                         .flex_none()
                         .px_2()
                         .gap_3()
-                        .rounded(px(6.))
+                        .rounded(kit::rpx(6.))
                         .text_size(kit::rpx(12.))
                         .children(item.icon.map(|icon| kit::icon(icon, 13., p.dim)))
                         .map(|el| {
                             if disabled {
                                 // The reason below the name, never cut off.
-                                el.min_h(px(30.)).py_1().cursor_default().child(
+                                el.min_h(kit::rpx(30.)).py_1().cursor_default().child(
                                     v_flex().flex_1().min_w_0().child(name).child(description),
                                 )
                             } else {
-                                el.h(px(30.))
+                                el.h(kit::rpx(30.))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
                                     .when(ix == self.start.select.cursor, |el| el.bg(hover))
@@ -589,7 +589,7 @@ impl QmtApp {
                         .children(menu.tag(&item.id).map(|tag| {
                             div()
                                 .flex_none()
-                                .max_w(px(110.))
+                                .max_w(kit::rpx(110.))
                                 .truncate()
                                 .font_family(kit::mono_family(cx))
                                 .text_size(kit::rpx(11.))
@@ -613,10 +613,10 @@ impl QmtApp {
 
         v_flex()
             .id(("opt-menu", menu as usize))
-            .w(px(460.))
+            .w(kit::rpx(460.))
             .p_1()
             .gap_1()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -638,10 +638,10 @@ impl QmtApp {
             // Search box like the session list's.
             .child(
                 h_flex()
-                    .h(px(32.))
+                    .h(kit::rpx(32.))
                     .px_2p5()
                     .gap_2()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .bg(p.card)
                     .border_1()
                     .border_color(p.border)

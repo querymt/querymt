@@ -84,7 +84,7 @@ impl QmtApp {
                     .when_some(row_failure(&v), |el, reason| {
                         el.child(
                             div()
-                                .mt(px(3.2))
+                                .mt(kit::rpx(3.2))
                                 .text_xs()
                                 .text_color(p.warn)
                                 .truncate()
@@ -100,7 +100,7 @@ impl QmtApp {
                     .pl_2()
                     // Slot kept for host-managed agents too, for alignment.
                     .child(row_auto_start(c, &v, p).map_or_else(
-                        || div().flex_none().size(px(24.)).into_any_element(),
+                        || div().flex_none().size(kit::rpx(24.)).into_any_element(),
                         IntoElement::into_any_element,
                     ))
                     .child(row_start_stop(c, &v, p, cx))
@@ -130,7 +130,7 @@ impl QmtApp {
             "Agent actions",
         )
         // Same square as the start/stop button beside it.
-        .size(px(32.))
+        .size(kit::rpx(32.))
         .px_0()
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let (a1, a2, a3, a4) = (app.clone(), app.clone(), app.clone(), store_h.clone());
@@ -227,9 +227,9 @@ fn row_avatar(v: &RowView, p: &Palette) -> impl IntoElement {
     .child(
         div()
             .absolute()
-            .right(px(-3.))
-            .bottom(px(-3.))
-            .size(px(12.))
+            .right(kit::rpx(-3.))
+            .bottom(kit::rpx(-3.))
+            .size(kit::rpx(12.))
             .rounded_full()
             .bg(p.card)
             .flex()
@@ -266,7 +266,7 @@ fn row_title(c: &AgentConfig, v: &RowView, p: &Palette) -> impl IntoElement {
 
 fn row_meta(c: &AgentConfig, v: &RowView, p: &Palette, cx: &App) -> impl IntoElement {
     h_flex()
-        .mt(px(3.2))
+        .mt(kit::rpx(3.2))
         .gap_1p5()
         .min_w_0()
         .text_xs()
@@ -302,7 +302,7 @@ fn row_failure(v: &RowView) -> Option<String> {
 fn row_stats(v: &RowView, p: &Palette, cx: &App) -> impl IntoElement {
     let stat = |value: String, label: &'static str, color: Hsla| {
         v_flex()
-            .w(px(60.))
+            .w(kit::rpx(60.))
             .items_end()
             .child(
                 div()
@@ -316,7 +316,7 @@ fn row_stats(v: &RowView, p: &Palette, cx: &App) -> impl IntoElement {
     };
     h_flex()
         .flex_none()
-        .w(px(STATS_W))
+        .w(kit::rpx(STATS_W))
         .justify_end()
         .gap_1()
         .when(v.connected, |el| {
@@ -381,7 +381,7 @@ fn row_auto_start(c: &AgentConfig, v: &RowView, p: &Palette) -> Option<impl Into
         div()
             .id(kit::keyed("auto-state", c.id.clone()))
             .flex_none()
-            .size(px(24.))
+            .size(kit::rpx(24.))
             .flex()
             .items_center()
             .justify_center()

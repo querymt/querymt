@@ -143,7 +143,7 @@ fn section(key: &str, gc: &GcReply, section: &GcSection, rc: &RenderCtx) -> AnyE
         .when(open, |el| {
             el.child(
                 v_flex()
-                    .ml(px(CHEVRON_PX))
+                    .ml(kit::rpx(CHEVRON_PX))
                     .pl(gpui_kit::rems(HEADING_SPACE))
                     .gap_1p5()
                     .children(

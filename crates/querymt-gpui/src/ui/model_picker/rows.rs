@@ -630,7 +630,7 @@ impl ModelPicker {
             .gap_2p5()
             .px_2p5()
             .py_1p5()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .items_start()
             .when(is_selected, |el| el.bg(p.card))
             .when(shape.cursor == Some(key.as_str()), |el| el.bg(p.card_hover))
@@ -762,7 +762,7 @@ impl ModelPicker {
             .gap_1p5()
             .px_2p5()
             .py_1p5()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .text_xs()
             .text_color(p.muted)
             .when(cursor == Some(key.as_str()), |el| el.bg(p.card_hover))
@@ -893,7 +893,7 @@ impl ModelPicker {
                 .font_normal()
                 .child(
                     div()
-                        .w(px(40.))
+                        .w(kit::rpx(40.))
                         .child(kit::usage_bar(limit.used_percent, color, p)),
                 )
                 .child(
@@ -983,7 +983,7 @@ impl ModelPicker {
                 .absolute()
                 .left_0()
                 .right_0()
-                .h(px(EDGE_FADE_H))
+                .h(kit::rpx(EDGE_FADE_H))
                 .bg(linear_gradient(
                     if top { 180. } else { 0. },
                     linear_color_stop(surface, 0.),
@@ -1003,7 +1003,7 @@ impl ModelPicker {
                 .bg(surface)
                 .child(Self::heading(&heading, &p))
                 // The fade hangs under the pinned heading.
-                .child(fade(true).top_full().h(px(EDGE_FADE_H)))
+                .child(fade(true).top_full().h(kit::rpx(EDGE_FADE_H)))
         });
         v_flex()
             .id("model-list-frame")

@@ -430,7 +430,7 @@ fn code_card(
         // fill, so it paints nothing of its own (see `card_fill`).
         .when_some(card_fill(p, flat), |el, bg| el.bg(bg))
         .when(!flat, |el| {
-            el.rounded(px(8.)).border_1().border_color(p.border)
+            el.rounded(kit::rpx(8.)).border_1().border_color(p.border)
         })
         // Long lines wrap; no horizontal scrolling.
         .overflow_hidden()

@@ -490,9 +490,9 @@ impl Render for WorkspaceField {
         let cursor = self.cursor.map(|c| c.min(items.len().saturating_sub(1)));
         let shell = if self.dialog {
             let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
-            kit::field_shell(focused, &p).h(px(36.))
+            kit::field_shell(focused, &p).h(kit::rpx(36.))
         } else {
-            h_flex().px_2().rounded(px(8.)).bg(p.card)
+            h_flex().px_2().rounded(kit::rpx(8.)).bg(p.card)
         };
         let field = shell
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
@@ -553,10 +553,10 @@ impl Render for WorkspaceField {
                         .id(kit::keyed("ws-suggestion", item.path.clone()))
                         .debug_selector(move || format!("ws-suggestion:{ix}"))
                         .flex_none()
-                        .h(px(30.))
+                        .h(kit::rpx(30.))
                         .px_2()
                         .gap_2()
-                        .rounded(px(6.))
+                        .rounded(kit::rpx(6.))
                         .cursor_pointer()
                         .text_size(kit::rpx(12.))
                         .hover(move |s| s.bg(hover))
@@ -573,7 +573,7 @@ impl Render for WorkspaceField {
                         .child(
                             div()
                                 .flex_none()
-                                .max_w(px(260.))
+                                .max_w(kit::rpx(260.))
                                 .truncate()
                                 .font_medium()
                                 .text_color(text)
@@ -609,7 +609,7 @@ impl Render for WorkspaceField {
                     .id("ws-suggestions")
                     .debug_selector(|| "ws-suggestions".into())
                     .mt_1()
-                    .max_h(px(LIST_MAX_H))
+                    .max_h(kit::rpx(LIST_MAX_H))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     // Keep focus in the field, as the dropdown does.
@@ -627,10 +627,10 @@ impl Render for WorkspaceField {
                     .right_0()
                     .mt_1()
                     .p_1()
-                    .max_h(px(LIST_MAX_H))
+                    .max_h(kit::rpx(LIST_MAX_H))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .rounded(px(10.))
+                    .rounded(kit::rpx(10.))
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)

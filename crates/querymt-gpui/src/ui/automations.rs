@@ -270,7 +270,7 @@ impl QmtApp {
                 .map_or_else(|| "Its session".into(), |rt| target_label(rt, &schedule));
             let card = self
                 .modal_card(&p)
-                .w(px(440.))
+                .w(kit::rpx(440.))
                 .child(div().text_lg().font_semibold().child(format!(
                     "Delete \u{201c}{}\u{201d}?",
                     trigger_label(&schedule.trigger)
@@ -316,7 +316,7 @@ impl QmtApp {
         let form = self.automations.form.clone()?;
         let card = self
             .modal_card(&p)
-            .w(px(560.))
+            .w(kit::rpx(560.))
             .max_w(relative(0.92))
             .child(form);
         Some(self.centered(modal_scrim("scrim-automation", radii, &p), card, cx))
@@ -457,7 +457,7 @@ impl QmtApp {
                     .gap_2()
                     .px_3()
                     .py_2()
-                    .rounded(px(10.))
+                    .rounded(kit::rpx(10.))
                     .bg(p.danger.opacity(0.1))
                     .text_sm()
                     .child(kit::icon(IconName::TriangleAlert, 15., p.danger))
@@ -549,7 +549,7 @@ impl QmtApp {
         let action = |what: ScheduleAction, icon: IconName, tip: &'static str| {
             let (agent, schedule) = (agent.to_owned(), schedule.clone());
             kit::row_icon_button(kit::keyed(tip, row_key.clone()), icon, tip, p, cx)
-                .size(px(ROW_BTN))
+                .size(kit::rpx(ROW_BTN))
                 .accessibility_label(format!("{tip}: {label}"))
                 .loading(pending == Some(what))
                 .inactive(pending.is_some() || !rt.supports_method(what.method()))
@@ -573,7 +573,7 @@ impl QmtApp {
                 p,
                 cx,
             )
-            .size(px(ROW_BTN))
+            .size(kit::rpx(ROW_BTN))
             .loading(pending == Some(ScheduleAction::Delete))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (a1, a2, a3) = (app.clone(), app.clone(), store.clone());
@@ -659,7 +659,7 @@ impl QmtApp {
             )
             .child(
                 div()
-                    .mt(px(3.2))
+                    .mt(kit::rpx(3.2))
                     .text_xs()
                     .text_color(if group == Group::Attention {
                         p.warn
@@ -670,7 +670,7 @@ impl QmtApp {
             )
             .child(
                 div()
-                    .mt(px(1.))
+                    .mt(kit::rpx(1.))
                     .text_xs()
                     .text_color(p.dim)
                     .truncate()
@@ -679,7 +679,7 @@ impl QmtApp {
             .when_some(error, |el, error| {
                 el.child(
                     h_flex()
-                        .mt(px(3.2))
+                        .mt(kit::rpx(3.2))
                         .gap_1p5()
                         .text_xs()
                         .text_color(p.danger)
@@ -742,7 +742,7 @@ fn summary(groups: &[Vec<&Schedule>; 4], p: &Palette) -> Div {
             .px_4()
             .py_3()
             .gap_0p5()
-            .rounded(px(12.))
+            .rounded(kit::rpx(12.))
             .bg(p.card)
             .child(div().text_xs().text_color(p.muted).child(label))
             .child(
@@ -781,7 +781,7 @@ fn state_card(
         .child(div().font_semibold().child(title))
         .child(
             div()
-                .max_w(px(440.))
+                .max_w(kit::rpx(440.))
                 .text_center()
                 .text_sm()
                 .text_color(p.muted)
@@ -809,7 +809,13 @@ fn details(s: &Schedule, row_key: &str, p: &Palette, cx: &App) -> Div {
             .min_w_0()
             .gap_3()
             .py_0p5()
-            .child(div().w(px(96.)).flex_none().text_color(p.dim).child(label))
+            .child(
+                div()
+                    .w(kit::rpx(96.))
+                    .flex_none()
+                    .text_color(p.dim)
+                    .child(label),
+            )
             .child(
                 div()
                     .min_w_0()
@@ -821,9 +827,9 @@ fn details(s: &Schedule, row_key: &str, p: &Palette, cx: &App) -> Div {
     h_flex()
         .flex_wrap()
         // Under the title: row padding, icon tile and gap.
-        .pl(px(64.8))
-        .pr(px(14.4))
-        .pb(px(12.))
+        .pl(kit::rpx(64.8))
+        .pr(kit::rpx(14.4))
+        .pb(kit::rpx(12.))
         .text_xs()
         .child(
             item("Automation", short_id(&s.public_id), true).child(kit::copy_button(
@@ -1110,7 +1116,9 @@ fn pill_select<V: PillHost>(
     let trigger = kit::flat_btn(id, s.enabled, true, p)
         .h(px(trigger_h))
         .when(s.quiet, |el| {
-            el.px(px(8.)).text_size(kit::rpx(11.8)).text_color(p.muted)
+            el.px(kit::rpx(8.))
+                .text_size(kit::rpx(11.8))
+                .text_color(p.muted)
         })
         .child(kit::icon(
             s.icon,
@@ -1119,7 +1127,7 @@ fn pill_select<V: PillHost>(
         ))
         .child(
             div()
-                .max_w(px(200.))
+                .max_w(kit::rpx(200.))
                 .truncate()
                 .text_color(tone)
                 .child(label),
@@ -1154,10 +1162,10 @@ fn pill_select<V: PillHost>(
                 h_flex()
                     .id(kit::keyed(id, value.clone()))
                     .flex_none()
-                    .h(px(30.))
+                    .h(kit::rpx(30.))
                     .px_2()
                     .gap_2()
-                    .rounded(px(6.))
+                    .rounded(kit::rpx(6.))
                     .cursor_pointer()
                     .text_size(kit::rpx(12.))
                     .hover(move |st| st.bg(hover))
@@ -1188,11 +1196,11 @@ fn pill_select<V: PillHost>(
                     }
                 })
                 .w(px(s.menu_w))
-                .max_h(px(280.))
+                .max_h(kit::rpx(280.))
                 .overflow_y_scroll()
                 .when_some(s.scroll.as_ref(), |el, scroll| el.track_scroll(scroll))
                 .p_1()
-                .rounded(px(10.))
+                .rounded(kit::rpx(10.))
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)
@@ -1607,7 +1615,7 @@ impl ScheduleForm {
     /// `.app-dialog`): no border until focused, then a faint one.
     fn shell(&self, input: &Entity<InputState>, window: &Window, p: &Palette, cx: &App) -> Div {
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        kit::field_shell(focused, p).h(px(34.))
+        kit::field_shell(focused, p).h(kit::rpx(34.))
     }
 
     fn session_picker(&self, window: &Window, p: &Palette, cx: &mut Context<Self>) -> Div {
@@ -1628,7 +1636,7 @@ impl ScheduleForm {
                     .gap_2()
                     .px_2p5()
                     .py_1p5()
-                    .rounded(px(6.))
+                    .rounded(kit::rpx(6.))
                     .cursor_pointer()
                     .map(|el| {
                         if selected {
@@ -1694,11 +1702,11 @@ impl ScheduleForm {
             .child(
                 v_flex()
                     .id("schedule-session-list")
-                    .max_h(px(212.))
+                    .max_h(kit::rpx(212.))
                     .overflow_y_scroll()
                     .p_1()
                     .gap_0p5()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .bg(kit::flat_fill(p).0)
                     .children(rows)
                     .when(empty, |el| {
@@ -1772,21 +1780,21 @@ impl ScheduleForm {
             // "Every [ 30 ] minutes": one sentence on a faint surface.
             h_flex()
                 .gap_2()
-                .pl(px(12.8))
-                .pr(px(6.4))
-                .py(px(4.8))
-                .rounded(px(8.))
+                .pl(kit::rpx(12.8))
+                .pr(kit::rpx(6.4))
+                .py(kit::rpx(4.8))
+                .rounded(kit::rpx(8.))
                 .bg(fill)
                 .text_size(kit::rpx(13.))
                 .text_color(p.muted)
                 .child("Every")
                 .child(
                     div()
-                        .w(px(64.))
-                        .h(px(26.))
+                        .w(kit::rpx(64.))
+                        .h(kit::rpx(26.))
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
+                        .rounded(kit::rpx(6.))
                         .bg(field)
                         .border_1()
                         .border_color(if focused {
@@ -1841,14 +1849,14 @@ impl ScheduleForm {
             div()
                 .id("schedule-limits-clear")
                 .flex_none()
-                .size(px(18.))
+                .size(kit::rpx(18.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(5.))
+                .rounded(kit::rpx(5.))
                 .text_color(muted)
                 .hover(move |s| s.bg(hover).text_color(text))
-                .child(Icon::new(IconName::X).size(px(12.)))
+                .child(Icon::new(IconName::X).size(kit::rpx(12.)))
                 .tooltip(|window, cx| kit::wrap_tip("Clear limits").build(window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
@@ -1857,10 +1865,10 @@ impl ScheduleForm {
         });
         let trigger = h_flex()
             .id(LIMITS_MENU)
-            .h(px(30.))
-            .px(px(9.6))
-            .gap(px(6.4))
-            .rounded(px(8.))
+            .h(kit::rpx(30.))
+            .px(kit::rpx(9.6))
+            .gap(kit::rpx(6.4))
+            .rounded(kit::rpx(8.))
             .cursor_pointer()
             .text_size(kit::rpx(12.5))
             .font_weight(FontWeight(560.))
@@ -1877,7 +1885,7 @@ impl ScheduleForm {
                     .text_color(if invalid { p.danger } else { p.dim })
                     .child(text)
             }))
-            .when_some(clear, |el, clear| el.pr(px(5.)).child(clear))
+            .when_some(clear, |el, clear| el.pr(kit::rpx(5.)).child(clear))
             .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 toggle_pill(LIMITS_MENU, ev, this);
                 cx.notify();
@@ -1904,8 +1912,8 @@ impl ScheduleForm {
                             )
                             .child(
                                 self.shell(input, window, p, cx)
-                                    .w(px(152.))
-                                    .h(px(32.))
+                                    .w(kit::rpx(152.))
+                                    .h(kit::rpx(32.))
                                     .child(
                                         Input::new(input)
                                             .appearance(false)
@@ -1923,13 +1931,13 @@ impl ScheduleForm {
                 v_flex()
                     .id("schedule-limits-panel")
                     .absolute()
-                    .bottom(px(38.))
+                    .bottom(kit::rpx(38.))
                     .left_0()
-                    .w(px(384.))
-                    .gap(px(9.6))
+                    .w(kit::rpx(384.))
+                    .gap(kit::rpx(9.6))
                     .px_4()
-                    .py(px(14.4))
-                    .rounded(px(12.))
+                    .py(kit::rpx(14.4))
+                    .rounded(kit::rpx(12.))
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
@@ -1996,7 +2004,7 @@ impl Render for ScheduleForm {
         let prompt = v_flex().gap_1p5().child(field_label("Prompt")).child(
             kit::field_shell(prompt_focused, &p)
                 .items_start()
-                .py(px(8.))
+                .py(kit::rpx(8.))
                 .child(
                     Textarea::new(&self.prompt)
                         .appearance(false)
@@ -2080,14 +2088,14 @@ impl Render for ScheduleForm {
                 .gap_2()
                 .px_3()
                 .py_2()
-                .rounded(px(10.))
+                .rounded(kit::rpx(10.))
                 .bg(p.danger.opacity(0.1))
                 .text_sm()
-                .child(
-                    div()
-                        .pt(px(2.))
-                        .child(kit::icon(IconName::CircleAlert, 15., p.danger)),
-                )
+                .child(div().pt(kit::rpx(2.)).child(kit::icon(
+                    IconName::CircleAlert,
+                    15.,
+                    p.danger,
+                )))
                 .child(div().flex_1().min_w_0().child(error.clone()))
                 .child(kit::copy_button(
                     "schedule-error-copy",

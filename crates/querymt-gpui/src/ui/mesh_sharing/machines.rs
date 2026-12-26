@@ -213,7 +213,7 @@ impl QmtApp {
             )
             .child(
                 div()
-                    .size(px(28.))
+                    .size(kit::rpx(28.))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -332,12 +332,11 @@ impl QmtApp {
             .tooltip(move |window, cx| kit::wrap_tip(sessions_tip.clone()).build(window, cx));
         let status = h_flex()
             .gap_1p5()
-            .child(
-                div()
-                    .size(px(7.))
-                    .rounded_full()
-                    .bg(if online { p.success } else { p.dim }),
-            )
+            .child(div().size(kit::rpx(7.)).rounded_full().bg(if online {
+                p.success
+            } else {
+                p.dim
+            }))
             .child(if online { "online" } else { "offline" });
 
         let name = peer.name;
@@ -388,11 +387,11 @@ impl QmtApp {
         let top = (viewport - max_h) / 2.;
         let card = v_flex()
             .debug_selector(|| "machine-dialog".into())
-            .w(px(MODAL_W))
+            .w(kit::rpx(MODAL_W))
             .max_w(relative(0.94))
             .max_h(max_h)
             .overflow_hidden()
-            .rounded(px(16.))
+            .rounded(kit::rpx(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -507,7 +506,7 @@ pub(super) fn incoming_view(peer: &PeerView, access: &PeerAccess, p: &Palette) -
                     ModelSelection::Selected { model_ids } => Some(model_ids.join(", ")),
                 };
                 v_flex()
-                    .rounded(px(10.))
+                    .rounded(kit::rpx(10.))
                     .overflow_hidden()
                     .border_1()
                     .border_color(p.border)
@@ -555,7 +554,7 @@ pub(super) fn incoming_view(peer: &PeerView, access: &PeerAccess, p: &Palette) -
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .pl(px(24.))
+                                    .pl(kit::rpx(24.))
                                     .text_xs()
                                     .text_color(p.muted)
                                     .child(q.scope.model_id.clone().unwrap_or_default()),
@@ -617,18 +616,17 @@ pub(super) fn full_warning(name: &str, hostname: &str, p: &Palette) -> AnyElemen
         .gap_1p5()
         .px_3()
         .py_2()
-        .rounded(px(10.))
+        .rounded(kit::rpx(10.))
         .bg(p.warn.opacity(0.08))
         .border_1()
         .border_color(p.warn.opacity(0.3))
         .text_sm()
         // The icon keeps its size and sits on the first line.
-        .child(
-            div()
-                .flex_none()
-                .pt(px(2.))
-                .child(kit::icon(IconName::ShieldAlert, 15., p.warn)),
-        )
+        .child(div().flex_none().pt(kit::rpx(2.)).child(kit::icon(
+            IconName::ShieldAlert,
+            15.,
+            p.warn,
+        )))
         // Text in a flex row only wraps in a box that may shrink.
         .child(div().flex_1().min_w_0().whitespace_normal().child(format!(
             "Full: {name} may use everything on {hostname}, including the unsandboxed shell, \

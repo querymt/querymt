@@ -399,8 +399,8 @@ impl QmtApp {
         };
         let trigger = flat_btn(kit::keyed("font-select", key), true, true, p)
             .debug_selector(move || format!("font-select-{key}"))
-            .min_w(px(176.))
-            .max_w(px(260.))
+            .min_w(kit::rpx(176.))
+            .max_w(kit::rpx(260.))
             .justify_between()
             .child(
                 div()
@@ -456,7 +456,7 @@ impl QmtApp {
         let p = *p;
 
         let search = kit::field_shell(self.text.search_focus, &p)
-            .h(px(32.))
+            .h(kit::rpx(32.))
             .mb_1()
             .child(kit::icon(IconName::Search, 14., p.dim))
             .child(
@@ -539,11 +539,11 @@ impl QmtApp {
                 .id(kit::keyed("font-menu", key))
                 .debug_selector(move || format!("font-menu-{key}"))
                 .absolute()
-                .top(px(36.))
+                .top(kit::rpx(36.))
                 .right_0()
-                .w(px(272.))
+                .w(kit::rpx(272.))
                 .p_1()
-                .rounded(px(10.))
+                .rounded(kit::rpx(10.))
                 .bg(p.popover)
                 .border_1()
                 .border_color(p.border)
@@ -600,7 +600,7 @@ impl QmtApp {
             ))
             .child(
                 kit::field_shell(self.text.size_focus == Some(field), p)
-                    .h(px(32.))
+                    .h(kit::rpx(32.))
                     .child(
                         Input::new(self.text.size_input(field))
                             .appearance(false)
@@ -686,7 +686,7 @@ fn font_option(
         .px_2()
         .gap_2()
         .flex_none()
-        .rounded(px(6.))
+        .rounded(kit::rpx(6.))
         .cursor_pointer()
         .text_size(kit::rpx(12.))
         .hover(move |s| s.bg(hover))

@@ -472,7 +472,7 @@ fn state_panel(
         .px_6()
         .child(
             div()
-                .size(px(36.))
+                .size(kit::rpx(36.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -487,7 +487,7 @@ fn state_panel(
                 .child(div().text_sm().font_semibold().child(title.into()))
                 .child(
                     div()
-                        .max_w(px(440.))
+                        .max_w(kit::rpx(440.))
                         .text_center()
                         .text_sm()
                         .text_color(p.dim)
@@ -506,13 +506,23 @@ fn skeleton_rows() -> AnyElement {
                 .gap_3()
                 .px_2()
                 .py_2()
-                .child(Skeleton::new().size(px(18.)).rounded_full())
+                .child(Skeleton::new().size(kit::rpx(18.)).rounded_full())
                 .child(
                     v_flex()
                         .flex_1()
                         .gap_1p5()
-                        .child(Skeleton::new().h(px(12.)).w(relative(0.45)).rounded(px(4.)))
-                        .child(Skeleton::new().h(px(10.)).w(relative(0.25)).rounded(px(4.))),
+                        .child(
+                            Skeleton::new()
+                                .h(kit::rpx(12.))
+                                .w(relative(0.45))
+                                .rounded(kit::rpx(4.)),
+                        )
+                        .child(
+                            Skeleton::new()
+                                .h(kit::rpx(10.))
+                                .w(relative(0.25))
+                                .rounded(kit::rpx(4.)),
+                        ),
                 )
         }))
         .into_any_element()
@@ -541,7 +551,7 @@ impl QmtApp {
             div().w_full().flex().justify_center().px_8().pt_6().child(
                 v_flex()
                     .w_full()
-                    .max_w(px(1040.))
+                    .max_w(kit::rpx(1040.))
                     .gap_4()
                     .pb_4()
                     .child(header)
@@ -573,7 +583,7 @@ impl QmtApp {
                 .justify_center()
                 .px_8()
                 .pb_6()
-                .child(div().w_full().max_w(px(1040.)).child(body))
+                .child(div().w_full().max_w(kit::rpx(1040.)).child(body))
                 .into_any_element()
         })
     }
@@ -814,14 +824,14 @@ impl QmtApp {
         let step = remaining.min(GROUP_PAGE);
         let button = |id: &'static str, icon: IconName, label: String| {
             kit::flat_btn(kit::keyed(id, key.to_string()), true, true, p)
-                .h(px(28.))
-                .px(px(10.))
+                .h(kit::rpx(28.))
+                .px(kit::rpx(10.))
                 .child(kit::icon(icon, 13., p.muted))
                 .child(label)
         };
         h_flex()
             // Under the session titles: expander, gap and identicon.
-            .pl(px(30.))
+            .pl(kit::rpx(30.))
             .pt_1()
             .pb_2()
             .gap_2()
@@ -923,7 +933,7 @@ impl QmtApp {
             .flex()
             .justify_center()
             .px_8()
-            .child(div().w_full().max_w(px(1040.)).child(el))
+            .child(div().w_full().max_w(kit::rpx(1040.)).child(el))
             .into_any_element()
     }
 
@@ -943,7 +953,7 @@ impl QmtApp {
             .gap_2()
             .px_2()
             .py_1p5()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(kit::icon(
@@ -1002,7 +1012,7 @@ impl QmtApp {
                                 p,
                                 cx,
                             )
-                            .size(px(24.))
+                            .size(kit::rpx(24.))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     // The group header toggles on click; copying must not.
@@ -1201,7 +1211,7 @@ impl QmtApp {
             }))
             .into_any_element()
         } else {
-            div().flex_none().w(px(22.)).into_any_element()
+            div().flex_none().w(kit::rpx(22.)).into_any_element()
         };
 
         let not_attached = s.status_unknown() && s.not_attached;
@@ -1217,7 +1227,13 @@ impl QmtApp {
                 NOT_ATTACHED_TIP,
             );
             // Closer to its words than the row's gap.
-            Some(div().flex_none().ml(px(-6.)).child(icon).into_any_element())
+            Some(
+                div()
+                    .flex_none()
+                    .ml(kit::rpx(-6.))
+                    .child(icon)
+                    .into_any_element(),
+            )
         } else if s.status_unknown() {
             Some(with_tip(
                 kit::keyed("row-unknown", row_key.clone()),
@@ -1229,7 +1245,7 @@ impl QmtApp {
         };
         let time = {
             let short = div()
-                .w(px(48.))
+                .w(kit::rpx(48.))
                 .text_right()
                 .text_xs()
                 .text_color(p.dim)
@@ -1319,7 +1335,7 @@ impl QmtApp {
             .pl(px(depth as f32 * CHILD_INDENT + 2.))
             .pr_1()
             .py_1p5()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .hover(move |el| el.bg(hover))
             .child(expander)
             .child(main)
@@ -1456,7 +1472,7 @@ impl QmtApp {
             &p,
             cx,
         )
-        .size(px(SESSION_MENU_SIZE));
+        .size(kit::rpx(SESSION_MENU_SIZE));
         if pending {
             return trigger.loading(true).into_any_element();
         }

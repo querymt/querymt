@@ -540,7 +540,7 @@ impl QmtApp {
             .min_h_0()
             .mx_5()
             .mb_5()
-            .rounded(px(10.))
+            .rounded(kit::rpx(10.))
             .border_1()
             .border_color(p.border)
             .bg(p.bg)
@@ -550,10 +550,10 @@ impl QmtApp {
         let card = v_flex()
             .id("log-view")
             .w(relative(0.92))
-            .max_w(px(1120.))
+            .max_w(kit::rpx(1120.))
             .h(relative(0.88))
-            .max_h(px(900.))
-            .rounded(px(16.))
+            .max_h(kit::rpx(900.))
+            .rounded(kit::rpx(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
@@ -694,7 +694,7 @@ impl QmtApp {
                             });
                         })),
                     ))
-                    .child(div().w(px(1.)).h(px(18.)).mx_1().bg(p.border))
+                    .child(div().w(px(1.)).h(kit::rpx(18.)).mx_1().bg(p.border))
                     .child(
                         kit::icon_button("log-close", IconName::X, "Close").on_click(cx.listener(
                             |this, _, _, cx| {
@@ -727,8 +727,8 @@ impl QmtApp {
             .is_focused(window);
         let search = kit::field_shell(focused, &p)
             .flex_1()
-            .min_w(px(180.))
-            .h(px(32.))
+            .min_w(kit::rpx(180.))
+            .h(kit::rpx(32.))
             .child(kit::icon(IconName::Search, 14., p.dim))
             .child(
                 Input::new(&self.log_view.query)
@@ -803,7 +803,7 @@ impl QmtApp {
             .child(
                 div()
                     .flex_none()
-                    .min_w(px(72.))
+                    .min_w(kit::rpx(72.))
                     .text_right()
                     .text_xs()
                     .text_color(p.dim)
@@ -849,7 +849,7 @@ impl QmtApp {
                 .child(div().mt_1().font_medium().child(title))
                 .child(
                     div()
-                        .max_w(px(420.))
+                        .max_w(kit::rpx(420.))
                         .text_center()
                         .text_sm()
                         .text_color(p.muted)
@@ -960,7 +960,7 @@ impl QmtApp {
             .child(
                 div()
                     .flex_none()
-                    .w(px(LEVEL_W))
+                    .w(kit::rpx(LEVEL_W))
                     .whitespace_nowrap()
                     .font_medium()
                     .text_color(level_color(e.level, &p))
@@ -981,7 +981,7 @@ impl QmtApp {
                 (LogSource::App, _) => "This app".to_string(),
             };
             h_flex()
-                .ml(px(TIME_W + LEVEL_W + 24.))
+                .ml(kit::rpx(TIME_W + LEVEL_W + 24.))
                 .mr_3()
                 .mb_1()
                 .gap_3()
@@ -1036,8 +1036,8 @@ impl QmtApp {
             div()
                 .id(("event-dir", seq))
                 .flex_none()
-                .w(px(14.))
-                .pt(px(1.))
+                .w(kit::rpx(14.))
+                .pt(kit::rpx(1.))
                 .child(kit::icon(
                     if out {
                         IconName::ArrowUpRight
@@ -1059,7 +1059,7 @@ impl QmtApp {
         .child(
             div()
                 .flex_none()
-                .w(px(200.))
+                .w(kit::rpx(200.))
                 .truncate()
                 .font_medium()
                 .text_color(p.text)
@@ -1083,7 +1083,7 @@ impl QmtApp {
         .child(
             div()
                 .flex_none()
-                .w(px(64.))
+                .w(kit::rpx(64.))
                 .whitespace_nowrap()
                 .text_right()
                 .text_color(if failed { p.danger } else { p.dim })
@@ -1136,7 +1136,7 @@ impl QmtApp {
                 .map(|b| self.log_view.pretty(seq, 1, || pretty_body(b)));
             let joined_text = joined.map(|j| self.log_view.pretty(seq, 2, || cut(&j, SHOWN_BODY)));
             v_flex()
-                .ml(px(TIME_W + 14. + 24.))
+                .ml(kit::rpx(TIME_W + 14. + 24.))
                 .mr_3()
                 .mt_1()
                 .mb_2()
@@ -1212,8 +1212,8 @@ fn row_shell(
         .items_start()
         .gap_3()
         .px_3()
-        .py(px(2.))
-        .rounded(px(6.))
+        .py(kit::rpx(2.))
+        .rounded(kit::rpx(6.))
         .cursor_pointer()
         .font_family(kit::mono_family(cx))
         .text_xs()
@@ -1226,7 +1226,7 @@ fn time_cell(at_ms: f64, p: &Palette) -> Div {
     // Never wraps: a time on two lines doubles the row.
     div()
         .flex_none()
-        .w(px(TIME_W))
+        .w(kit::rpx(TIME_W))
         .whitespace_nowrap()
         .text_color(p.dim)
         .child(clock(at_ms))
@@ -1267,7 +1267,7 @@ fn body_block(
         .child(
             div()
                 .p_2()
-                .rounded(px(6.))
+                .rounded(kit::rpx(6.))
                 .bg(p.card)
                 .font_family(kit::mono_family(cx))
                 .text_size(kit::mono_px(cx, 12.))

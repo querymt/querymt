@@ -108,8 +108,8 @@ impl SessionPane {
             );
             halo_pill(h_flex().id("quotes-bubble"), &p, glass)
                 .debug_selector(|| "quotes-bubble".into())
-                .gap(px(6.4))
-                .px(px(9.6))
+                .gap(kit::rpx(6.4))
+                .px(kit::rpx(9.6))
                 .cursor_pointer()
                 .when(open, |el| {
                     el.text_color(text)
@@ -170,8 +170,8 @@ impl SessionPane {
                 .debug_selector(|| "quotes-panel".into())
                 .occlude()
                 .w_full()
-                .p(px(5.))
-                .rounded(px(12.))
+                .p(kit::rpx(5.))
+                .rounded(kit::rpx(12.))
                 .border_1()
                 .border_color(p.border)
                 .bg(kit::overlay_fill(&p))
@@ -179,9 +179,9 @@ impl SessionPane {
                 .child(
                     v_flex()
                         .id("quotes-list")
-                        .max_h(px(256.))
+                        .max_h(kit::rpx(256.))
                         .overflow_y_scroll()
-                        .gap(px(3.))
+                        .gap(kit::rpx(3.))
                         .children(rows)
                         .map(|el| self.smooth_scroll.region("quotes-list", el)),
                 ),
@@ -208,9 +208,9 @@ impl SessionPane {
             .items_start()
             .gap_2()
             .pl_2()
-            .pr(px(6.))
+            .pr(kit::rpx(6.))
             .py_1()
-            .rounded(px(8.))
+            .rounded(kit::rpx(8.))
             .bg(p.card)
             .child(
                 v_flex()
@@ -248,7 +248,7 @@ impl SessionPane {
             .child(
                 div()
                     .flex_none()
-                    .size(px(24.))
+                    .size(kit::rpx(24.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -264,11 +264,11 @@ impl SessionPane {
                     .id(kit::keyed("quote-rm", id.to_string()))
                     .debug_selector(move || rm)
                     .flex_none()
-                    .size(px(24.))
+                    .size(kit::rpx(24.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(8.))
+                    .rounded(kit::rpx(8.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.card_hover))
                     .tooltip(|window, cx| kit::wrap_tip("Remove quote").build(window, cx))
