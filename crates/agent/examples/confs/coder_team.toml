@@ -88,7 +88,7 @@ after_integration = true
 cwd = "/tmp"
 mode = "build"
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 tools = [
   # File operations (read only: the orchestrator never edits)
   "read_tool",
@@ -139,7 +139,7 @@ verification = true
 [agent.delegation.summary]
 enabled = false
 provider = "anthropic"
-model = "claude-sonnet-5-5"
+model = "claude-sonnet-5-6"
 
 # Portable repository knowledge: one lazy index of the checkout, shared by the
 # runtime. Automatic delivery is off for the profile; the explorer turns on
@@ -167,7 +167,7 @@ fallback_max_tokens = 128000
 id = "coder"
 isolation = "isolated"
 provider = "anthropic"
-model = "claude-sonnet-5-5"
+model = "claude-sonnet-5-6"
 description = "Implements a task in its own private worktree"
 capabilities = ["rust", "python"]
 tools = [
@@ -206,7 +206,7 @@ backend = "git"
 id = "reviewer"
 isolation = "isolated"
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 description = "Takes over a coder's worktree (handoff_from), reviews the work, fixes problems in place and reports a verdict"
 capabilities = ["review", "rust", "python"]
 tools = [
@@ -249,7 +249,7 @@ backend = "git"
 id = "arbiter"
 isolation = "shared"
 provider = "anthropic"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 description = "Rules on the decisions a review leaves open; escalates what changes a requirement, a design decision, a public API, a wire shape, error text or a test; read-only"
 capabilities = ["review", "rust", "python"]
 tools = [
@@ -282,7 +282,7 @@ backend = "git"
 id = "explorer"
 isolation = "shared"
 provider = "anthropic"
-model = "claude-sonnet-5-5"
+model = "claude-sonnet-5-6"
 description = "Reads, searches and explains code; read-only"
 capabilities = ["rust", "python"]
 tools = [
