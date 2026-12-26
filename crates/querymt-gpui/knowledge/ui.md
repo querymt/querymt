@@ -217,7 +217,10 @@ pane only through its methods.
   `RequestCards`, which holds the inputs, so a row that is not drawn loses nothing. Each row
   has a focus handle (`splice_focusable`): the list keeps drawing the row that holds the
   keyboard, so typing goes on while it is out of view; without it the app takes the focus
-  (`on_focus_lost`). While one is pending the activity bar says "Input needed"; a click
+  (`on_focus_lost`). A press on the card itself does not move the keyboard to the row, which
+  goes with the answer; only the card's fields take it. What floats over the transcript's end
+  (`halo_pill`, and the notices and the composer in `floating_bottom`) blocks the mouse except
+  the wheel, so a click there never reaches a card's button below it. While one is pending the activity bar says "Input needed"; a click
   (`scroll_to_request`) shows the first one from its top.
 - An elicitation card (not a permission card) has a "Copy question" button (`request-copy`,
   the kit's `Clipboard`) at the end of its header, answered or not. It copies
