@@ -3308,14 +3308,21 @@ impl Render for QuickPanel {
                 .into_any_element()
         };
         v_flex()
+            .when(session && self.sheet == Sheet::None, |root| {
+                crate::ui::keys::page_keys(root, cx, &self.focus, |this, motion, window, cx| {
+                    let root_focus = this.focus.is_focused(window);
+                    this.pane.update(cx, |pane, cx| {
+                        pane.page_transcript(motion, root_focus, window, cx)
+                    });
+                })
+            })
             .id("quick-panel")
             .track_focus(&self.focus)
-            // The panel is focusable only as the keyboard's last resort. GPUI
-            // would focus it on any click that nothing deeper takes (a row,
-            // the glass), taking the keyboard from the list's search and so
-            // the arrows. This runs before that transfer and cancels it;
-            // fields still take the focus on their own clicks.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            // A blank transcript click may focus the panel for Home/End. Keep
+            // background clicks from stealing the picker's search and arrows.
+            .when(!session || self.sheet != Sheet::None, |root| {
+                root.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            })
             .absolute()
             .top_0()
             .bottom_0()

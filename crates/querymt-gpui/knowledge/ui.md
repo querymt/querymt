@@ -1006,6 +1006,14 @@ The bar and its state live on `SessionPane` (`items.find: Option<FindBar>`, in `
   panel's root (its session list and its sessions by number); the panel is its own window,
   so the two roots never see each other's keys. `ChooseFolder` (Cmd/Ctrl+O) is handled by the
   quick panel only; Cmd/Ctrl+K is not bound. Text inputs keep their own deeper bindings.
+  Plain Page Up and Page Down use the `SessionPaging` context only on Sessions and the
+  open conversation. They scroll by 90% of the visible list height, excluding the floating
+  composer. The search and a single visual line of draft keep focus; a wrapped or multiline
+  draft keeps the keys. The quick panel shares transcript paging while no sheet is open.
+  Plain Home and End work only with the shell itself focused (click a blank transcript
+  margin or the space beside the Sessions heading), never inside an input. Home goes to
+  the first loaded row; after older turns arrive, press Home again to reach them. End
+  goes to the last displayed row and resumes following the transcript.
   On the Setup page the app shortcuts
   (sidebar, new session, palette, sidebar sessions) do nothing. The palette's entries
   are `PaletteTarget`s (`keys/palette.rs`); on a session page it offers "Show tools"

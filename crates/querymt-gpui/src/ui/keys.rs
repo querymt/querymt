@@ -19,8 +19,9 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
-use gpui_kit::component::input::IndentInline;
+use gpui_kit::component::input::{IndentInline, MovePageDown, MovePageUp};
 use gpui_kit::component::{Icon, IndexPath, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Deserialize;
 
@@ -93,11 +94,60 @@ const DIGITS_CMD: [&str; 10] = [
     "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9", "cmd-0",
 ];
 
+#[derive(Clone, Copy)]
+pub(crate) enum ListMotion {
+    Page { down: bool },
+    Home,
+    End,
+}
+
+/// Capture the input's own actions: even a one-row auto-growing composer
+/// consumes them. Leave propagation alone when a control owns the key.
+pub(crate) fn page_keys<V: 'static>(
+    root: Div,
+    cx: &Context<V>,
+    focus: &FocusHandle,
+    page: fn(&mut V, ListMotion, &mut Window, &mut Context<V>),
+) -> Div {
+    let focus = focus.clone();
+    root.key_context("SessionPaging")
+        // Unlike paging, boundary keys never fall back from an editor.
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.modifiers.modified() || !focus.is_focused(window) {
+                return;
+            }
+            match event.keystroke.key.as_str() {
+                "home" => page(this, ListMotion::Home, window, cx),
+                "end" => page(this, ListMotion::End, window, cx),
+                _ => {}
+            }
+        }))
+        .capture_action(cx.listener(move |this, _: &MovePageUp, window, cx| {
+            page(this, ListMotion::Page { down: false }, window, cx)
+        }))
+        .capture_action(cx.listener(move |this, _: &MovePageDown, window, cx| {
+            page(this, ListMotion::Page { down: true }, window, cx)
+        }))
+}
+
+pub(super) fn page_list(list: &ListState, covered: Pixels, motion: ListMotion) {
+    let down = match motion {
+        ListMotion::Home => return list.scroll_to(ListOffset::default()),
+        ListMotion::End => return list.scroll_to_end(),
+        ListMotion::Page { down } => down,
+    };
+    let visible = (list.viewport_bounds().size.height - covered).max(px(0.));
+    // Leave a tenth of the previous page for orientation, even within a tall row.
+    list.scroll_by(visible * if down { 0.9 } else { -0.9 });
+}
+
 /// Register the app's key bindings. Ctrl on Linux and Windows, Cmd on macOS.
 pub fn bind_keys(cx: &mut App) {
     let mac = cx.platform_info().is_mac();
     let k = |cmd: &'static str, ctrl: &'static str| if mac { cmd } else { ctrl };
     let mut bindings = vec![
+        KeyBinding::new("pageup", MovePageUp, Some("SessionPaging")),
+        KeyBinding::new("pagedown", MovePageDown, Some("SessionPaging")),
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
         KeyBinding::new(k("cmd-shift-b", "ctrl-shift-b"), CycleSidebarWidth, None),
@@ -217,6 +267,31 @@ impl PaletteEntry {
 impl QmtApp {
     /// Attach the shortcut handlers to the root element.
     pub(super) fn on_shortcuts(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        let root = root.when(
+            matches!(self.page, Page::Session | Page::Sessions),
+            |root| {
+                page_keys(root, cx, &self.app_focus, |this, motion, window, cx| {
+                    if this.overlay_open(cx) {
+                        return;
+                    }
+                    let root_focus = this.app_focus.is_focused(window);
+                    match this.page {
+                        Page::Sessions
+                            if root_focus
+                                || this.sessions.query.focus_handle(cx).is_focused(window) =>
+                        {
+                            page_list(&this.sessions.list.state, px(0.), motion);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        Page::Session => this.pane.update(cx, |pane, cx| {
+                            pane.page_transcript(motion, root_focus, window, cx)
+                        }),
+                        _ => {}
+                    }
+                })
+            },
+        );
         // Setup is left only by finishing or skipping it: app shortcuts wait.
         root.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
             if this.page != Page::Setup {
