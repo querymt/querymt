@@ -19,8 +19,8 @@ The agent SHALL NOT store a progress entry and SHALL NOT emit a `progress_record
 - **THEN** the journal contains the request-end event and no `progress_recorded` event for the response
 
 #### Scenario: Artifact progress is still recorded
-- **WHEN** a tool records an artifact as progress
-- **THEN** the journal contains a `progress_recorded` event for that artifact
+- **WHEN** an artifact progress entry is stored through the session runtime and its `progress_recorded` event is emitted
+- **THEN** the entry is stored and the event is journaled (what `artifact_progress_is_still_recorded` checks)
 
 ### Requirement: Per-call snapshot events are live-only
 `snapshot_start` and `snapshot_end` events of a tool call SHALL be delivered to attached connections in production order and SHALL NOT be stored in the journal. The snapshot record in message history, which undo and redo use, SHALL be stored as before.
@@ -38,7 +38,7 @@ The agent SHALL NOT store a progress entry and SHALL NOT emit a `progress_record
 - **THEN** the file is restored to its pre-turn content
 
 ### Requirement: The model selection is recorded only when it changes
-The agent SHALL store a `provider_changed` event only when the session's provider, model, configuration or provider node differs from the session's most recent `provider_changed` event, or when the session has none. Loading, resuming or re-attaching a session whose selection is unchanged SHALL NOT store one.
+The agent SHALL store a `provider_changed` event only when the session's provider, model, configuration or provider node differs from the session's most recent `provider_changed` event, when the session has none, or when a run's provider reports a window the most recent event does not record. Loading, resuming or re-attaching a session whose selection is unchanged SHALL NOT store one. A run whose provider reports a different window SHALL store one before its first request.
 
 #### Scenario: Loading a session does not repeat the selection
 - **WHEN** a session whose last `provider_changed` event names `anthropic` / `claude-sonnet-5-5` is loaded with that selection unchanged
@@ -55,6 +55,25 @@ The agent SHALL store a `provider_changed` event only when the session's provide
 #### Scenario: Re-selecting the current model
 - **WHEN** the user selects the model the session already uses
 - **THEN** no `provider_changed` event is stored
+
+#### Scenario: A different reported window is recorded
+- **WHEN** a run starts whose provider reports a context window of 32,768 and the session's last `provider_changed` event records 24,576 for the same selection
+- **THEN** one `provider_changed` event with `context_limit` 32,768 is stored before the run's first model request
+
+#### Scenario: The same reported window stores nothing
+- **WHEN** a run starts whose provider reports the window the session's last `provider_changed` event, read successfully, records for the same selection
+- **THEN** no `provider_changed` event is stored or emitted
+
+### Requirement: A recorded model selection is the session's when it is stored
+A run or a session load SHALL NOT store a `provider_changed` event for a selection that is no longer the session's when the event is written. A change that keeps the session's provider, model and node SHALL record the context window of the most recent `provider_changed` event, when that event has one.
+
+#### Scenario: A switch during the announcement wins
+- **WHEN** a run on model A is about to record its window and the session switches to model B before that event is written
+- **THEN** no `provider_changed` event naming A is stored after the switch
+
+#### Scenario: Another configuration of the same model keeps the window
+- **WHEN** a session whose last `provider_changed` event records a reported window of 24,576 changes its reasoning effort
+- **THEN** the `provider_changed` event of the change records `context_limit` 24,576
 
 ### Requirement: Journals written before this change stay readable
 A session whose journal contains `progress_recorded` events for tool calls or model responses, journaled `snapshot_start` or `snapshot_end` events, or repeated `provider_changed` events SHALL load, replay and export without error, and those events SHALL be handled as they were when they were written.

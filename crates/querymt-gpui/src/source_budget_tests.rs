@@ -620,6 +620,50 @@ fn source_budget() {
     );
 }
 
+/// Modules the browser build leaves out.
+const NATIVE_ONLY: &[&str] = &[
+    "agent_lifetime.rs",
+    "film/",
+    "quick/",
+    "store/updates.rs",
+    "ui/updates.rs",
+];
+
+/// `std::time`'s clocks compile for the browser and panic there when read:
+/// outside [`NATIVE_ONLY`], a line that names one is under a `cfg` for the
+/// native build. `crate::session::Instant` works on both.
+#[test]
+fn the_browser_build_reads_no_std_clock() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    source_files(&src, &mut files);
+    let mut found = Vec::new();
+    for path in &files {
+        let rel = path.strip_prefix(&src).expect("under src");
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if is_test_file(&rel) || NATIVE_ONLY.iter().any(|m| rel.starts_with(m)) {
+            continue;
+        }
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let tests = inline_test_regions(&text);
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, line) in blank_literals(&text).lines().enumerate() {
+            let clock = line.contains("std::time::")
+                && ["Instant", "SystemTime"]
+                    .iter()
+                    .any(|c| !mentions(&line.chars().collect::<Vec<_>>(), c).is_empty());
+            // The attribute is on the line above, or above the block's brace.
+            let native = lines[n.saturating_sub(2)..n]
+                .iter()
+                .any(|l| l.contains("#[cfg(not(target_family = \"wasm\"))]"));
+            if clock && !native && !tests.iter().any(|(s, e)| (*s..=*e).contains(&n)) {
+                found.push(format!("src/{rel}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "std clocks:\n{}", found.join("\n"));
+}
+
 mod counter {
     use super::*;
 

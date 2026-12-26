@@ -5,6 +5,7 @@
 //! setting.
 
 use crate::session::SessionView;
+use crate::store::AgentsStore;
 use crate::store::prefs::SendShortcut;
 use crate::ui::{Page, QmtApp};
 use gpui_kit::test::TestWindowExt as _;
@@ -15,12 +16,12 @@ use serde_json::{Value, json};
 
 use super::Delivery;
 
-struct Rig {
-    handle: AnyWindowHandle,
-    app: Entity<QmtApp>,
+pub(super) struct Rig {
+    pub(super) handle: AnyWindowHandle,
+    pub(super) app: Entity<QmtApp>,
     /// The agent's side: answers the run lookup a steer makes first.
-    rpc: std::rc::Rc<crate::rpc::RpcClient>,
-    requests: async_channel::Receiver<String>,
+    pub(super) rpc: std::rc::Rc<crate::rpc::RpcClient>,
+    pub(super) requests: async_channel::Receiver<String>,
 }
 
 /// The active run the agent reports, which a steer must name.
@@ -28,7 +29,7 @@ const RUN: &str = "r1";
 
 /// The Session page of a session that is running (or idle) on an agent that
 /// steers and queues, with the app's key bindings and the composer focused.
-fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
+pub(super) fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
@@ -56,6 +57,16 @@ fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
             store
         })
     });
+    window(cx, store, rpc, requests)
+}
+
+/// A window on `store` showing the session, with the composer focused.
+pub(super) fn window(
+    cx: &mut TestAppContext,
+    store: Entity<AgentsStore>,
+    rpc: std::rc::Rc<crate::rpc::RpcClient>,
+    requests: async_channel::Receiver<String>,
+) -> Rig {
     let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
         cx.new(|cx| QmtApp::new(store, window, cx))
     });
@@ -78,18 +89,18 @@ fn rig(cx: &mut TestAppContext, running: bool, loading: bool) -> Rig {
     }
 }
 
-fn render(cx: &mut TestAppContext, rig: &Rig) {
+pub(super) fn render(cx: &mut TestAppContext, rig: &Rig) {
     cx.run_until_parked();
     cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
         .unwrap();
 }
 
-fn type_text(cx: &mut TestAppContext, rig: &Rig, text: &str) {
+pub(super) fn type_text(cx: &mut TestAppContext, rig: &Rig, text: &str) {
     VisualTestContext::from_window(rig.handle, cx).simulate_input(text);
     render(cx, rig);
 }
 
-fn keys(cx: &mut TestAppContext, rig: &Rig, keys: &str) {
+pub(super) fn keys(cx: &mut TestAppContext, rig: &Rig, keys: &str) {
     VisualTestContext::from_window(rig.handle, cx).simulate_keystrokes(keys);
     render(cx, rig);
 }
@@ -107,7 +118,7 @@ fn shown(cx: &mut TestAppContext, rig: &Rig, selector: &'static str) -> bool {
         .is_some()
 }
 
-fn text(cx: &mut TestAppContext, rig: &Rig) -> String {
+pub(super) fn text(cx: &mut TestAppContext, rig: &Rig) -> String {
     rig.app.read_with(cx, |app, cx| {
         app.pane
             .read(cx)
@@ -129,7 +140,7 @@ fn composer_focused(cx: &mut TestAppContext, rig: &Rig) -> bool {
 
 fn delivery(cx: &mut TestAppContext, rig: &Rig) -> Delivery {
     rig.app
-        .read_with(cx, |app, cx| app.pane.read(cx).composer.delivery)
+        .read_with(cx, |app, cx| app.pane.read(cx).delivery(cx))
 }
 
 fn set_send_shortcut(cx: &mut TestAppContext, rig: &Rig, shortcut: SendShortcut) {
@@ -238,7 +249,7 @@ fn alt_click_on(cx: &mut TestAppContext, rig: &Rig, selector: &'static str) {
 
 /// Choose `queue` in the chevron's menu (its keyboard: Down to Steer, Down
 /// to Queue, Enter), or Steer.
-fn choose(cx: &mut TestAppContext, rig: &Rig, queue: bool) {
+pub(super) fn choose(cx: &mut TestAppContext, rig: &Rig, queue: bool) {
     click(cx, rig, "send-delivery");
     keys(
         cx,
@@ -325,6 +336,45 @@ fn choosing_a_delivery_does_not_send(cx: &mut TestAppContext) {
     type_text(cx, &rig, "next");
     keys(cx, &rig, "enter");
     assert_eq!(sent(cx, &rig), [queue("next")]);
+}
+
+/// The choice is the app's, not one window's: another window shows it at
+/// once, sending the other way once leaves it, and the next start has it.
+#[gpui_kit::test]
+fn the_choice_is_remembered(cx: &mut TestAppContext) {
+    let first = rig(cx, true, false);
+    let store = first.app.read_with(cx, |app, _| app.store.clone());
+    let second = window(cx, store.clone(), first.rpc.clone(), first.requests.clone());
+    let session = first
+        .app
+        .read_with(cx, |app, cx| app.pane.read(cx).session().cloned());
+    cx.update_window(second.handle, |_, window, cx| {
+        second.app.read(cx).pane.clone().update(cx, |pane, cx| {
+            pane.show(session.expect("the session"), cx);
+            pane.focus_composer(window, cx);
+        })
+    })
+    .unwrap();
+    render(cx, &second);
+    type_text(cx, &first, "a");
+    render(cx, &second);
+    assert_eq!(main_label(cx, &second), "steer");
+
+    choose(cx, &first, true);
+    render(cx, &second);
+    assert_eq!(main_label(cx, &second), "queue", "the other window follows");
+    alt_click(cx, &first);
+    assert_eq!(sent(cx, &first), [steer("a")]);
+
+    // What the app saved, read back by the next start.
+    let saved = store.read_with(cx, |s, _| serde_json::to_string(s.prefs()).unwrap());
+    let next = rig(cx, true, false);
+    let store = next.app.read_with(cx, |app, _| app.store.clone());
+    store.update(cx, |s, cx| {
+        s.update_prefs(|p| *p = serde_json::from_str(&saved).unwrap(), cx)
+    });
+    type_text(cx, &next, "c");
+    assert_eq!(main_label(cx, &next), "queue", "after a restart");
 }
 
 /// Holding Alt turns the main part into the other delivery, in both

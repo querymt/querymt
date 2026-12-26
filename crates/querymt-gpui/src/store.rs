@@ -9,6 +9,7 @@ pub(crate) mod agent_log;
 pub(crate) mod automations;
 pub(crate) mod delegates;
 mod devtools;
+pub(crate) mod drafts;
 mod early_commands;
 pub(crate) mod fork;
 pub(crate) mod launch;
@@ -189,6 +190,8 @@ pub struct AgentsStore {
     early_commands: early_commands::EarlyCommands,
     /// Quotes of agent replies waiting for each session's next prompt.
     quotes: quotes::Quotes,
+    /// What is written for each session and not sent yet.
+    drafts: drafts::Drafts,
     /// Self-update: what the last check found and the schedule (native only).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) updates: updates::Updates,

@@ -2091,30 +2091,6 @@ pub(super) async fn transition_after_llm(
     // call that can change workspace files (see `transition_processing_tool_calls`)
     // and, at the latest, before the post-turn snapshot.
 
-    let progress_description = if response.has_tool_calls() {
-        format!(
-            "Received response with {} tool call(s)",
-            response.tool_calls.len()
-        )
-    } else {
-        "Received response from LLM".to_string()
-    };
-
-    let progress_entry = turn
-        .state
-        .record_progress(
-            crate::session::domain::ProgressKind::Note,
-            progress_description,
-            None,
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to record progress: {}", e))?;
-
-    config.emit_event(
-        &env.session_id,
-        AgentEventKind::ProgressRecorded { progress_entry },
-    );
-
     let structured_output = response.output.clone();
 
     let mut parts = Vec::new();
@@ -4022,6 +3998,46 @@ mod tests {
                 assert_eq!(calls.len(), 1, "{finish_reason:?}");
                 assert!(results.is_empty(), "{finish_reason:?}");
             }
+        }
+
+        #[tokio::test]
+        async fn model_response_leaves_no_progress_record() {
+            let (state, events, ..) = run_streamed_reply(vec![
+                StreamChunk::ToolUseStart {
+                    index: 0,
+                    id: "call_a".into(),
+                    name: "write_file".into(),
+                },
+                flushed_call(0, "call_a", r#"{"path":"a.rs","content":"x"}"#, false),
+                StreamChunk::ToolUseStart {
+                    index: 1,
+                    id: "call_b".into(),
+                    name: "write_file".into(),
+                },
+                flushed_call(1, "call_b", r#"{"path":"b.rs","content":"y"}"#, false),
+                StreamChunk::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                },
+            ])
+            .await;
+            let Step::Continue(Stage::ToolCalls { calls, .. }) = state else {
+                panic!("expected tool calls, got {state:?}");
+            };
+            assert_eq!(calls.len(), 2);
+            assert!(
+                events.iter().any(|kind| matches!(
+                    kind,
+                    querymt_agent_core::events::AgentEventKind::LlmRequestEnd { .. }
+                )),
+                "the request-end event stays: {events:?}"
+            );
+            assert!(
+                !events.iter().any(|kind| matches!(
+                    kind,
+                    querymt_agent_core::events::AgentEventKind::ProgressRecorded { .. }
+                )),
+                "{events:?}"
+            );
         }
 
         #[tokio::test]

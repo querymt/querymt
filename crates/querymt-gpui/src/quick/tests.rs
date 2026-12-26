@@ -753,10 +753,6 @@ fn every_window_kind_refused(cx: &mut TestAppContext) {
     assert_eq!(cx.windows().len(), 1, "no panel window was left behind");
     assert!(rig.host.read_with(cx, |h, _| h.opening_panel.is_none()));
     assert!(state_has_session(cx, &rig), "the session is kept");
-    assert_eq!(
-        rig.host.read_with(cx, |h, _| h.state().draft.clone()),
-        "half typed"
-    );
 
     let (_, panel) = rig.open_panel(cx);
     assert_eq!(draft(cx, &panel), "half typed");
@@ -5514,4 +5510,139 @@ fn a_read_image_opened_in_the_panel_gets_its_original_in_main(cx: &mut TestAppCo
             .map(|s| (s.loading, s.pending_for_test().is_some()))
     });
     assert_eq!(shown, Some((false, false)), "the original shows in main");
+}
+
+// ---- drafts -----------------------------------------------------------------
+
+/// The panel keeps a draft for each session and one for the next quick chat;
+/// a session opened in the main window brings its draft along.
+#[gpui_kit::test]
+fn a_draft_stays_with_its_session_and_goes_to_the_main_window(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (a, b) = (
+        summary("a", "Session A", "idle", "2"),
+        summary("b", "Session B", "idle", "1"),
+    );
+    rig.summaries(cx, vec![a.clone(), b.clone()]);
+    let (window, panel) = rig.open_panel(cx);
+    let render = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    type_draft(cx, window, &panel, "next chat");
+    pick(cx, window, &panel, &a);
+    render(cx);
+    assert_eq!(draft(cx, &panel), "");
+    type_draft(cx, window, &panel, "for a");
+    pick(cx, window, &panel, &b);
+    render(cx);
+    assert_eq!(draft(cx, &panel), "");
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| p.new_chat(window, cx))
+    })
+    .unwrap();
+    render(cx);
+    assert_eq!(draft(cx, &panel), "next chat");
+    pick(cx, window, &panel, &a);
+    render(cx);
+    assert_eq!(draft(cx, &panel), "for a");
+
+    cx.update(|cx| panel.update(cx, |p, cx| p.open_in_main(None, cx)));
+    cx.run_until_parked();
+    assert!(closed(cx, &rig));
+    cx.update_window(rig.main, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    let in_main = rig.app.read_with(cx, |app, cx| app.main_draft_for_test(cx));
+    assert_eq!(in_main, "for a");
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(draft(cx, &panel), "next chat");
+}
+
+// ---- requests ---------------------------------------------------------------
+
+/// Answering a request by mouse leaves the keyboard where it was: in the
+/// composer, or in the field of another question. The row that goes never
+/// had it, so typing, the shortcuts and Esc go on without another click.
+#[gpui_kit::test]
+fn answering_by_mouse_leaves_the_keyboard(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    let (window, panel) = rig.open_panel(cx);
+    let _session = show_view(cx, &rig, &panel, long_view("chat", 1, "idle"));
+    let ask = |cx: &mut TestAppContext, id: u64, method: &str, mut params: Value| {
+        params["sessionId"] = json!("chat");
+        cx.update(|cx| {
+            rig.store.update(cx, |s, cx| {
+                s.request_for_test("test-agent", id, method, params, cx)
+            })
+        });
+        settle(cx, window);
+    };
+    let permission = json!({
+        "toolCall": { "toolCallId": "t", "title": "Pretend", "kind": "execute" },
+        "options": [{ "optionId": "yes", "name": "Allow", "kind": "allow_once" }],
+    });
+    let click = |cx: &mut TestAppContext, at| {
+        VisualTestContext::from_window(window, cx).simulate_click(at, gpui_kit::Modifiers::none());
+        settle(cx, window);
+    };
+    let input = |cx: &mut TestAppContext, text: &str| {
+        VisualTestContext::from_window(window, cx).simulate_input(text);
+        settle(cx, window);
+    };
+    let allow = |cx: &mut TestAppContext, id: u64| {
+        rig.sent(cx);
+        let button = bounds_of(cx, window, "request-action:yes:Allow").expect("Allow");
+        click(cx, button.center());
+        let sent = rig.sent(cx);
+        let answer = sent.iter().find(|m| m["id"] == id && m["method"].is_null());
+        assert_eq!(
+            answer.expect("an answer")["result"]["outcome"]["optionId"],
+            "yes"
+        );
+    };
+
+    // From the composer; a click beside the buttons does not take it either.
+    ask(cx, 1, "session/request_permission", permission.clone());
+    input(cx, "a");
+    let card = bounds_of(cx, window, "request-card").expect("the card");
+    click(
+        cx,
+        card.origin + gpui_kit::point(gpui_kit::px(40.), gpui_kit::px(16.)),
+    );
+    assert!(composer_focused(cx, window, &panel), "a click on the card");
+    allow(cx, 1);
+    input(cx, "b");
+    assert_eq!(draft(cx, &panel), "ab");
+    let list = secondary(cx, "p");
+    for open in [true, false] {
+        press(cx, window, &list);
+        settle(cx, window);
+        assert_eq!(panel.read_with(cx, |p, _| p.picker_open_for_test()), open);
+    }
+
+    // From the field of a question that stays.
+    ask(cx, 2, "session/request_permission", permission);
+    let name = json!({ "type": "object",
+        "properties": { "name": { "type": "string", "title": "Name" } } });
+    let question = json!({ "message": "What name?", "requestedSchema": name });
+    ask(cx, 3, "elicitation/create", question);
+    let submit = bounds_of(cx, window, "request-action:accept:Submit").expect("Submit");
+    click(
+        cx,
+        gpui_kit::point(submit.center().x, submit.top() - gpui_kit::px(35.)),
+    );
+    input(cx, "Ro");
+    allow(cx, 2);
+    input(cx, "sa");
+    let typed = rig.store.read_with(cx, |s, _| {
+        let question = s.requests().iter().find(|r| r.is_pending());
+        question.expect("the question").drafts[0].value.clone()
+    });
+    assert_eq!(typed, "Rosa");
+    assert_eq!(draft(cx, &panel), "ab");
+
+    press(cx, window, "escape");
+    assert!(closed(cx, &rig), "Esc closes the panel");
 }

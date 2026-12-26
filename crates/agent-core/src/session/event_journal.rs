@@ -53,6 +53,30 @@ pub trait EventJournal: Send + Sync {
         ))
     }
 
+    /// Record a model selection: append `event` (a `provider_changed`) only
+    /// while it names the session's current model binding and the session's
+    /// most recent `provider_changed` does not already record it (`repeat`).
+    /// `None`, with nothing written, otherwise. The checks and the append are
+    /// one transaction, so a selection that a switch superseded is never
+    /// recorded after the switch.
+    ///
+    /// A session without control state has no binding to compare with: only
+    /// the repeat is checked. A binding that cannot be read is not confirmed
+    /// as current, so nothing is written; a most recent event that cannot be
+    /// read counts as different.
+    ///
+    /// Only a journal that shares its database with the session control state
+    /// can do this; the default refuses.
+    async fn append_selection(
+        &self,
+        _event: &NewDurableEvent,
+        _repeat: SelectionRepeat,
+    ) -> SessionResult<Option<DurableEvent>> {
+        Err(SessionError::InvalidOperation(
+            "this event journal does not hold the session control state".into(),
+        ))
+    }
+
     /// Highest producer `session_seq` persisted for a session (0 when none).
     /// Read once per session per process, when its event stream opens.
     ///
@@ -177,6 +201,25 @@ pub trait EventJournal: Send + Sync {
         }
     }
 
+    /// The session's most recent `provider_changed` event (highest
+    /// `stream_seq`), or `None` when it has none. Read when a session loads, to
+    /// store a new selection only when it differs.
+    ///
+    /// The default scans the whole session stream; storage backends should
+    /// override it with an indexed query over `provider_changed` rows only.
+    async fn last_provider_changed(&self, session_id: &str) -> SessionResult<Option<DurableEvent>> {
+        let events = self.load_session_stream(session_id, None, None).await?;
+        Ok(events
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    crate::events::AgentEventKind::ProviderChanged { .. }
+                )
+            })
+            .max_by_key(|event| event.stream_seq))
+    }
+
     /// Run id of the most recent `run_started` that has no `run_completed`,
     /// considering only events produced by this node (`EventOrigin::Local`).
     /// Mirrored events of a remote host are ignored: that host owns and closes
@@ -267,7 +310,8 @@ pub trait EventJournal: Send + Sync {
     ///   erase incurred spend;
     /// * run lifecycle: `run_started` / `run_completed`, so every run keeps
     ///   both ends and no run is left looking open (or closed without a start)
-    ///   by a delete that begins in the middle of it.
+    ///   by a delete that begins in the middle of it;
+    /// * model selection: `provider_changed`, because undo does not revert it.
     ///
     /// Retained records are not renumbered. Deleting the whole session is
     /// separate.

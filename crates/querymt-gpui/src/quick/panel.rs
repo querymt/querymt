@@ -578,10 +578,10 @@ impl QuickPanel {
             })
         };
         pane.update(cx, |pane, cx| {
+            pane.set_draft(&draft, window, cx);
             if let Some(session) = session {
                 pane.show(session, cx);
             }
-            pane.set_draft(&draft, window, cx);
             pane.focus_composer(window, cx);
         });
         let subs = vec![
@@ -789,17 +789,23 @@ impl QuickPanel {
         window.remove_window();
     }
 
-    /// What the host keeps of this panel once it is closed: the session,
-    /// the draft and the picks it shows now. After [`Self::close_handed_off`]
-    /// the session and the draft are empty. The host reads it when the panel
+    /// What the host keeps of this panel once it is closed: the session it
+    /// shows, the text of the next quick chat and its picks (the store keeps
+    /// the session's draft). After [`Self::close_handed_off`] there is no
+    /// session. The host reads it when the panel
     /// closed before the host was listening for [`QuickPanelEvent::Closed`].
     pub(crate) fn kept(&self, cx: &App) -> Resume {
         let pane = self.pane.read(cx);
         Resume {
             session: pane.session().cloned(),
-            draft: pane.draft(cx),
+            draft: pane.next_chat_text(cx),
             picks: self.picks.clone(),
         }
+    }
+
+    /// The text in the composer.
+    pub(crate) fn typed(&self, cx: &App) -> String {
+        self.pane.read(cx).draft(cx)
     }
 
     /// The panel has closed its window (dismissed or handed off).
@@ -807,19 +813,17 @@ impl QuickPanel {
         self.closed
     }
 
-    /// Close the window after its session moved to the main window: nothing
-    /// is kept.
+    /// Close the window after its session moved to the main window, which
+    /// shows its draft too.
     pub(crate) fn close_handed_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.closed, true) {
             return;
         }
         self.flush_position(cx);
         self.pane.update(cx, |pane, cx| pane.clear(cx));
-        self.pane
-            .update(cx, |pane, cx| pane.set_draft("", window, cx));
         cx.emit(QuickPanelEvent::Closed {
             session: None,
-            draft: String::new(),
+            draft: self.pane.read(cx).next_chat_text(cx),
             picks: self.picks.clone(),
         });
         window.remove_window();
@@ -1628,7 +1632,7 @@ impl QuickPanel {
             return;
         }
         self.error = None;
-        let attachments = self.pane.update(cx, |pane, _| pane.take_attachments());
+        let attachments = self.pane.read(cx).attached();
         let request = LaunchRequest {
             agent_id: agent,
             cwd,
@@ -1665,10 +1669,8 @@ impl QuickPanel {
                 // The mode chosen was for this quick chat only.
                 self.picks.mode = None;
                 self.make_room_then(window, cx, move |this, window, cx| {
-                    this.pane.update(cx, |pane, cx| {
-                        pane.show(session, cx);
-                        pane.set_draft("", window, cx);
-                    });
+                    this.pane
+                        .update(cx, |pane, cx| pane.show_started(session, window, cx));
                     // A sheet opened for the chat that just started (the folder
                     // chooser, the model picker) would cover the conversation.
                     if matches!(this.sheet, Sheet::Folder | Sheet::Models) {
@@ -3196,6 +3198,7 @@ impl Render for QuickPanel {
             // Alone, the input is a bar of one line that grows with what is
             // typed, as far as the window can.
             pane.set_composer_bar(!session, bar_lines, cx);
+            pane.sync_draft(window, cx);
         });
         // The panel's own area: the window less the frame drawn around it.
         let (viewport, frame) = (window.viewport_size(), chrome::frame(window));

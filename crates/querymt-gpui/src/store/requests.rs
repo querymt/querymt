@@ -1067,6 +1067,7 @@ impl AgentsStore {
             sidebar: Default::default(),
             early_commands: Default::default(),
             quotes: Default::default(),
+            drafts: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             updates: Default::default(),
             #[cfg(not(target_family = "wasm"))]

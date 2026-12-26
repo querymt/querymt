@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::mcp_composer::{self, McpHost, McpSection, McpTarget};
 use super::model_picker::Target;
 use super::{Page, QmtApp, kit};
+use crate::session::open::SessionKey;
 use crate::store::launch::WorktreeMode;
 use crate::store::prefs::LAUNCH_MODES;
 use crate::store::{Attachment, Model};
@@ -133,7 +134,18 @@ fn admit(existing: &[Attachment], candidates: Vec<Attachment>) -> (Vec<Attachmen
 /// session pane.
 pub(super) trait AttachmentHost: Sized + 'static {
     fn attachments(&self) -> &[Attachment];
-    fn attachments_mut(&mut self) -> &mut Vec<Attachment>;
+    /// The session whose draft the composer shows; `None`: the chat not
+    /// started yet.
+    fn shown_draft(&self) -> Option<SessionKey> {
+        None
+    }
+    /// Change the files of the draft of `session`, shown or not.
+    fn edit_attachments(
+        &mut self,
+        session: Option<&SessionKey>,
+        edit: impl FnOnce(&mut Vec<Attachment>),
+        cx: &mut Context<Self>,
+    );
     fn set_attach_error(&mut self, error: Option<String>);
     /// Open the composer's image attachment `id` in the lightbox.
     fn open_attachment_image(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
@@ -269,11 +281,14 @@ pub(super) fn attach_files<T: AttachmentHost>(host: &mut T, cx: &mut Context<T>)
         multiple: true,
         prompt: Some("Attach".into()),
     });
-    cx.spawn(async move |this, cx| {
+    let session = host.shown_draft();
+    // Held until it is answered: the quick panel closes when it opens.
+    let this = cx.entity();
+    cx.spawn(async move |_, cx| {
         let paths = match rx.await {
             Ok(Ok(Some(paths))) => paths,
             Ok(Err(err)) => {
-                let _ = this.update(cx, |this, cx| {
+                this.update(cx, |this, cx| {
                     this.set_attach_error(Some(format!("Could not open the file picker: {err}")));
                     cx.notify();
                 });
@@ -281,26 +296,30 @@ pub(super) fn attach_files<T: AttachmentHost>(host: &mut T, cx: &mut Context<T>)
             }
             _ => return,
         };
-        let _ = this.update(cx, |this, cx| attach_paths(this, paths, cx));
+        this.update(cx, |_, cx| attach_paths(session, paths, cx));
     })
     .detach();
 }
 
-/// Read files (picker, drop, copied in a file manager) off the UI thread and attach them.
-pub(super) fn attach_paths<T: AttachmentHost>(
-    _host: &mut T,
+/// Read files (picker, drop, copied in a file manager) off the UI thread and
+/// attach them to the draft of `session`.
+fn attach_paths<T: AttachmentHost>(
+    session: Option<SessionKey>,
     paths: Vec<std::path::PathBuf>,
     cx: &mut Context<T>,
 ) {
     if paths.is_empty() {
         return;
     }
-    cx.spawn(async move |this, cx| {
+    let this = cx.entity();
+    cx.spawn(async move |_, cx| {
         let (loaded, errors) = cx
             .background_executor()
             .spawn(async move { read_attachments(paths) })
             .await;
-        let _ = this.update(cx, |this, cx| add_attachments(this, loaded, errors, cx));
+        this.update(cx, |this, cx| {
+            add_attachments(this, session, loaded, errors, cx)
+        });
     })
     .detach();
 }
@@ -324,20 +343,31 @@ pub(super) fn attach_images<T: AttachmentHost>(
             Attachment::from_bytes(attachment_id(), name, mime.to_string(), &bytes)
         })
         .collect();
-    add_attachments(host, loaded, Vec::new(), cx);
+    let session = host.shown_draft();
+    add_attachments(host, session, loaded, Vec::new(), cx);
 }
 
-/// Apply the desktop limits (10 MiB each, 20 MiB total, 8 images) and add what fits.
+/// Apply the desktop limits (10 MiB each, 20 MiB total, 8 images) and add what
+/// fits to the draft of `session`.
 fn add_attachments<T: AttachmentHost>(
     host: &mut T,
+    session: Option<SessionKey>,
     loaded: Vec<Attachment>,
     mut errors: Vec<String>,
     cx: &mut Context<T>,
 ) {
-    let (ok, rejected) = admit(host.attachments(), loaded);
-    host.attachments_mut().extend(ok);
-    errors.extend(rejected);
-    host.set_attach_error((!errors.is_empty()).then(|| errors.join(" ")));
+    host.edit_attachments(
+        session.as_ref(),
+        |list| {
+            let (ok, rejected) = admit(list, loaded);
+            list.extend(ok);
+            errors.extend(rejected);
+        },
+        cx,
+    );
+    if host.shown_draft() == session {
+        host.set_attach_error((!errors.is_empty()).then(|| errors.join(" ")));
+    }
     cx.notify();
 }
 
@@ -353,7 +383,7 @@ pub(super) fn paste_handler<T: AttachmentHost>(
         };
         let _ = this.update(cx, |this, cx| match payload {
             PastePayload::Images(images) => attach_images(this, images, cx),
-            PastePayload::Paths(paths) => attach_paths(this, paths, cx),
+            PastePayload::Paths(paths) => attach_paths(this.shown_draft(), paths, cx),
         });
         true
     }
@@ -389,7 +419,7 @@ pub(super) fn drop_zone<T: AttachmentHost>(
                 }),
         )
         .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-            attach_paths(this, paths.paths().to_vec(), cx);
+            attach_paths(this.shown_draft(), paths.paths().to_vec(), cx);
         }))
 }
 
@@ -398,8 +428,13 @@ impl AttachmentHost for QmtApp {
         &self.start.attachments
     }
 
-    fn attachments_mut(&mut self) -> &mut Vec<Attachment> {
-        &mut self.start.attachments
+    fn edit_attachments(
+        &mut self,
+        _: Option<&SessionKey>,
+        edit: impl FnOnce(&mut Vec<Attachment>),
+        _: &mut Context<Self>,
+    ) {
+        edit(&mut self.start.attachments);
     }
 
     fn set_attach_error(&mut self, error: Option<String>) {
@@ -1265,10 +1300,12 @@ mod launch_option_tests {
         assert_eq!(target(cx).as_deref(), Some("freya-id"));
     }
 
-    /// The start page's launch shows the new session in this window, as it
-    /// did when the store owned the main window's session.
-    #[gpui_kit::test]
-    fn start_page_launch_shows_the_session_in_the_main_window(cx: &mut gpui_kit::TestAppContext) {
+    /// "hello" sent from the start page, and the agent's answer to
+    /// `session/new`.
+    fn launch(
+        cx: &mut gpui_kit::TestAppContext,
+        answer: serde_json::Value,
+    ) -> gpui_kit::Entity<QmtApp> {
         use gpui_kit::AppContext as _;
         use serde_json::json;
 
@@ -1299,22 +1336,41 @@ mod launch_option_tests {
         })
         .unwrap();
 
-        // The agent creates the session and answers its setup.
+        // The agent creates the session (or not) and answers its setup.
         loop {
             cx.run_until_parked();
             let Ok(text) = requests.try_recv() else { break };
             let request: serde_json::Value = serde_json::from_str(&text).unwrap();
-            let result = if request["method"] == "session/new" {
-                json!({ "sessionId": "s-new" })
-            } else {
-                json!({})
-            };
-            rpc.handle(&json!({ "id": request["id"], "result": result }).to_string());
+            let mut reply = json!({ "result": {} });
+            if request["method"] == "session/new" {
+                reply = answer.clone();
+            }
+            reply["id"] = request["id"].clone();
+            rpc.handle(&reply.to_string());
         }
-        app.read_with(cx, |app, cx| {
+        app
+    }
+
+    /// The start page's launch shows the new session in this window, as it
+    /// did when the store owned the main window's session.
+    #[gpui_kit::test]
+    fn start_page_launch_shows_the_session_in_the_main_window(cx: &mut gpui_kit::TestAppContext) {
+        let created = serde_json::json!({ "result": { "sessionId": "s-new" } });
+        launch(cx, created).read_with(cx, |app, cx| {
             assert!(!app.start.launch.busy && app.start.launch.error.is_none());
             let key = crate::session::open::SessionKey::new("test-agent", "s-new");
             assert_eq!(app.main_key(cx), Some(key));
+            assert_eq!(app.start.prompt.read(cx).value(), "");
+        });
+    }
+
+    /// A launch that failed gives the start page its text back.
+    #[gpui_kit::test]
+    fn a_failed_launch_keeps_the_start_pages_text(cx: &mut gpui_kit::TestAppContext) {
+        let refused = serde_json::json!({ "error": { "code": -32000, "message": "no" } });
+        launch(cx, refused).read_with(cx, |app, cx| {
+            assert!(app.start.launch.error.is_some());
+            assert_eq!(app.start.prompt.read(cx).value(), "hello");
         });
     }
 }

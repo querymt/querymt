@@ -22,7 +22,8 @@ use super::start::AttachmentHost;
 use super::turn_diff::TurnDiff;
 use super::{Page, QmtApp, kit};
 use crate::session::SessionView;
-use crate::session::open::{Delivery, OpenSession, ReconnectOrigin, SessionKey, SessionRef};
+use crate::session::open::{OpenSession, ReconnectOrigin, SessionKey, SessionRef};
+use crate::store::drafts::Draft;
 use crate::store::worktree::WorktreeAction;
 use crate::store::{AgentsStore, Attachment, StoreEvent};
 use crate::theme::Palette;
@@ -71,7 +72,7 @@ pub(crate) enum SessionPaneEvent {
     OpenInMain,
 }
 
-/// The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code.
+/// The composer: its input and size, attachments, the slash command list, why a command was not sent and the connector sign-in code.
 pub(super) struct ComposerState {
     /// Lines the empty composer is tall (see `set_composer_bar`).
     rest_lines: usize,
@@ -83,7 +84,6 @@ pub(super) struct ComposerState {
     pub(super) options_open: bool,
     /// The toolbar has room for "Waiting for you" on the MCP servers button.
     pub(super) waiting_words: bool,
-    pub(super) delivery: Delivery,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,
     /// Highlighted row of the composer's slash command list.
@@ -91,6 +91,11 @@ pub(super) struct ComposerState {
     /// Composer text at which Esc closed the slash command list; the list
     /// stays closed until the text changes.
     pub(super) slash_dismissed: Option<String>,
+    /// The draft the input and the attachments show: its session (`None`:
+    /// the chat not started yet) and its edit (see `session_view/drafts.rs`).
+    pub(super) shown_draft: (Option<SessionKey>, u64),
+    /// The draft of the chat not started yet, while a session is shown.
+    pub(super) next_chat: Draft,
     /// Comment inputs of the pending quotes shown, by quote id.
     pub(super) quote_comments: HashMap<u64, super::session_view::QuoteComment>,
     pub(super) slash_scroll: ScrollHandle,
@@ -126,10 +131,11 @@ impl ComposerState {
             attach_error: None,
             options_open: false,
             waiting_words: false,
-            delivery: Delivery::Steer,
             oauth_code,
             slash_cursor: 0,
             slash_dismissed: None,
+            shown_draft: (None, 0),
+            next_chat: Draft::default(),
             quote_comments: HashMap::new(),
             slash_scroll: ScrollHandle::new(),
             blocked: None,
@@ -206,7 +212,7 @@ pub(crate) struct SessionPane {
     /// Colours of this pane in place of the app's, for a host with a look of
     /// its own (the quick panel's HUD). `None` uses the global palette.
     palette: Option<Palette>,
-    /// The composer: its input and size, attachments, the delivery mode, the slash command list, why a command was not sent and the connector sign-in code.
+    /// The composer: its input and size, attachments, the slash command list, why a command was not sent and the connector sign-in code.
     pub(super) composer: ComposerState,
     /// The session shown. The strong handle is what keeps it open.
     pub(super) session: Option<Entity<OpenSession>>,
@@ -309,6 +315,7 @@ impl SessionPane {
                 |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
                         this.composer.on_edit();
+                        this.keep_text(cx);
                         cx.notify();
                     }
                 },
@@ -371,14 +378,13 @@ impl SessionPane {
         &self.composer.prompt
     }
 
-    /// The files attached to the draft, which the caller now owns.
+    /// The files attached to the draft.
     #[cfg_attr(
         target_family = "wasm",
         allow(dead_code, reason = "used by the desktop-only quick panel")
     )]
-    pub(crate) fn take_attachments(&mut self) -> Vec<Attachment> {
-        self.composer.attach_error = None;
-        std::mem::take(&mut self.composer.attachments)
+    pub(crate) fn attached(&self) -> Vec<Attachment> {
+        self.composer.attachments.clone()
     }
 
     /// Text in the composer.
@@ -396,10 +402,12 @@ impl SessionPane {
         allow(dead_code, reason = "used by the desktop-only quick panel")
     )]
     pub(crate) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_draft(window, cx);
         let text = SharedString::from(text.to_owned());
         self.composer
             .prompt
             .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.keep_text(cx);
     }
 
     /// Height of the transcript's viewport and how much taller than it the
@@ -935,8 +943,35 @@ impl AttachmentHost for SessionPane {
         &self.composer.attachments
     }
 
-    fn attachments_mut(&mut self) -> &mut Vec<Attachment> {
-        &mut self.composer.attachments
+    fn shown_draft(&self) -> Option<SessionKey> {
+        self.composer.shown_draft.0.clone()
+    }
+
+    fn edit_attachments(
+        &mut self,
+        session: Option<&SessionKey>,
+        edit: impl FnOnce(&mut Vec<Attachment>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = session else {
+            return edit(match self.composer.shown_draft {
+                (None, _) => &mut self.composer.attachments,
+                _ => &mut self.composer.next_chat.attachments,
+            });
+        };
+        let store = self.store.clone();
+        if store.read(cx).draft_deleted(key) {
+            return;
+        }
+        let before = store.read(cx).draft(key).map_or(0, |draft| draft.edit);
+        let change = |draft: &mut Draft| edit(&mut draft.attachments);
+        let now = store.update(cx, |s, cx| s.edit_draft(key, change, cx));
+        // A draft that changed elsewhere since is left to `sync_draft`.
+        if self.composer.shown_draft == (Some(key.clone()), before) {
+            self.composer.shown_draft.1 = now;
+            let files = store.read(cx).draft(key).map(|d| d.attachments.clone());
+            self.composer.attachments = files.unwrap_or_default();
+        }
     }
 
     fn set_attach_error(&mut self, error: Option<String>) {
@@ -974,6 +1009,12 @@ impl QmtApp {
         cx: &App,
     ) -> Option<Entity<crate::session::open::OpenSession>> {
         self.pane.read(cx).session().cloned()
+    }
+
+    /// The text in the main window's composer.
+    #[cfg(test)]
+    pub(crate) fn main_draft_for_test(&self, cx: &App) -> String {
+        self.pane.read(cx).draft(cx)
     }
 
     /// Key of the session the main window shows.
@@ -1214,7 +1255,7 @@ pub(super) fn open_pane_with_density_for_test(
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, EntityId, TestAppContext};
+    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, EntityId, TestAppContext, px};
     use serde_json::json;
 
     use super::{
@@ -1549,58 +1590,230 @@ mod tests {
         cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
             .unwrap();
         let mut vcx = VisualTestContext::from_window(rig.window, cx);
-        assert!(vcx.debug_bounds("request-cards").is_some(), "the card");
+        assert!(vcx.debug_bounds("request-card").is_some(), "the card");
         assert!(vcx.debug_bounds("request-copy").is_none());
     }
 
-    /// An elicitation taller than the window is capped above the composer
-    /// and scrolls, so its top (the question) stays inside the window.
-    #[gpui_kit::test]
-    fn long_elicitation_is_capped_and_starts_in_the_window(cx: &mut TestAppContext) {
-        use gpui_kit::VisualTestContext;
-        use gpui_kit::test::TestWindowExt as _;
+    /// A pane over a long conversation, and a question the agent asks in it
+    /// with a text field.
+    struct Asked {
+        window: AnyWindowHandle,
+        pane: Entity<SessionPane>,
+        /// What the app sends to the agent.
+        sent: async_channel::Receiver<String>,
+    }
 
-        let rig = rig(cx);
-        let message = (1..=200)
-            .map(|i| format!("Line {i} of a very long question."))
-            .collect::<Vec<_>>()
-            .join("\n");
-        cx.update(|cx| {
-            rig.store.update(cx, |s, cx| {
-                s.request_for_test(
-                    "test-agent",
-                    7,
-                    "elicitation/create",
-                    json!({
-                        "sessionId": "p",
-                        "message": message,
-                        "requestedSchema": {
-                            "type": "object",
-                            "properties": { "answer": { "type": "string", "title": "Answer" } },
-                        },
-                    }),
-                    cx,
-                )
+    impl Asked {
+        fn new(cx: &mut TestAppContext) -> Self {
+            cx.update(|cx| {
+                gpui_kit::init(cx);
+                crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            });
+            let mut view = SessionView::new("test-agent", "p", "/w", "Parent");
+            for i in 0..60 {
+                view.apply(&json!({ "sessionUpdate": "user_message_chunk",
+                    "messageId": format!("u{i}"),
+                    "content": { "type": "text", "text": format!("Message {i}") } }));
+            }
+            let mut store = crate::store::automations::schedule_ui_fixture();
+            let (_, sent) = store.rpc_for_test("test-agent");
+            let (window, pane) = open_pane_for_test(cx, store, view);
+            let asked = Self { window, pane, sent };
+            asked.draw(cx);
+            asked
+        }
+
+        fn ask(&self, cx: &mut TestAppContext) {
+            let store = self.pane.read_with(cx, |pane, _| pane.store.clone());
+            store.update(cx, |s, cx| {
+                let params = json!({ "sessionId": "p", "message": "What should I call it?",
+                    "requestedSchema": { "type": "object",
+                        "properties": { "name": { "type": "string", "title": "Name" } } } });
+                s.request_for_test("test-agent", 7, "elicitation/create", params, cx)
+            });
+            self.draw(cx);
+        }
+
+        /// Ask for a permission that nothing waits for.
+        fn ask_permission(&self, cx: &mut TestAppContext) {
+            let store = self.pane.read_with(cx, |pane, _| pane.store.clone());
+            store.update(cx, |s, cx| {
+                let params = json!({ "sessionId": "p",
+                    "toolCall": { "toolCallId": "t", "title": "Pretend", "kind": "execute" },
+                    "options": [{ "optionId": "yes", "name": "Allow", "kind": "allow_once" }] });
+                s.request_for_test("test-agent", 7, "session/request_permission", params, cx)
+            });
+            self.draw(cx);
+        }
+
+        /// The answers the agent got since the last call, and how many
+        /// requests still wait.
+        fn answers(&self, cx: &mut TestAppContext) -> (Vec<serde_json::Value>, usize) {
+            let answers = std::iter::from_fn(|| self.sent.try_recv().ok())
+                .map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap())
+                .filter(|m| m["id"] == 7 && m.get("method").is_none())
+                .map(|m| m["result"]["outcome"]["optionId"].clone())
+                .collect();
+            let store = self.pane.read_with(cx, |pane, _| pane.store.clone());
+            (
+                answers,
+                store.read_with(cx, |s, _| s.pending_request_count()),
+            )
+        }
+
+        fn draw(&self, cx: &mut TestAppContext) {
+            use gpui_kit::test::TestWindowExt as _;
+            // Twice: the floating area's height is known after the first.
+            for _ in 0..2 {
+                cx.run_until_parked();
+                cx.update_window(self.window, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+            }
+        }
+
+        fn scroll(&self, cx: &mut TestAppContext, by: f32) {
+            self.pane.update(cx, |pane, _| {
+                pane.transcript.list.scroll_by(gpui_kit::px(by))
+            });
+            self.draw(cx);
+        }
+
+        /// The card's bounds, when it is in the window.
+        fn bounds(
+            &self,
+            cx: &mut TestAppContext,
+            selector: &'static str,
+        ) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+            gpui_kit::VisualTestContext::from_window(self.window, cx).debug_bounds(selector)
+        }
+
+        fn click(&self, cx: &mut TestAppContext, at: gpui_kit::Point<gpui_kit::Pixels>) {
+            gpui_kit::VisualTestContext::from_window(self.window, cx)
+                .simulate_click(at, gpui_kit::Modifiers::none());
+            self.draw(cx);
+        }
+
+        fn top(&self, cx: &mut TestAppContext) -> (usize, gpui_kit::Pixels) {
+            let top = self
+                .pane
+                .read_with(cx, |pane, _| pane.scroll_top_for_test());
+            (top.item_ix, top.offset_in_item)
+        }
+
+        /// What is typed into the question's field.
+        fn typed(&self, cx: &mut TestAppContext) -> serde_json::Value {
+            self.pane.read_with(cx, |pane, cx| {
+                pane.store.read(cx).requests()[0].drafts[0].value.clone()
             })
-        });
-        let viewport = cx
-            .update_window(rig.window, |_, window, cx| {
-                window.render_frame(cx);
-                window.viewport_size().height
-            })
-            .unwrap();
-        let mut vcx = VisualTestContext::from_window(rig.window, cx);
-        let cards = vcx
-            .debug_bounds("request-cards")
-            .expect("the request is shown above the composer");
-        assert!(
-            cards.size.height <= viewport * 0.5 + gpui_kit::px(1.),
-            "cards {cards:?} are capped at half of the {viewport:?} window"
+        }
+    }
+
+    /// A question is the transcript's last row: the chat follows to it, it
+    /// scrolls away with the text, and what is typed into it stays and can be
+    /// typed on. The dock says that the agent waits, and a click goes back.
+    #[gpui_kit::test]
+    fn a_question_scrolls_with_the_transcript(cx: &mut TestAppContext) {
+        let asked = Asked::new(cx);
+        asked.ask(cx);
+        let card = asked.bounds(cx, "request-card").expect("the chat follows");
+        asked.click(
+            cx,
+            gpui_kit::point(card.center().x, card.bottom() - px(75.)),
         );
+        let mut vcx = gpui_kit::VisualTestContext::from_window(asked.window, cx);
+        vcx.simulate_input("Rosa");
+        assert_eq!(asked.typed(cx), "Rosa");
+
+        asked.scroll(cx, -2000.);
+        let window = asked.bounds(cx, "activity-bar").expect("Input needed");
         assert!(
-            cards.top() >= gpui_kit::px(0.),
-            "cards {cards:?} start inside the window"
+            asked
+                .bounds(cx, "request-card")
+                .is_none_or(|card| card.top() > window.bottom()),
+            "it is not over the text"
         );
+        let mut vcx = gpui_kit::VisualTestContext::from_window(asked.window, cx);
+        vcx.simulate_input("lie");
+        asked.draw(cx);
+        assert_eq!(asked.typed(cx), "Rosalie", "the field kept the keyboard");
+
+        let bar = asked.bounds(cx, "activity-bar").expect("Input needed");
+        asked.click(cx, bar.center());
+        let back = asked.bounds(cx, "request-card").expect("the question");
+        assert_eq!(back, card);
+        assert_eq!(asked.typed(cx), "Rosalie");
+    }
+
+    /// What floats over the transcript's end keeps a click from a button of
+    /// a card that scrolled under it: the permission is not answered. The
+    /// wheel still scrolls the transcript, the composer takes text, and a
+    /// click on the button itself answers.
+    #[gpui_kit::test]
+    fn a_covered_button_is_not_clicked(cx: &mut TestAppContext) {
+        const ALLOW: &str = "request-action:yes:Allow";
+        for cover in ["activity-bar", "composer-input", "session-detached"] {
+            let asked = Asked::new(cx);
+            if cover == "session-detached" {
+                let session = asked.pane.read_with(cx, |p, _| p.session().cloned());
+                session.expect("a session").update(cx, |o, _| {
+                    o.view
+                        .load(json!({ "_meta": { "querymt": { "remoteAttachment": {
+                        "state": "detached", "reason": "owner_unreachable", "nodeId": "n" } } } }))
+                });
+            }
+            asked.ask_permission(cx);
+            let covered = (0..200).find_map(|_| {
+                let button = asked.bounds(cx, ALLOW)?;
+                let over = asked.bounds(cx, cover)?.intersect(&button);
+                if over.size.height > px(12.) && over.size.width > px(4.) {
+                    return Some(over.center());
+                }
+                asked.scroll(cx, -3.);
+                None
+            });
+            let at = covered.unwrap_or_else(|| panic!("{cover} never covers the button"));
+
+            let top = asked.top(cx);
+            gpui_kit::VisualTestContext::from_window(asked.window, cx).simulate_event(
+                gpui_kit::ScrollEvent {
+                    position: at,
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(9.))),
+                    ..Default::default()
+                },
+            );
+            asked.draw(cx);
+            assert_ne!(asked.top(cx), top, "the wheel over {cover}");
+            asked.scroll(cx, 9.);
+            assert_eq!(asked.top(cx), top);
+
+            asked.click(cx, at);
+            assert_eq!(asked.answers(cx), (vec![], 1), "a click on {cover}");
+            if cover == "composer-input" {
+                gpui_kit::VisualTestContext::from_window(asked.window, cx).simulate_input("hi");
+                assert_eq!(asked.pane.read_with(cx, |p, cx| p.draft(cx)), "hi");
+            }
+
+            asked.scroll(cx, 2000.);
+            let button = asked.bounds(cx, ALLOW).expect("in view");
+            asked.click(cx, button.center());
+            assert_eq!(asked.answers(cx), (vec![json!("yes")], 0), "{cover}");
+        }
+    }
+
+    /// The reader's place stays when a question arrives below it and when it
+    /// is answered from somewhere else.
+    #[gpui_kit::test]
+    fn a_question_does_not_move_the_reader(cx: &mut TestAppContext) {
+        let asked = Asked::new(cx);
+        asked.scroll(cx, -500.);
+        let reading = asked.top(cx);
+        asked.ask(cx);
+        assert!(asked.bounds(cx, "activity-bar").is_some(), "Input needed");
+        assert_eq!(asked.top(cx), reading);
+        let store = asked.pane.read_with(cx, |pane, _| pane.store.clone());
+        store.update(cx, |s, cx| s.retire_requests_for_test("test-agent", cx));
+        asked.draw(cx);
+        assert_eq!(asked.top(cx), reading);
     }
 
     // ── Delegate pill and the child session (delegation-slots-per-session 4.3) ──

@@ -8,6 +8,10 @@ pub struct Transcript {
     pub(super) sigs: Vec<u64>,
     /// Item keys, to recognise older history prepended above the current first item.
     keys: Vec<String>,
+    /// The pending requests, a row each after the items' rows, and the focus
+    /// of that row: the list keeps drawing a row with the keyboard in it, so
+    /// typing goes on while it is scrolled away.
+    pub(super) requests: Vec<(String, FocusHandle)>,
     session: String,
     pub(super) scroll_hooked: bool,
     /// Scroll positions of the fixed-height tool blocks, by block key. They
@@ -204,6 +208,7 @@ impl Transcript {
             items,
             sigs: vec![],
             keys: vec![],
+            requests: vec![],
             session: String::new(),
             scroll_hooked: false,
             block_scrolls: Rc::default(),
@@ -246,6 +251,7 @@ impl Transcript {
             self.md.clear();
             *self.items.borrow_mut() = specs.iter().map(&mut row).collect();
             self.list.reset(specs.len());
+            self.requests.clear();
             self.sigs = sigs;
             self.keys = keys;
             self.list.set_follow_mode(FollowMode::Tail);
@@ -295,10 +301,36 @@ impl Transcript {
         self.keys = keys;
     }
 
+    /// End the list with a row for each of the pending `requests`, after
+    /// [`Self::sync`]. New ones come last, so the rows that stay are not
+    /// touched and the reader's place in them is kept.
+    pub(super) fn sync_requests(&mut self, requests: &[String], cx: &mut App) {
+        let first = self.first_request();
+        for i in (0..self.requests.len()).rev() {
+            if !requests.contains(&self.requests[i].0) {
+                self.requests.remove(i);
+                self.list.splice(first + i..first + i + 1, 0);
+            }
+        }
+        for key in requests {
+            if !self.requests.iter().any(|(k, _)| k == key) {
+                let (end, focus) = (first + self.requests.len(), cx.focus_handle());
+                self.list.splice_focusable(end..end, [Some(focus.clone())]);
+                self.requests.push((key.clone(), focus));
+            }
+        }
+    }
+
+    /// The list row of the first pending request.
+    pub(super) fn first_request(&self) -> usize {
+        self.keys.len()
+    }
+
     /// Index, in the view's items, of the item at the top of the viewport.
     pub(crate) fn top_item(&self) -> usize {
         let row = self.list.logical_scroll_top().item_ix;
-        self.items.borrow().get(row).map_or(0, |r| r.ix)
+        let items = self.items.borrow();
+        items.get(row).or(items.last()).map_or(0, |r| r.ix)
     }
 
     /// The first list row of the item `key`.

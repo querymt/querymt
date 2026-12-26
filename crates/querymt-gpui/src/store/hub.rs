@@ -310,6 +310,10 @@ impl AgentsStore {
             OpenSessionEvent::ModeChanged { mode, before } => {
                 self.follow_mode(session, mode, before, cx)
             }
+            OpenSessionEvent::Undelivered { text, attachments } => {
+                let (text, attachments) = (text.clone(), attachments.clone());
+                self.edit_draft(&key, |draft| draft.put_back(text, attachments), cx);
+            }
             OpenSessionEvent::Cancelled => self.cancel_session_requests(&key, cx),
         }
         cx.notify();
@@ -365,7 +369,7 @@ impl AgentsStore {
         delivery: Delivery,
         cx: &mut Context<Self>,
     ) {
-        let image_mode = self.prefs.image_send_mode;
+        let image_mode = self.prefs.sending.image_send_mode;
         session.update(cx, |o, cx| {
             o.send(text, attachments, delivery, image_mode, cx)
         });

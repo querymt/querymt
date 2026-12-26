@@ -42,6 +42,23 @@ When two surfaces show the same session, the app SHALL hold it open once: the se
 - **WHEN** a surface opens a session that another surface already shows
 - **THEN** no second load request is sent and both surfaces show the same transcript
 
+### Requirement: One draft per session
+Text typed and files attached in a session's composer SHALL stay with that session until they are sent: showing another session SHALL show that session's own draft, or an empty composer, and returning SHALL bring the draft back. Every surface that shows the session SHALL show the same draft. Drafts SHALL be kept while the app runs, and dropped when their session is deleted. A new session SHALL start with an empty composer. A message that could not be delivered SHALL go back to the draft of its session.
+
+#### Scenario: Looking into another session before sending
+- **GIVEN** a text and a picture in the composer of session A
+- **WHEN** the user shows session B, and then session A again
+- **THEN** session B's composer does not have them, and session A's has both
+
+#### Scenario: Sending in one session
+- **GIVEN** sessions A and B both have a draft
+- **WHEN** the user sends the draft of session A
+- **THEN** session B still has its draft
+
+#### Scenario: A queued message is refused
+- **WHEN** the agent refuses a steered or queued message
+- **THEN** its text and files are in the session's composer again, before what was typed since
+
 ### Requirement: Open session lifetime
 A session SHALL stay open while at least one surface shows it or keeps it to return to (a dismissed quick panel keeps its session until it releases it), and SHALL be closed when no surface holds it any more. A run started from a surface SHALL continue on the agent after the surface stops showing it, and its permission and input requests SHALL stay in the Inbox.
 

@@ -674,6 +674,7 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
         sidebar: Default::default(),
         early_commands: Default::default(),
         quotes: Default::default(),
+        drafts: Default::default(),
         #[cfg(not(target_family = "wasm"))]
         updates: Default::default(),
         #[cfg(not(target_family = "wasm"))]
@@ -847,7 +848,7 @@ impl AgentsStore {
                 .get(agent_id)
                 .is_some_and(|rt| rt.supports_method("querymt/profiles"))
         });
-        let image_mode = self.prefs.image_send_mode;
+        let image_mode = self.prefs.sending.image_send_mode;
         let reasoning = reasoning.unwrap_or_else(|| self.prefs.reasoning().to_string());
         self.set_cwd(cwd.clone());
         cx.notify();
@@ -1006,6 +1007,10 @@ impl AgentsStore {
                         );
                     }
                     s.schedule_sessions_refresh(&agent_id, Duration::from_millis(1500), cx);
+                    // A new session is not loaded: read here what a load reads.
+                    let key = SessionKey::new(&agent_id, &session_id);
+                    s.refresh_delegates(&key, cx);
+                    s.request_tools(&key, cx).detach();
                 });
                 Ok(session)
             }

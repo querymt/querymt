@@ -9345,9 +9345,10 @@ mod session_update_tests {
         assert_eq!(used, [12_000]);
     }
 
-    /// Scenario "Repeated announcement keeps the measurement": a run announces
-    /// the window its provider reports, and the next run announces the same
-    /// window again. The session's last measurement survives it on every path.
+    /// Scenario "Repeated announcement keeps the measurement": the journal
+    /// holds the window its provider reported, and the same window again (an
+    /// older journal, or an older peer; a current run stores no repeat). The
+    /// session's last measurement survives it on every path.
     #[test]
     fn repeated_window_announcement_keeps_the_measurement() {
         // Session start announces no limit (a local model has no catalog

@@ -322,14 +322,19 @@ While a conversation is shown, the panel SHALL show the session's model and reas
 - **THEN** the header shows the model only
 
 ### Requirement: Requests in the panel
-The panel SHALL show the pending permission and input requests of the session it shows, above its composer, and let the user answer them there.
+The panel SHALL show the pending permission and input requests of the session it shows, and let the user answer them there. As in the main window, a request SHALL be the end of the conversation, at its full height, and scroll with it: the conversation follows to a new request only when it is at its end, and what the user has entered SHALL stay while the request is scrolled out of view. While a request is pending, the activity bar above the composer SHALL say that input is needed, and a click on it SHALL show the request.
+
+#### Scenario: Reading what came before a question
+- **GIVEN** a question with an answer half typed
+- **WHEN** the user scrolls up to the text before it and back down
+- **THEN** nothing covered that text, and the answer is as it was
 
 #### Scenario: Permission while the panel is open
 - **WHEN** the session in the panel asks for a permission
 - **THEN** the request appears in the panel and can be allowed or denied without opening the main window
 
 ### Requirement: Open in the main window
-The panel SHALL offer to open its session in the main window (also with Cmd+Enter on macOS, Ctrl+Enter elsewhere). Doing so SHALL show the session in the main window without reloading it, bring the main window to the front (reopening it if it was closed), and close the panel.
+The panel SHALL offer to open its session in the main window (also with Cmd+Enter on macOS, Ctrl+Enter elsewhere). Doing so SHALL show the session with its draft in the main window without reloading it, bring the main window to the front (reopening it if it was closed), and close the panel.
 
 #### Scenario: Continue in the main window
 - **GIVEN** a quick chat with two turns is shown in the panel

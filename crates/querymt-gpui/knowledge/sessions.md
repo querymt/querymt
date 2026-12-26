@@ -70,7 +70,7 @@ GPUI panics on re-entrant entity updates, so:
 - An `OpenSession` never reads or updates `AgentsStore`. It talks to the agent through its
   `Link`, and anything the store must do afterwards leaves as an `OpenSessionEvent`
   (`TurnFinished`, `Loaded { skipped_mcp, title }`, `Cancelled`, `Idle`, `McpLeftOut`,
-  `ModeChanged { mode, before }`), delivered after the update ends and handled in
+  `ModeChanged { mode, before }`, `Undelivered { text, attachments }`), delivered after the update ends and handled in
   `AgentsStore::on_session_event`.
 - That is also why the session carries an `McpSnapshot` instead of reading the saved servers:
   the store keeps it current. `Idle` is emitted by `note_run_state` when `view.running()`
@@ -213,7 +213,10 @@ GPUI panics on re-entrant entity updates, so:
   `turn_control` error of kind `no_active_run` or `run_mismatch`; only after a `closing`
   observation and only for those two kinds (`run_ended_before_steer`), `send` submits it once
   more as a queued input (same content and `client_input_id`, no `expected_run_id`). Any
-  other failure, and a failure without the agent's structured error, fails the input.
+  other failure, and a failure without the agent's structured error, fails the input: its
+  row goes and its text and files leave as `OpenSessionEvent::Undelivered`, which the store
+  puts back into the session's draft. The task holds the session open until the answer, so
+  this also works after the user went to another session.
 - Remove (`discard_queued`, `_querymt/session/discardQueuedInput`) applies to a queued input,
   and to steering the run accepted when the agent advertises `features.steering_discard`
   (`SessionCaps::steering_discard`, `can_withdraw_steering`). Only an answer of `discarded`

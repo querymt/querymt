@@ -372,6 +372,15 @@ impl querymt_agent_kernel::session::projection::EventJournal for TerminalReadGat
             None => self.inner.load_delegation_terminals(session, ids).await,
         }
     }
+    async fn append_selection(
+        &self,
+        event: &querymt_agent_kernel::session::projection::NewDurableEvent,
+        repeat: querymt_agent_core::session::projection::SelectionRepeat,
+    ) -> querymt_agent_kernel::session::error::SessionResult<
+        Option<querymt_agent_core::events::DurableEvent>,
+    > {
+        self.inner.append_selection(event, repeat).await
+    }
     async fn max_session_seq(
         &self,
         session: &str,

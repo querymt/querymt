@@ -145,11 +145,19 @@ WHEN the user changes the attached servers while the open session runs a turn, T
 - **THEN** no `session/resume` is sent after the turn, because the selection equals the applied one
 
 ### Requirement: Attached servers are shown with their state
-The composer SHALL show each server attached to the open session as a chip with its name, a remove control and its state: pending, connecting, connected with its tool count, skipped with the agent's reason, disconnected, or secrets unavailable. The state of an applied server SHALL be the one the agent reports for the session. A skipped or disconnected chip SHALL offer a retry that sends the session's list again.
+The composer SHALL show each server attached to the open session as a chip with its name, a remove control and its state: pending, connecting, connected with its tool count, skipped with the agent's reason, disconnected, or secrets unavailable. The state of an applied server SHALL be the one the agent reports for the session. The app SHALL ask the agent for it when a session is opened, also while a change waits, and once after a new session was started. A skipped or disconnected chip SHALL offer a retry that sends the session's list again.
 
 #### Scenario: Connected server chip
 - **WHEN** a resume attaching `docs` succeeds and the agent reports `docs` connected with 4 tools
 - **THEN** the `docs` chip shows it is connected with 4 tools
+
+#### Scenario: Session started with a server
+- **WHEN** the user starts a session with `docs` checked on the start page
+- **THEN** the `docs` chip shows the state the agent reports while the first turn runs
+
+#### Scenario: Session opened again while a change waits
+- **WHEN** a change of the session's servers waits, and the user goes to another session and back
+- **THEN** the chips of the applied servers show the state the agent reports, and the waiting change stands
 
 #### Scenario: Skipped server chip
 - **WHEN** a resume attaching `docs` succeeds and the agent reports `docs` skipped because it failed to connect
