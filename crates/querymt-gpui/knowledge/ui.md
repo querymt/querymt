@@ -183,7 +183,7 @@ never take `Context`):
 
 | Group (`SessionPane` field) | Owns | Logic on the group |
 |---|---|---|
-| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`), the comment inputs of the pending quotes shown (`quote_comments`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
+| `ComposerState` (`composer`) | the prompt input, its resting and maximum lines (`set_composer_bar`), attachments and their error, the options popover, the slash list cursor, scroll and dismissal, why a command was not sent (`blocked`), the connector sign-in input (`oauth_code`), the comment inputs of the pending quotes shown (`quote_comments`), which draft it shows (`shown_draft`) and the one of the chat not started yet (`next_chat`) | `on_edit`: an edit resets the slash cursor, dismissal and `blocked` |
 | `ChromeState` (`chrome`) | the details panel, actions menu, plan, waiting list and quotes list flags, the usage ring's totals, pin and hover | `close_popover` (quotes list, waiting list, details, menu, first open one), `close_all` (details and menu) |
 | `ItemsState` (`items`) | expanded rows (`expanded`), the copied marker, the find bar, the turn changes panel, the edit card viewers (`diff_cards`) | `retain_for_session`: the viewers belong to one session |
 
@@ -316,6 +316,36 @@ send when idle) and leaves the selection as it is: `keys::AlternateSend` is boun
 `secondary` match the setting (`SendShortcut::is_exactly`), and not while the slash list is
 open. Settings → Keybindings, the main part's tooltip and the menu's hint read the same
 `SendShortcut::keys`, `newline_keys` and `alternate_keys`.
+
+## Drafts
+
+A draft (text and attachments) belongs to a session, like its quotes: `AgentsStore` keeps it in
+memory per `SessionKey` (`store/drafts.rs`: `draft`, `edit_draft`; dropped by `forget_draft`
+when the session is deleted), so it outlives the pane and every window shows the same one.
+The composer's input and `ComposerState::attachments` show it, and write through:
+
+- `sync_draft` (`session_view/drafts.rs`) runs at the top of the pane's render and of a send.
+  It compares `ComposerState::shown_draft` (session and `Draft::edit`) with the store and,
+  when they differ, puts the session's draft in: the pane shows another session, another
+  window changed the draft, or a message came back. It compares edits, not texts, because
+  text an input method is still composing emits no `Change`. `set_value` clears the undo
+  history, so undo never reaches another session's text; the cursor goes to the end without
+  taking the focus.
+- Every change goes to the store: `keep_text` on the input's `Change` and after a
+  programmatic `set_value`, `clear_draft` on a send. `AttachmentHost::edit_attachments` changes
+  the files of a named draft in the store, never from the composer's copy, which another
+  window may have outdated.
+- A file chooser and the reading of files end later: they carry the session of the draft that
+  asked (`AttachmentHost::shown_draft`, `None` for the chat not started yet) and hold the
+  composer until then, since the quick panel closes when the chooser takes the focus. Files
+  for a session deleted meanwhile are dropped (`AgentsStore::draft_deleted`).
+- The quick panel's chat that has not started yet has no session: its draft is the pane's
+  (`ComposerState::next_chat` while a session is shown) and, between panel windows, the text
+  in `QuickState::draft`. `show_started` empties it once the chat started.
+- `OpenSessionEvent::Undelivered` (a steer or queue the agent refused, or no connection) puts
+  the message back with `Draft::put_back`, before what was typed since. A failed prompt has
+  its own card with Retry instead. A failed launch gives the start page its text and files
+  back (`QmtApp::return_to_start`).
 
 ## Quoting messages
 
@@ -1110,6 +1140,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_view/chrome.rs` | The title-bar chrome (`session_chrome`: title group with the machine of a remote session, details panel with its peer ID (`remote_machine`), actions menu, plan; the delegates button and the model button are findable by id, `open-delegates` and `s-model`), the MCP and reconnect notices, run labels. |
 | `../src/ui/session_view/composer.rs` | The composer and its options panel, sending, the split send button and its delivery keys, the usage ring; the Options button's wrapper has the test-only id `composer-options-wrap`. |
 | `../src/ui/session_view/body.rs` | `render_session`: the page, its dock (activity bar, waiting messages with Copy for queued and accepted text, Remove for queued ones and, when the agent withdraws steering, for accepted steering, the pending quotes, scroll-to-latest) and the floating bottom area. |
+| `../src/ui/session_view/drafts.rs` | The composer shows and keeps the draft of its session (`sync_draft`, `keep_draft`, `clear_draft`), and the draft of the chat not started yet. |
+| `../src/store/drafts.rs` | `Draft` (text, attachments) per session in `AgentsStore`. |
 | `../src/ui/session_view/quotes.rs` | Quoting into the pane (`SessionPane::quote`), the dock's quote count and the pending-quotes list with each quote's comment input. |
 | `../src/store/quotes.rs` | Pending quotes per session in `AgentsStore`. |
 | `../src/session/quotes.rs` | `PendingQuote` and `compose_prompt`, the text a prompt with quotes is sent as. |

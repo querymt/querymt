@@ -34,6 +34,9 @@ use gpui_kit::*;
 mod body;
 mod chrome;
 mod composer;
+#[cfg(test)]
+mod draft_tests;
+mod drafts;
 mod items;
 mod quotes;
 #[cfg(test)]
@@ -238,6 +241,7 @@ impl SessionPane {
 
 impl Render for SessionPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_draft(window, cx);
         self.render_session(window, cx)
     }
 }

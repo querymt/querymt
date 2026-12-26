@@ -753,10 +753,6 @@ fn every_window_kind_refused(cx: &mut TestAppContext) {
     assert_eq!(cx.windows().len(), 1, "no panel window was left behind");
     assert!(rig.host.read_with(cx, |h, _| h.opening_panel.is_none()));
     assert!(state_has_session(cx, &rig), "the session is kept");
-    assert_eq!(
-        rig.host.read_with(cx, |h, _| h.state().draft.clone()),
-        "half typed"
-    );
 
     let (_, panel) = rig.open_panel(cx);
     assert_eq!(draft(cx, &panel), "half typed");
@@ -5514,4 +5510,51 @@ fn a_read_image_opened_in_the_panel_gets_its_original_in_main(cx: &mut TestAppCo
             .map(|s| (s.loading, s.pending_for_test().is_some()))
     });
     assert_eq!(shown, Some((false, false)), "the original shows in main");
+}
+
+// ---- drafts -----------------------------------------------------------------
+
+/// The panel keeps a draft for each session and one for the next quick chat;
+/// a session opened in the main window brings its draft along.
+#[gpui_kit::test]
+fn a_draft_stays_with_its_session_and_goes_to_the_main_window(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (a, b) = (
+        summary("a", "Session A", "idle", "2"),
+        summary("b", "Session B", "idle", "1"),
+    );
+    rig.summaries(cx, vec![a.clone(), b.clone()]);
+    let (window, panel) = rig.open_panel(cx);
+    let render = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    type_draft(cx, window, &panel, "next chat");
+    pick(cx, window, &panel, &a);
+    render(cx);
+    assert_eq!(draft(cx, &panel), "");
+    type_draft(cx, window, &panel, "for a");
+    pick(cx, window, &panel, &b);
+    render(cx);
+    assert_eq!(draft(cx, &panel), "");
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| p.new_chat(window, cx))
+    })
+    .unwrap();
+    render(cx);
+    assert_eq!(draft(cx, &panel), "next chat");
+    pick(cx, window, &panel, &a);
+    render(cx);
+    assert_eq!(draft(cx, &panel), "for a");
+
+    cx.update(|cx| panel.update(cx, |p, cx| p.open_in_main(None, cx)));
+    cx.run_until_parked();
+    assert!(closed(cx, &rig));
+    cx.update_window(rig.main, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    let in_main = rig.app.read_with(cx, |app, cx| app.main_draft_for_test(cx));
+    assert_eq!(in_main, "for a");
+    let (_, panel) = rig.open_panel(cx);
+    assert_eq!(draft(cx, &panel), "next chat");
 }

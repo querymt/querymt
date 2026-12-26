@@ -91,7 +91,8 @@ pub(crate) struct QuickState {
     /// The conversation the panel showed. The strong handle keeps it open
     /// while no window shows it.
     pub(crate) session: Option<Entity<OpenSession>>,
-    /// Unsent text of the composer.
+    /// Text written for the next quick chat (a session's draft is in the
+    /// store).
     pub(crate) draft: String,
     /// Model, folder and reasoning effort picked for the next quick chat.
     pub(crate) picks: Picks,
@@ -100,7 +101,8 @@ pub(crate) struct QuickState {
 }
 
 impl QuickState {
-    /// The panel closed at `now` showing `session` with `draft` in its composer.
+    /// The panel closed at `now` showing `session`, with `draft` written for
+    /// the next quick chat.
     pub(crate) fn hide(
         &mut self,
         session: Option<Entity<OpenSession>>,
@@ -198,7 +200,7 @@ impl HandoffFrom {
         Self {
             panel: view.entity_id(),
             session: kept.session.map(|s| s.entity_id()),
-            draft: kept.draft,
+            draft: view.read(cx).typed(cx),
         }
     }
 
@@ -208,7 +210,7 @@ impl HandoffFrom {
             return false;
         }
         let kept = view.read(cx).kept(cx);
-        kept.session.map(|s| s.entity_id()) == self.session && kept.draft == self.draft
+        kept.session.map(|s| s.entity_id()) == self.session && view.read(cx).typed(cx) == self.draft
     }
 }
 

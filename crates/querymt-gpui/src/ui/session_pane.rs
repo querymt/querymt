@@ -23,6 +23,7 @@ use super::turn_diff::TurnDiff;
 use super::{Page, QmtApp, kit};
 use crate::session::SessionView;
 use crate::session::open::{OpenSession, ReconnectOrigin, SessionKey, SessionRef};
+use crate::store::drafts::Draft;
 use crate::store::worktree::WorktreeAction;
 use crate::store::{AgentsStore, Attachment, StoreEvent};
 use crate::theme::Palette;
@@ -90,6 +91,11 @@ pub(super) struct ComposerState {
     /// Composer text at which Esc closed the slash command list; the list
     /// stays closed until the text changes.
     pub(super) slash_dismissed: Option<String>,
+    /// The draft the input and the attachments show: its session (`None`:
+    /// the chat not started yet) and its edit (see `session_view/drafts.rs`).
+    pub(super) shown_draft: (Option<SessionKey>, u64),
+    /// The draft of the chat not started yet, while a session is shown.
+    pub(super) next_chat: Draft,
     /// Comment inputs of the pending quotes shown, by quote id.
     pub(super) quote_comments: HashMap<u64, super::session_view::QuoteComment>,
     pub(super) slash_scroll: ScrollHandle,
@@ -128,6 +134,8 @@ impl ComposerState {
             oauth_code,
             slash_cursor: 0,
             slash_dismissed: None,
+            shown_draft: (None, 0),
+            next_chat: Draft::default(),
             quote_comments: HashMap::new(),
             slash_scroll: ScrollHandle::new(),
             blocked: None,
@@ -281,6 +289,7 @@ impl SessionPane {
                 |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
                         this.composer.on_edit();
+                        this.keep_text(cx);
                         cx.notify();
                     }
                 },
@@ -343,14 +352,13 @@ impl SessionPane {
         &self.composer.prompt
     }
 
-    /// The files attached to the draft, which the caller now owns.
+    /// The files attached to the draft.
     #[cfg_attr(
         target_family = "wasm",
         allow(dead_code, reason = "used by the desktop-only quick panel")
     )]
-    pub(crate) fn take_attachments(&mut self) -> Vec<Attachment> {
-        self.composer.attach_error = None;
-        std::mem::take(&mut self.composer.attachments)
+    pub(crate) fn attached(&self) -> Vec<Attachment> {
+        self.composer.attachments.clone()
     }
 
     /// Text in the composer.
@@ -368,10 +376,12 @@ impl SessionPane {
         allow(dead_code, reason = "used by the desktop-only quick panel")
     )]
     pub(crate) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_draft(window, cx);
         let text = SharedString::from(text.to_owned());
         self.composer
             .prompt
             .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.keep_text(cx);
     }
 
     /// Height of the transcript's viewport and how much taller than it the
@@ -907,8 +917,35 @@ impl AttachmentHost for SessionPane {
         &self.composer.attachments
     }
 
-    fn attachments_mut(&mut self) -> &mut Vec<Attachment> {
-        &mut self.composer.attachments
+    fn shown_draft(&self) -> Option<SessionKey> {
+        self.composer.shown_draft.0.clone()
+    }
+
+    fn edit_attachments(
+        &mut self,
+        session: Option<&SessionKey>,
+        edit: impl FnOnce(&mut Vec<Attachment>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = session else {
+            return edit(match self.composer.shown_draft {
+                (None, _) => &mut self.composer.attachments,
+                _ => &mut self.composer.next_chat.attachments,
+            });
+        };
+        let store = self.store.clone();
+        if store.read(cx).draft_deleted(key) {
+            return;
+        }
+        let before = store.read(cx).draft(key).map_or(0, |draft| draft.edit);
+        let change = |draft: &mut Draft| edit(&mut draft.attachments);
+        let now = store.update(cx, |s, cx| s.edit_draft(key, change, cx));
+        // A draft that changed elsewhere since is left to `sync_draft`.
+        if self.composer.shown_draft == (Some(key.clone()), before) {
+            self.composer.shown_draft.1 = now;
+            let files = store.read(cx).draft(key).map(|d| d.attachments.clone());
+            self.composer.attachments = files.unwrap_or_default();
+        }
     }
 
     fn set_attach_error(&mut self, error: Option<String>) {
@@ -946,6 +983,12 @@ impl QmtApp {
         cx: &App,
     ) -> Option<Entity<crate::session::open::OpenSession>> {
         self.pane.read(cx).session().cloned()
+    }
+
+    /// The text in the main window's composer.
+    #[cfg(test)]
+    pub(crate) fn main_draft_for_test(&self, cx: &App) -> String {
+        self.pane.read(cx).draft(cx)
     }
 
     /// Key of the session the main window shows.

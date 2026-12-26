@@ -329,7 +329,7 @@ The panel SHALL show the pending permission and input requests of the session it
 - **THEN** the request appears in the panel and can be allowed or denied without opening the main window
 
 ### Requirement: Open in the main window
-The panel SHALL offer to open its session in the main window (also with Cmd+Enter on macOS, Ctrl+Enter elsewhere). Doing so SHALL show the session in the main window without reloading it, bring the main window to the front (reopening it if it was closed), and close the panel.
+The panel SHALL offer to open its session in the main window (also with Cmd+Enter on macOS, Ctrl+Enter elsewhere). Doing so SHALL show the session with its draft in the main window without reloading it, bring the main window to the front (reopening it if it was closed), and close the panel.
 
 #### Scenario: Continue in the main window
 - **GIVEN** a quick chat with two turns is shown in the panel
