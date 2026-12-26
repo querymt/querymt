@@ -1,7 +1,9 @@
 //! Delegate routing dialog (desktop `DelegateModelDialog`): the delegates of
 //! the open session's profile with the model each uses the next time it
 //! starts, then, for one delegate, the model picker's rows, its reasoning
-//! effort and "Use profile default". Opened from Session options.
+//! effort and "Use profile default". Opened from Session options, and from the
+//! New Session page's Options for the session it starts next; there the model
+//! picker's own dialog chooses for one delegate.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
@@ -10,7 +12,7 @@ use gpui_kit::*;
 
 use super::agents::modal_scrim;
 use super::kit::ButtonExt as _;
-use super::{QmtApp, kit};
+use super::{Page, QmtApp, kit};
 use crate::session::open::SessionKey;
 use crate::store::Model;
 use crate::store::delegates::{
@@ -33,6 +35,7 @@ impl QmtApp {
     pub(super) fn open_delegate_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pane
             .update(cx, |pane, _| pane.composer.options_open = false);
+        self.start.options_open = false;
         self.delegates = DelegateDialog {
             open: true,
             picking: None,
@@ -43,13 +46,111 @@ impl QmtApp {
         cx.notify();
     }
 
-    /// The session the delegate dialog works on: the one in the main window.
-    fn session_key(&self, cx: &App) -> Option<SessionKey> {
+    /// The session the delegate dialog works on: the one in the main window,
+    /// or on the New Session page the next one.
+    pub(super) fn delegates_key(&self, cx: &App) -> Option<SessionKey> {
+        if self.page == Page::Start {
+            let store = self.store.read(cx);
+            return store.launch_delegates_key(&store.primary_agent()?);
+        }
         self.main_key(cx)
     }
 
+    /// The keyboard after a delegate of the next session was chosen for, or
+    /// their list was closed: Escape closes the list, else the prompt has it.
+    pub(super) fn refocus_delegates(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.delegates.open {
+            self.app_focus.focus(window, cx);
+        } else if self.page == Page::Start {
+            self.restore_focus(window, cx);
+        }
+    }
+
+    /// Under the profile in the New Session page's Options: what its
+    /// delegates run on, and the way to their list. Nothing without delegates.
+    pub(super) fn launch_delegates_line(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let key = self.delegates_key(cx)?;
+        let store = self.store.read(cx);
+        let rows = &store.delegate_state(&key)?.routes.as_ref()?.assignments;
+        let n = rows.len();
+        let chosen: Vec<&Assignment> = rows.iter().filter(|a| a.chosen()).collect();
+        let text = match (n, chosen.as_slice()) {
+            (0, _) => return None,
+            (1, []) => "1 delegate, profile default".to_string(),
+            (_, []) => format!("{n} delegates, profile default"),
+            (_, [a]) => match &a.route {
+                None => format!(
+                    "{}: effort {}",
+                    a.name,
+                    reasoning_text(a.reasoning.as_deref(), None)
+                ),
+                route => {
+                    let models = store.models(key.agent.as_str());
+                    format!("{}: {}", a.name, route_label(route.as_ref(), models))
+                }
+            },
+            (_, some) => format!("{} of {n} delegates with an override", some.len()),
+        };
+        Some(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .debug_selector(|| "delegates-line".into())
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(text),
+                )
+                .child(
+                    kit::flat_btn("open-delegates", true, true, p)
+                        .debug_selector(|| "open-delegates".into())
+                        .child(kit::icon(IconName::Waypoints, 14., p.text))
+                        .child(format!("Configure · {n}"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.open_delegate_dialog(window, cx)
+                            }),
+                        ),
+                ),
+        )
+    }
+
+    /// Choose another model for what the last start was refused.
+    pub(super) fn repick_refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let refused = self
+            .start
+            .refused
+            .as_ref()
+            .map(|r| &r.refusal.delegates[..]);
+        let one = match refused {
+            Some([one]) => Some(one.agent_id.clone()),
+            _ => None,
+        };
+        self.open_delegate_dialog(window, cx);
+        if let Some(one) = one {
+            self.delegates.open = false;
+            self.pick_delegate(Some(one), window, cx);
+        }
+    }
+
+    /// Use the profile's default for what the last start was refused.
+    pub(super) fn reset_refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let refused = self.start.refused.as_ref();
+        let refused = refused.map_or(Vec::new(), |r| r.refusal.delegates.clone());
+        for delegate in refused {
+            let change = RouteChange {
+                route: None,
+                reasoning: Some(None),
+            };
+            self.route_delegate(&delegate.agent_id, change, cx);
+        }
+        self.restore_focus(window, cx);
+    }
+
     fn refresh_delegate_routes(&mut self, cx: &mut Context<Self>) {
-        let Some(skey) = self.session_key(cx) else {
+        let Some(skey) = self.delegates_key(cx) else {
             return;
         };
         self.store
@@ -57,7 +158,7 @@ impl QmtApp {
     }
 
     fn route_delegate(&mut self, delegate: &str, change: RouteChange, cx: &mut Context<Self>) {
-        let Some(skey) = self.session_key(cx) else {
+        let Some(skey) = self.delegates_key(cx) else {
             return;
         };
         self.store.update(cx, |s, cx| {
@@ -65,7 +166,7 @@ impl QmtApp {
         });
     }
 
-    fn pick_delegate(
+    pub(super) fn pick_delegate(
         &mut self,
         agent: Option<String>,
         window: &mut Window,
@@ -79,16 +180,29 @@ impl QmtApp {
                 picker.focus_query(window, cx);
             }
         });
+        if picking && self.page == Page::Start {
+            self.open_model_picker(window, cx);
+            // It stays closed when the agent has gone meanwhile.
+            if !self.model_picker.read(cx).is_open() {
+                self.delegates.picking = None;
+            }
+        }
         cx.notify();
     }
 
     /// Escape: back to the list from a delegate, then close. A save in
     /// flight keeps the dialog where it is.
-    pub(super) fn close_delegate_dialog(&mut self, cx: &App) -> bool {
-        if !self.delegates.open {
+    pub(super) fn close_delegate_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // The model picker lies over the list and closes itself.
+        let covered = self.page == Page::Start && self.delegates.picking.is_some();
+        if !self.delegates.open || covered {
             return false;
         }
-        let busy = self.session_key(cx).is_some_and(|skey| {
+        let busy = self.delegates_key(cx).is_some_and(|skey| {
             self.store
                 .read(cx)
                 .delegate_state(&skey)
@@ -96,6 +210,7 @@ impl QmtApp {
         });
         if !busy && self.delegates.picking.take().is_none() {
             self.delegates.open = false;
+            self.refocus_delegates(window, cx);
         }
         true
     }
@@ -103,7 +218,7 @@ impl QmtApp {
     /// The model the picker shows as chosen while a delegate is open.
     pub(super) fn delegate_selected_key(&self, cx: &App) -> Option<Option<String>> {
         let agent = self.delegates.picking.as_ref()?;
-        let skey = self.session_key(cx)?;
+        let skey = self.delegates_key(cx)?;
         let routes = self.store.read(cx).delegate_state(&skey)?.routes.as_ref()?;
         Some(
             routes
@@ -121,7 +236,7 @@ impl QmtApp {
             return false;
         };
         let store = self.store.read(cx);
-        let Some(owner) = self.main_key(cx).map(|k| k.agent.to_string()) else {
+        let Some(owner) = self.delegates_key(cx).map(|k| k.agent.to_string()) else {
             return true;
         };
         let Some(model) = find_model(store.models(&owner), key) else {
@@ -139,7 +254,7 @@ impl QmtApp {
     pub(super) fn delegate_recent_models(&self, cx: &App) -> Option<Vec<crate::store::Model>> {
         let agent = self.delegates.picking.as_ref()?;
         let store = self.store.read(cx);
-        let skey = self.main_key(cx)?;
+        let skey = self.delegates_key(cx)?;
         let owner = skey.agent.to_string();
         let profile = store
             .delegate_state(&skey)?
@@ -161,12 +276,14 @@ impl QmtApp {
         radii: Corners<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.delegates.open {
+        let next = self.page == Page::Start;
+        // One delegate of the next session: the model picker's dialog.
+        if !self.delegates.open || (next && self.delegates.picking.is_some()) {
             return None;
         }
         let p = *palette(cx);
         let store = self.store.read(cx);
-        let skey = self.main_key(cx)?;
+        let skey = self.delegates_key(cx)?;
         let owner = skey.agent.to_string();
         let state = store.delegate_state(&skey).cloned().unwrap_or_default();
         let routes = state.routes.clone();
@@ -175,7 +292,8 @@ impl QmtApp {
             .main_view(cx)
             .and_then(|v| v.reasoning_option())
             .map(|r| r.current_label())
-            .filter(|l| !l.is_empty());
+            .filter(|l| !l.is_empty() && !next)
+            .or_else(|| next.then(|| launch_effort(store)));
 
         let picking = self.delegates.picking.clone().and_then(|agent| {
             let routes = routes.as_ref()?;
@@ -358,6 +476,7 @@ impl QmtApp {
                                     this.pick_delegate(None, window, cx);
                                 } else {
                                     this.delegates.open = false;
+                                    this.refocus_delegates(window, cx);
                                     cx.notify();
                                 }
                             },
@@ -385,6 +504,7 @@ impl QmtApp {
                         this.pick_delegate(None, window, cx);
                     } else {
                         this.delegates.open = false;
+                        this.refocus_delegates(window, cx);
                         cx.notify();
                     }
                 }))
@@ -416,6 +536,7 @@ impl QmtApp {
             inherited,
             models: &models,
             busy: state.pending.is_some() || state.loading,
+            next: self.page == Page::Start,
         };
         let out = v_flex()
             .gap_3()
@@ -469,7 +590,7 @@ impl QmtApp {
                 kit::flat_btn("delegate-conflict-ok", true, true, p)
                     .child("Dismiss")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(skey) = this.session_key(cx) {
+                        if let Some(skey) = this.delegates_key(cx) {
                             this.store
                                 .update(cx, |s, cx| s.dismiss_delegate_conflict(&skey, cx))
                         }
@@ -512,7 +633,8 @@ impl QmtApp {
         )
     }
 
-    /// Saved with the session (and its revision), or for this run only; and the refresh button.
+    /// Saved with the session (and its revision), for this run only, or for
+    /// the session started next; and the refresh button.
     fn delegate_persistence(
         routes: &Routes,
         rcx: &RouteCtx<'_>,
@@ -529,7 +651,9 @@ impl QmtApp {
                     .text_xs()
                     .text_color(p.muted)
                     .child(kit::icon(
-                        if routes.durable {
+                        if rcx.next {
+                            IconName::Waypoints
+                        } else if routes.durable {
                             IconName::HardDrive
                         } else {
                             IconName::CloudOff
@@ -537,7 +661,9 @@ impl QmtApp {
                         13.,
                         p.muted,
                     ))
-                    .child(if routes.durable {
+                    .child(if rcx.next {
+                        "Only for the session you start now"
+                    } else if routes.durable {
                         "Saved with this session"
                     } else {
                         "For this run only"
@@ -837,7 +963,7 @@ impl QmtApp {
                                     if selected {
                                         return;
                                     }
-                                    let Some(skey) = this.session_key(cx) else {
+                                    let Some(skey) = this.delegates_key(cx) else {
                                         return;
                                     };
                                     let route = this
@@ -912,11 +1038,21 @@ struct RouteCtx<'a> {
     models: &'a [Model],
     /// A change or a read is in flight, so rows are not clickable.
     busy: bool,
+    /// The routes are for the session started next.
+    next: bool,
+}
+
+/// The effort the next session starts with, which its delegates inherit.
+pub(super) fn launch_effort(store: &crate::store::AgentsStore) -> String {
+    let now = store.prefs().reasoning();
+    let levels = &crate::store::prefs::LAUNCH_REASONING;
+    let label = levels.iter().find(|(v, ..)| *v == now);
+    label.map_or(now, |(_, label, _)| label).to_string()
 }
 
 /// The model the delegate runs with when it has no route: its profile's default, which is one
 /// of the owner's own node.
-fn default_model<'a>(a: &Assignment, models: &'a [Model]) -> Option<&'a Model> {
+pub(super) fn default_model<'a>(a: &Assignment, models: &'a [Model]) -> Option<&'a Model> {
     let id = a.default_model.as_deref()?;
     models.iter().find(|m| m.id == id && m.node_id.is_none())
 }
@@ -1041,13 +1177,15 @@ mod tests {
                     Some(Some("gone/m".to_string()))
                 );
                 // Escape goes back to the list, then closes.
-                assert!(app.close_delegate_dialog(cx));
+                assert!(app.close_delegate_dialog(window, cx));
                 assert!(app.delegates.open && app.delegates.picking.is_none());
                 app.pick_delegate(Some("old".into()), window, cx);
             });
             window.render_frame(cx);
             app.update(cx, |app, cx| {
-                assert!(app.close_delegate_dialog(cx) && app.close_delegate_dialog(cx));
+                assert!(
+                    app.close_delegate_dialog(window, cx) && app.close_delegate_dialog(window, cx)
+                );
                 assert!(!app.delegates.open);
             });
         })

@@ -505,6 +505,8 @@ pub(crate) struct McpServers {
     /// (agent id, session id) → attached ids whose secrets the last request
     /// of the session could not read. Not persisted.
     unavailable: HashMap<(String, String), Vec<(String, SecretError)>>,
+    /// See [`Self::edits`]. Not persisted.
+    edits: HashMap<String, u32>,
 }
 
 impl McpServers {
@@ -517,6 +519,7 @@ impl McpServers {
             attached,
             secrets: McpSecrets::default(),
             unavailable: HashMap::new(),
+            edits: HashMap::new(),
         }
     }
 
@@ -549,6 +552,11 @@ impl McpServers {
 
     pub(crate) fn attached_map(&self) -> &HashMap<String, HashMap<String, Vec<String>>> {
         &self.attached
+    }
+
+    /// How often saved server `id` was edited since the app started.
+    pub(super) fn edits(&self, id: &str) -> u32 {
+        self.edits.get(id).copied().unwrap_or_default()
     }
 
     pub(crate) fn secrets(&self) -> &McpSecrets {
@@ -872,6 +880,7 @@ impl AgentsStore {
                 store.save();
                 store.sync_mcp_snapshots(cx);
                 if edited {
+                    *store.mcp.edits.entry(id.clone()).or_default() += 1;
                     // Sessions that have it attached get the new settings.
                     store.resend_after_edit(&id, cx);
                 }

@@ -355,6 +355,34 @@ The composer's input and `ComposerState::attachments` show it, and write through
   its own card with Retry instead. A failed launch gives the start page its text and files
   back (`QmtApp::return_to_start`).
 
+## Delegates of the next session
+
+Options on the Start page (`render_options_panel`: a label beside its control, above it where
+both do not fit; the panel is `kit::hung(..).inside()` and moves into the window, narrower
+where that is less wide) has one line under Profile
+for the profile's delegates, `launch_delegates_line` in `delegates.rs`. It is left out where
+there is nothing to choose: a profile without delegates, a mesh target, an agent without the
+methods, and until the delegates were read. Its button opens the delegate dialog a session has,
+on `delegates_key`: the open session, or on the Start page the next one. There, choosing for a
+delegate opens the model picker's own dialog (`DelegateDialog::picking`), which has the
+delegate's effort and "Use profile default" instead of the launch's; Escape goes back from the
+picker to the list to the prompt.
+
+- The choices are the store's (`store/delegates.rs`, see [the agent connection](agent-connection.md)).
+  `start_session` takes them all, so what is chosen while a session starts is for the one after
+  it, and gives them back when the start fails, except where the user changed one since
+  (`DelegateState::changed`), if only back to the default. A recipe still downloading for a delegate goes
+  the same way: a start that succeeds forgets it, one picked during the start stays
+  (`PendingPick::starting`).
+- `LaunchError::Refused`: the session was created, but the agent refused a delegate's model or
+  effort, so nothing was sent. The window goes back to the Start page with the text, the files
+  and the choices, and `refusal_banner` says why while that agent is the one to start on and
+  that choice is still made. Its buttons only change the choice. The next start goes on with the
+  created session (`StartUi::refused`, `Prepared`) when folder, profile, workspace mode, servers
+  and connection are the same and no server was edited (`McpServers::edits`: the session keeps
+  the settings it was created with); otherwise it creates another and the empty one stays with
+  the agent.
+
 ## Quoting messages
 
 OpenSpec change `add-message-quotes`.
@@ -1149,7 +1177,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 - **Little room.** A larger interface leaves a window less room, as if it were smaller. The
   sidebar is then its rail (`SideUi::folded`, `MIN_PAGE_W`) and scrolls, a dialog larger
   than the window scrolls (`QmtApp::placed`), a menu moves inside the window and scrolls
-  (`kit::hung`, above the normal size only), the composer's toolbar and an agent's row wrap, the settings tabs go above
+  (`kit::hung`, above the normal size only, or at every size with `inside`), the composer's toolbar and an agent's row wrap, the settings tabs go above
   the page, and the turn changes take the whole page (`LEAST_CHAT_W`). The rows of a session's
   right-click menu scroll inside its frame (`render_side_menu`), the share-models dialog
   shortens its list only, the workspace suggestions go above the field when they do not fit
