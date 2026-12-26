@@ -191,16 +191,16 @@ impl ClaudeModel {
         }
     }
 
-    /// Tool changes inside the conversation (`tool_addition` and
-    /// `tool_removal` blocks) are accepted by Opus 4.8, 5 and 5.5, Sonnet 5.5,
-    /// Haiku 5.5, and the Fable 5 and Mythos 5 families. Sonnet 5, Haiku 4.5
-    /// and every older model reject them (Claude API docs, "Mid-conversation
-    /// system messages and tool changes", and the live endpoint).
+    /// The Claude API docs list mid-conversation tool changes for Opus 4.8,
+    /// 5, 5.5 and 5.6; Sonnet 5.5 and 5.6; Haiku 5.5; and the Fable 5 and
+    /// Mythos 5 families. Match exact Opus, Sonnet and Haiku versions: support
+    /// is not uniform across a model family (for example, Sonnet 5 rejects it).
     pub fn supports_tool_updates(&self) -> bool {
         let minor = self.minor.unwrap_or(0);
         match self.family {
-            Family::Opus => matches!((self.major, minor), (Some(4), 8) | (Some(5), 0 | 5)),
-            Family::Sonnet | Family::Haiku => (self.major, minor) == (Some(5), 5),
+            Family::Opus => matches!((self.major, minor), (Some(4), 8) | (Some(5), 0 | 5 | 6)),
+            Family::Sonnet => matches!((self.major, minor), (Some(5), 5 | 6)),
+            Family::Haiku => (self.major, minor) == (Some(5), 5),
             Family::Fable | Family::Mythos => self.major == Some(5),
             Family::Other => false,
         }
@@ -424,8 +424,10 @@ mod tests {
             ("claude-opus-4-8-20260301", true),
             ("claude-opus-5", true),
             ("claude-opus-5-5", true),
+            ("claude-opus-5-6", true),
             ("claude-sonnet-5-5", true),
             ("claude-sonnet-5-5-20260301", true),
+            ("claude-sonnet-5-6", true),
             ("claude-haiku-5-5", true),
             ("claude-fable-5", true),
             ("claude-fable-5-1", true),
