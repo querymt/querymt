@@ -36,7 +36,7 @@ Hooks already provide everything else a guard needs:
 
 ### D1. The arbiter is a read-only delegate, not a second reviewer pass
 
-The arbiter is configured `isolation = "shared"`, but the orchestrator always runs it with `handoff_from` the reviewed worktree. A handoff overrides the configured default, so the arbiter sees the code and the open ledger entries it rules on; neither exists in the orchestrator's checkout before the merge. It has read and search tools, plus `repo_knowledge_*` when repository knowledge is on. It uses the orchestrator's model (`claude-opus-5-5`, `reasoning_effort = "high"`). It reads:
+The arbiter is configured `isolation = "shared"`, but the orchestrator always runs it with `handoff_from` the reviewed worktree. A handoff overrides the configured default, so the arbiter sees the code and the open ledger entries it rules on; neither exists in the orchestrator's checkout before the merge. It has read and search tools, plus `repo_knowledge_*` when repository knowledge is on. It uses the orchestrator's model (`claude-opus-5-6`, `reasoning_effort = "high"`). It reads:
 
 - the change's `proposal.md`, `design.md`, specs and `tasks.md`;
 - the open ledger entries it is given;
