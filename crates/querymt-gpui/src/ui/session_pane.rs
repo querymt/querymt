@@ -1749,7 +1749,7 @@ mod tests {
 
             let top = asked.top(cx);
             gpui_kit::VisualTestContext::from_window(asked.window, cx).simulate_event(
-                gpui_kit::ScrollWheelEvent {
+                gpui_kit::ScrollEvent {
                     position: at,
                     delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(9.))),
                     ..Default::default()
