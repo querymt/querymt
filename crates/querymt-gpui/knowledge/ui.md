@@ -337,8 +337,13 @@ The composer's input and `ComposerState::attachments` show it, and write through
   history, so undo never reaches another session's text; the cursor goes to the end without
   taking the focus.
 - Every change goes to the store: `keep_text` on the input's `Change` and after a
-  programmatic `set_value`, `keep_draft` for attachments (`AttachmentHost::edit_attachments`),
-  `clear_draft` on a send.
+  programmatic `set_value`, `clear_draft` on a send. `AttachmentHost::edit_attachments` changes
+  the files of a named draft in the store, never from the composer's copy, which another
+  window may have outdated.
+- A file chooser and the reading of files end later: they carry the session of the draft that
+  asked (`AttachmentHost::shown_draft`, `None` for the chat not started yet) and hold the
+  composer until then, since the quick panel closes when the chooser takes the focus. Files
+  for a session deleted meanwhile are dropped (`AgentsStore::draft_deleted`).
 - The quick panel's chat that has not started yet has no session: its draft is the pane's
   (`ComposerState::next_chat` while a session is shown) and, between panel windows, the text
   in `QuickState::draft`. `show_started` empties it once the chat started.

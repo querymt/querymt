@@ -2,7 +2,7 @@
 //! (`quotes.rs`): in memory while the app runs, shared by every surface that
 //! shows the session, and dropped when the session is deleted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::Context;
 
@@ -23,11 +23,11 @@ impl Draft {
     /// A message that was not delivered comes back, before what was typed
     /// since.
     pub(crate) fn put_back(&mut self, text: String, attachments: Vec<Attachment>) {
-        self.text = match (text.is_empty(), self.text.is_empty()) {
-            (true, _) => return self.attachments.extend(attachments),
-            (_, true) => text,
-            _ => format!("{text}\n\n{}", self.text),
-        };
+        if self.text.is_empty() {
+            self.text = text;
+        } else if !text.is_empty() {
+            self.text = format!("{text}\n\n{}", self.text);
+        }
         self.attachments.splice(0..0, attachments);
     }
 }
@@ -36,6 +36,7 @@ impl Draft {
 #[derive(Default)]
 pub(crate) struct Drafts {
     by_session: HashMap<SessionKey, Draft>,
+    deleted: HashSet<SessionKey>,
     edits: u64,
 }
 
@@ -67,5 +68,12 @@ impl AgentsStore {
     /// The session was deleted: its draft goes with it.
     pub(super) fn forget_draft(&mut self, key: &SessionKey) {
         self.drafts.by_session.remove(key);
+        self.drafts.deleted.insert(key.clone());
+    }
+
+    /// The session was deleted here: a file still being read for its draft
+    /// is dropped.
+    pub(crate) fn draft_deleted(&self, key: &SessionKey) -> bool {
+        self.drafts.deleted.contains(key)
     }
 }
