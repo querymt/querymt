@@ -10,6 +10,9 @@
   `mcp/message` on the same connection, subject to normal tool policy and approval.
   Existing stdio and HTTP MCP declarations and clients are unchanged. Clients must
   check the flag and omit native declarations on older or request-only endpoints.
+- Stock ACP connections separately advertise the QueryMT MCP provider attach and
+  detach methods. A connected provider can offer tools to an idle local session
+  without taking control or becoming an interaction owner.
 - **`/worktree gc` shows a report card in QueryMT Desktop.** The reply is a headline
   with the number of worktrees per outcome (and a `dry run` mark), one collapsible
   section per outcome (removed, checkout missing, refs expired) and one per reason

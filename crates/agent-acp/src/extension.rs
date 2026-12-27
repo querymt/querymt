@@ -42,8 +42,14 @@ impl Acp {
 /// extensions. A runtime built without it answers method-not-found for the two
 /// recovery methods and reports no `elicitation_recovery`.
 pub fn factory() -> ExtensionFactory {
-    Box::new(|_| Arc::new(Acp) as Arc<dyn Extension>)
+    Box::new(|env| {
+        env.state.get_or_init(|| McpProviderMethods);
+        Arc::new(Acp) as Arc<dyn Extension>
+    })
 }
+
+// Composition marker for the connection-scoped handlers installed together below.
+struct McpProviderMethods;
 
 macro_rules! recovery_notification {
     ($ty:ident, $name:expr) => {
@@ -201,6 +207,26 @@ async fn serve_detach_provider(_: &Acp, cx: CallCx<'_>, params: Value) -> Result
         .detach_native_mcp_provider(&params.session_id, scope, &params.attachment_id)
         .await?;
     Ok(json!({}))
+}
+
+pub(crate) fn advertise_mcp_provider_methods(
+    runtime: &querymt_agent_kernel::agent::AgentRuntime,
+    scope: Option<&NativeMcpScope>,
+    method: &str,
+    response: &mut Value,
+) {
+    if crate::shared::normalize_querymt_ext_method(method) != "querymt/capabilities"
+        || !scope.is_some_and(NativeMcpScope::is_live)
+        || runtime
+            .runtime_state()
+            .get::<McpProviderMethods>()
+            .is_none()
+    {
+        return;
+    }
+    if let Some(methods) = response.get_mut("methods").and_then(Value::as_array_mut) {
+        methods.extend([ATTACH_MCP_PROVIDER, DETACH_MCP_PROVIDER].map(Value::from));
+    }
 }
 
 pub(crate) async fn call_mcp_provider_method(

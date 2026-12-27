@@ -4294,12 +4294,22 @@ pub async fn handle_rpc_message_scoped<S: SendAgent>(
         .await;
 
     let response = match (req.id, result) {
-        (Some(id), Ok(res)) => Some(RpcResponse {
-            jsonrpc: "2.0".to_string(),
-            result: Some(res),
-            error: None,
-            id,
-        }),
+        (Some(id), Ok(mut response)) => {
+            if let Some((scope, local)) = scoped {
+                crate::extension::advertise_mcp_provider_methods(
+                    local,
+                    Some(scope),
+                    &rpc_method,
+                    &mut response,
+                );
+            }
+            Some(RpcResponse {
+                jsonrpc: "2.0".to_string(),
+                result: Some(response),
+                error: None,
+                id,
+            })
+        }
         (Some(id), Err(e)) => Some(RpcResponse {
             jsonrpc: "2.0".to_string(),
             result: None,

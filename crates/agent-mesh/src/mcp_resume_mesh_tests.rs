@@ -245,6 +245,82 @@ async fn remote_and_restored_sessions_have_no_route() {
     assert_eq!(*peer.operations.lock(), ["discover", "list"]);
 }
 
+#[tokio::test]
+async fn reject_unavailable_targets_at_loaded_mesh_endpoint() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::NativeFixture;
+    use querymt_remote::mesh_ingress::InboundAccess;
+
+    let (viewer, owner, session) = attached_remote_session().await;
+    let remote = viewer
+        .handle
+        .registry
+        .lock()
+        .await
+        .get(&session)
+        .unwrap()
+        .clone();
+    let local = owner
+        .handle
+        .registry
+        .lock()
+        .await
+        .get(&session)
+        .unwrap()
+        .clone();
+    assert!(remote.is_remote());
+    assert!(local.local().unwrap().is_alive());
+    let key = remote.remote_actor().expect("loaded mesh gateway");
+    let gateway =
+        kameo::actor::ActorId::new_with_peer_id(key.actor, key.peer.unwrap().parse().unwrap());
+    let mesh = crate::test_helpers::fixtures::get_test_mesh().await;
+    let forwarded = Arc::new(AtomicUsize::new(0));
+    mesh.inbound_router().register::<crate::session_gateway::SessionGateway, crate::wire::GetRuntimeStatus, _, _, _, _>(
+        gateway,
+        InboundAccess::Sessions,
+        {
+            let forwarded = forwarded.clone();
+            move |_, request| {
+                let local = local.clone();
+                forwarded.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert_eq!(request.session_id, local.session_id());
+                    local.get_runtime_status().await
+                }
+            }
+        },
+    );
+    // Prove the spy is on the loaded endpoint's forwarding path, not a bookmark.
+    remote.get_runtime_status().await.unwrap();
+    assert_eq!(forwarded.load(Ordering::SeqCst), 1);
+
+    let peer = Arc::new(NativeFixture::default());
+    let scope = peer.scope();
+    let attach = viewer
+        .handle
+        .attach_native_mcp_provider(&session, &scope, NativeFixture::servers().pop().unwrap())
+        .await;
+    let detach = viewer
+        .handle
+        .detach_native_mcp_provider(&session, &scope, "00000000-0000-0000-0000-000000000001")
+        .await;
+    for result in [attach.map(|_| ()), detach] {
+        let error = result.expect_err("independent providers cannot target another node");
+        assert_eq!(i32::from(error.code), -32002);
+        assert!(!format!("{error:?}").contains(&session));
+    }
+    assert_eq!(forwarded.load(Ordering::SeqCst), 1);
+    assert!(peer.operations.lock().is_empty());
+    assert!(
+        tools_request(&owner.handle, &session)
+            .await
+            .unwrap()
+            .servers
+            .is_empty()
+    );
+}
+
 /// The error text of the first reported skipped server.
 fn skipped_error(response: &ResumeSessionResponse) -> String {
     response.meta.as_ref().unwrap()["querymt"]["skippedMcpServers"][0]["error"]

@@ -711,7 +711,12 @@ impl NativeJsonConnection {
             let (scope, provisional) = self.scope.begin_setup();
             (Some(scope), Some(provisional))
         } else if matches!(&setup, JsonSetup::Initialize)
-            || (initialized && crate::acp::extension::is_mcp_provider_method(&request.method))
+            || (initialized
+                && (crate::acp::extension::is_mcp_provider_method(&request.method)
+                    || matches!(
+                        request.method.as_str(),
+                        "_querymt/capabilities" | "querymt/capabilities"
+                    )))
         {
             (Some(self.scope.clone()), None)
         } else {

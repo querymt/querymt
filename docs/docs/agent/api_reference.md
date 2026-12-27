@@ -971,13 +971,13 @@ The client replies on that connection with the **outer** ID and an MCP outcome i
 
 The agent next sends `tools/list` with fresh IDs and the same required inner metadata. The provider can return `{"result":{"tools":[{"name":"native_probe","inputSchema":{"type":"object"}}],"ttlMs":60000,"cacheScope":"private"}}` as the outer response's `result` value. No MCP handshake is exchanged. Discovery and listing have neither `sessionId` nor `toolCallId`; an approved `tools/call` after setup may include both when that connection has the active declaration and the IDs are known. `$/cancel_request` targets the outer ACP ID, not the inner `requestId`.
 
-### Independent MCP providers (QueryMT extension, not advertised)
+### Independent MCP providers (QueryMT extension)
 
-This extension is separate from the MCP-over-ACP draft. Clients must not infer it from `agentCapabilities.mcpCapabilities.acp`. Wait until `_querymt/capabilities` lists **both** `querymt/session/attachMcpProvider` and `querymt/session/detachMcpProvider` under `methods` before using it. The pair is not advertised yet.
+This extension is separate from the MCP-over-ACP draft. Clients must not infer it from `agentCapabilities.mcpCapabilities.acp`. After initialization, supported stock SDK stdio, WebSocket, and embedded JSON connections list **both** `querymt/session/attachMcpProvider` and `querymt/session/detachMcpProvider` under `methods` in `_querymt/capabilities`. Do not use the extension unless both names are listed.
 
 The extension uses the stock ACP endpoint's existing trust and restrictions. It adds no provider-specific login, credential, or mesh ownership requirement. An initialized provider can offer a native server to an idle, already loaded local session. Attaching does not load the session, subscribe the provider to its transcript, or grant control or permission ownership. No UI is required. Session tool policy still applies; an independent provider does not get the ordinary attachment exemption.
 
-Wire shapes for the extension, once advertised (illustrative IDs):
+Wire shapes for the extension (illustrative IDs):
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"_querymt/session/attachMcpProvider","params":{"sessionId":"s7","server":{"type":"acp","name":"project","serverId":"p7"}}}

@@ -1729,6 +1729,7 @@ async fn serve_stdio_with_io(
                 let bridge_sender = bridge_sender.clone();
                 let translator = translator.clone();
                 let native = native.clone();
+                let link = link.clone();
                 async move |dispatch: acp::v1::Dispatch<ClientRequest, ClientNotification>, cx| {
                     match dispatch {
                         acp::v1::Dispatch::Notification(ClientNotification::MessageMcpNotification(notif)) => {
@@ -1742,9 +1743,14 @@ async fn serve_stdio_with_io(
                                 responder.respond_with_error(crate::native_mcp::reverse_request_error())?;
                                 return Ok(acp::Handled::Yes);
                             }
+                            let scope = if link.is_initialized() {
+                                native.get().map(|(_, scope)| scope)
+                            } else {
+                                None
+                            };
                             if crate::extension::is_mcp_provider_method(&req.method) {
                                 let agent = agent.clone();
-                                let scope = native.get().map(|(_, scope)| scope.clone());
+                                let scope = scope.cloned();
                                 cx.spawn(async move {
                                     let result = crate::extension::call_mcp_provider_method(
                                         &agent, scope.as_ref(), &req.method, &req.params,
@@ -1759,6 +1765,9 @@ async fn serve_stdio_with_io(
                             let mut ext_value: Result<serde_json::Value, acp::Error> =
                                 call_ext_method(agent.as_ref(), req).await;
                             if let Ok(value) = ext_value.as_mut() {
+                                crate::extension::advertise_mcp_provider_methods(
+                                    &agent, scope, &method, value,
+                                );
                                 let capabilities = translator
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2072,6 +2081,81 @@ mod stdio_tests {
                 wire.stop().await;
             })
             .await;
+    }
+
+    #[tokio::test]
+    async fn stock_clients_discover_both_methods_on_sdk_stdio() {
+        use querymt_agent_kernel::agent::AgentRuntime;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, has};
+        use serde_json::json;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new_with_handle(&[], |config| {
+                    AgentRuntime::from_config_with(config, vec![crate::extension::factory()])
+                })
+                .await;
+                let mut controller = SetupWire::connect(&rig).await;
+                controller
+                    .request(2, "session/new", json!({"cwd": rig.dir(), "mcpServers": []}))
+                    .await;
+                let session = controller.response(2).await["result"]["sessionId"].clone();
+                let id = session.as_str().expect("controller session");
+
+                let mut provider = SetupWire::open(&rig, None);
+                provider.request(3, "_querymt/capabilities", json!({})).await;
+                let report = provider.response(3).await;
+                assert!(report.get("error").is_some(), "{report}");
+                provider.request(1, "initialize", json!({"protocolVersion": 1})).await;
+                assert_eq!(provider.response(1).await["result"]["agentCapabilities"]["mcpCapabilities"]["acp"], true);
+                provider.request(4, "_querymt/capabilities", json!({})).await;
+                let report = provider.response(4).await;
+                assert_provider_method_listing(&report["result"]["methods"]);
+
+                provider.request(5, "_querymt/session/attachMcpProvider", json!({
+                    "sessionId": session,
+                    "server": {"type": "acp", "name": "project", "serverId": "p7"}
+                })).await;
+                let discover = provider.mcp("server/discover").await;
+                assert!(discover["params"].get("sessionId").is_none());
+                provider.complete(&discover, json!({
+                    "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
+                    "ttlMs": 60000, "cacheScope": "private"
+                })).await;
+                let list = provider.mcp("tools/list").await;
+                assert!(list["params"].get("toolCallId").is_none());
+                provider.complete(&list, json!({
+                    "tools": [{"name": "provider_probe", "inputSchema": {"type": "object"}}],
+                    "ttlMs": 60000, "cacheScope": "private"
+                })).await;
+                let attached = provider.response(5).await;
+                let attachment = &attached["result"]["attachmentId"];
+                assert!(attachment.is_string(), "{attached}");
+                assert!(has(&rig.offered(id).await, "provider_probe"));
+                provider.request(6, "_querymt/session/detachMcpProvider", json!({
+                    "sessionId": session, "attachmentId": attachment
+                })).await;
+                assert_eq!(provider.response(6).await["result"], json!({}));
+                assert!(!has(&rig.offered(id).await, "provider_probe"));
+                provider.stop().await;
+                controller.stop().await;
+            })
+            .await;
+    }
+
+    fn assert_provider_method_listing(methods: &serde_json::Value) {
+        let methods = methods.as_array().expect("capabilities methods");
+        for name in [
+            crate::extension::ATTACH_MCP_PROVIDER,
+            crate::extension::DETACH_MCP_PROVIDER,
+        ] {
+            assert_eq!(
+                methods.iter().filter(|method| *method == name).count(),
+                1,
+                "{name}: {methods:?}"
+            );
+            assert!(!methods.contains(&serde_json::json!(format!("_{name}"))));
+        }
     }
 
     #[tokio::test]

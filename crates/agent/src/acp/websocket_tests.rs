@@ -4131,7 +4131,11 @@ mod independent_provider {
         (connect().await, connect().await, Some(server))
     }
 
-    async fn rig(_base: &std::path::Path) -> Rig {
+    async fn rig(base: &std::path::Path) -> Rig {
+        rig_with_permission_timeout(base, 2).await
+    }
+
+    async fn rig_with_permission_timeout(_base: &std::path::Path, seconds: u64) -> Rig {
         #[cfg(unix)]
         let base = [querymt_agent_kernel::test_utils::mcp_resume_rig::stdio(
             _base,
@@ -4140,9 +4144,10 @@ mod independent_provider {
         )];
         #[cfg(not(unix))]
         let base = [];
-        let permissions: crate::config::PermissionsConfig =
-            serde_json::from_value(json!({"ask": ["project.provider_probe"], "timeout_sec": 2}))
-                .unwrap();
+        let permissions: crate::config::PermissionsConfig = serde_json::from_value(json!({
+            "ask": ["project.provider_probe"], "timeout_sec": seconds
+        }))
+        .unwrap();
         Rig::build_with(
             &base,
             |builder| builder.with_permissions(permissions.to_permissions()),
@@ -4171,6 +4176,7 @@ mod independent_provider {
         a.list_tool("ordinary_probe").await;
         let session = a.result("session").await.0["sessionId"].clone();
         assert!(session.is_string());
+        assert_provider_method_listing(b, true).await;
         b.request(
             "attach",
             ATTACH,
@@ -4185,6 +4191,48 @@ mod independent_provider {
         let attachment = result["attachmentId"].clone();
         assert!(attachment.is_string());
         (session, attachment)
+    }
+
+    async fn assert_provider_method_listing(peer: &mut NativeJsonPeer, expected: bool) {
+        peer.request("capabilities", "_querymt/capabilities", json!({}))
+            .await;
+        let (report, before) = peer.result("capabilities").await;
+        assert_no_session_delivery(&before);
+        let methods = report["methods"].as_array().expect("capabilities methods");
+        for wire_name in [ATTACH, DETACH] {
+            let normalized = wire_name.strip_prefix('_').unwrap();
+            assert_eq!(
+                methods
+                    .iter()
+                    .filter(|method| *method == normalized)
+                    .count(),
+                usize::from(expected),
+                "{normalized}: {methods:?}"
+            );
+            assert!(!methods.contains(&json!(wire_name)));
+        }
+    }
+
+    #[tokio::test]
+    async fn stock_clients_discover_both_methods_on_json() {
+        for websocket in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let rig = rig(base.path()).await;
+            let (mut a, mut b, _server) = pair(&rig, websocket).await;
+            assert_provider_method_listing(&mut b, false).await;
+            let (session, attachment) = setup(&rig, &mut a, &mut b).await;
+            b.request(
+                "detach",
+                DETACH,
+                json!({"sessionId": session, "attachmentId": attachment}),
+            )
+            .await;
+            assert_eq!(b.result("detach").await.0, json!({}));
+            assert!(!has(
+                &rig.offered(session.as_str().unwrap()).await,
+                "provider_probe"
+            ));
+        }
     }
 
     #[tokio::test]
@@ -4273,7 +4321,9 @@ mod independent_provider {
 
     async fn exercise_provider_loss(websocket: bool, loss: Loss) {
         let base = tempfile::tempdir().unwrap();
-        let rig = rig(base.path()).await;
+        // Keep approval pending beyond the wire wait: a timeout can trigger a
+        // model refresh whose toolsChanged would mask a missing revocation hint.
+        let rig = rig_with_permission_timeout(base.path(), 30).await;
         let (mut a, mut b, _server) = pair(&rig, websocket).await;
         let (session, _) = setup(&rig, &mut a, &mut b).await;
         // Consume the attach hint before waiting for a second hint from revocation.
