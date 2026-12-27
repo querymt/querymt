@@ -2664,6 +2664,59 @@ mod worktree_binding_tests {
 
     /// Covers mcp-server-connection / Invalid client-supplied server.
     #[tokio::test]
+    async fn mixed_list_fails_atomically() {
+        use crate::acp::protocol::{McpServerAcp, McpServerAcpId};
+        use crate::agent::native_mcp::{
+            NativeMcpFailure, NativeMcpOperation, NativeMcpPort, NativeMcpScope,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio_util::sync::CancellationToken;
+
+        #[derive(Default)]
+        struct CountingPort(AtomicUsize);
+
+        #[async_trait::async_trait]
+        impl NativeMcpPort for CountingPort {
+            async fn request(
+                &self,
+                _: &McpServerAcpId,
+                _: NativeMcpOperation,
+            ) -> Result<serde_json::Value, NativeMcpFailure> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Err(NativeMcpFailure::InvalidCarrier)
+            }
+        }
+
+        let fx = worktree_fixture().await;
+        let runtime = crate::agent::handle::AgentRuntime::from_config_uninstalled(
+            fx.materializer.config.clone(),
+        );
+        let port = Arc::new(CountingPort::default());
+        let scope = NativeMcpScope::new(port.clone(), CancellationToken::new());
+        let native = |name, id: &str| McpServer::Acp(McpServerAcp::new(name, id.to_owned()));
+        let peer = crate::config::McpServerConfig::stdio("peer", "/bin/false").to_acp();
+        let before = fx.storage.list_sessions().await.unwrap().len();
+        for invalid in [
+            native("other", ""),
+            native("peer", "p2"),
+            native("other", "p1"),
+        ] {
+            let req = NewSessionRequest::new(fx.repo.path().to_path_buf()).mcp_servers(vec![
+                peer.clone(),
+                native("native", "p1"),
+                invalid,
+            ]);
+            let err = runtime
+                .new_session_scoped(req, Some(&scope))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+            assert_eq!(fx.storage.list_sessions().await.unwrap().len(), before);
+            assert_eq!(port.0.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[tokio::test]
     async fn invalid_client_supplied_server() {
         // A working server before the invalid one must not be connected
         // either: validation runs first.

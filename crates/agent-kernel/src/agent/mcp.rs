@@ -33,6 +33,7 @@ pub fn get_mcp_server_name(server: &McpServer) -> &str {
     match server {
         McpServer::Stdio(stdio) => &stdio.name,
         McpServer::Http(http) => &http.name,
+        McpServer::Acp(native) => &native.name,
         _ => "unknown",
     }
 }
@@ -335,10 +336,7 @@ impl McpConnectContext {
 ///
 /// # Errors
 /// The first violated rule, as an invalid-params error.
-pub(crate) fn validate_client_servers(
-    servers: &[McpServer],
-    connect_ctx: &McpConnectContext,
-) -> Result<(), Error> {
+pub(crate) fn validate_client_server_names(servers: &[McpServer]) -> Result<(), Error> {
     let mut seen = std::collections::HashSet::new();
     for server in servers {
         let name = get_mcp_server_name(server);
@@ -348,6 +346,14 @@ pub(crate) fn validate_client_servers(
             )));
         }
     }
+    Ok(())
+}
+
+pub(crate) fn validate_client_servers(
+    servers: &[McpServer],
+    connect_ctx: &McpConnectContext,
+) -> Result<(), Error> {
+    validate_client_server_names(servers)?;
     for server in servers {
         let invalid = |e: anyhow::Error| Error::invalid_params().data(e.to_string());
         let config = McpServerConfig::from_acp(server).map_err(invalid)?;

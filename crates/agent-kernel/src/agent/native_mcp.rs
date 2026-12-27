@@ -116,6 +116,20 @@ pub(crate) fn check_setup_route(
         if !scope.is_some_and(NativeMcpScope::is_live) {
             return Err(no_native_mcp_route());
         }
+        crate::agent::mcp::validate_client_server_names(servers)?;
+        let mut ids = std::collections::HashSet::new();
+        for server in servers {
+            if let McpServer::Acp(native) = server {
+                if native.name.trim().is_empty() || native.server_id.0.is_empty() {
+                    return Err(
+                        Error::invalid_params().data("Invalid native MCP registration identity")
+                    );
+                }
+                if !ids.insert(&native.server_id) {
+                    return Err(Error::invalid_params().data("Duplicate native MCP registration"));
+                }
+            }
+        }
         // Catalog materialization must be installed before a live scope can admit setup.
         return Err(Error::internal_error().data("Native MCP setup is not available"));
     }

@@ -10,11 +10,13 @@ use querymt_agent_kernel::acp::protocol::MessageMcpRequest;
 use querymt_agent_kernel::agent::native_mcp::NativeMcpFailure;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 // Item limits times the frame limit bound the serialized backlog, plus one
@@ -25,10 +27,68 @@ const DATA_QUEUE: usize = 16;
 const CONTROL_QUEUE: usize = 8;
 const INCOMING_QUEUE: usize = 16;
 const INCOMING_CONTROL: usize = 8;
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 const CANCEL_METHOD: &str = "$/cancel_request";
 
 #[derive(Clone, Default)]
 struct Dispatches(Arc<Mutex<HashMap<RawJsonRpcId, Dispatch>>>);
+
+// SDK queue length does not count requests already dequeued by the SDK, such
+// as requests whose responder is retained by a deferred handler.
+#[derive(Default)]
+struct InboundRequests {
+    pending: Mutex<HashMap<RawJsonRpcId, Instant>>,
+    changed: Notify,
+}
+
+impl InboundRequests {
+    fn admit(&self, id: &RawJsonRpcId) -> io::Result<()> {
+        let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
+        if pending.len() >= INCOMING_QUEUE {
+            return Err(io::Error::other("ACP inbound request limit exceeded"));
+        }
+        match pending.entry(id.clone()) {
+            Entry::Occupied(_) => return Err(io::Error::other("ACP inbound request ID is active")),
+            Entry::Vacant(slot) => slot.insert(Instant::now() + RESPONSE_TIMEOUT),
+        };
+        self.changed.notify_one();
+        Ok(())
+    }
+
+    fn flushed(&self, id: &RawJsonRpcId) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .remove(id);
+        self.changed.notify_one();
+    }
+
+    async fn expire(&self) -> io::Result<()> {
+        loop {
+            let oldest = self
+                .pending
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .values()
+                .min()
+                .copied();
+            if let Some(deadline) = oldest {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "ACP response deadline exceeded",
+                    ));
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => {},
+                    _ = self.changed.notified() => {},
+                }
+            } else {
+                self.changed.notified().await;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WriteState {
@@ -90,6 +150,7 @@ impl NativeStdioTransport {
         } = self;
         let _revoke = lifetime.clone().drop_guard();
         let (rx, tx) = channel.into_parts();
+        let inbound = InboundRequests::default();
         let deliver = |frame| {
             let limit = INCOMING_QUEUE
                 + if is_control(&frame) {
@@ -100,6 +161,9 @@ impl NativeStdioTransport {
             if tx.len() >= limit {
                 return Err(io::Error::other("ACP input backlog exceeded"));
             }
+            if let TransportFrame::Single(RawJsonRpcMessage::Request(request)) = &frame {
+                inbound.admit(&request.id)?;
+            }
             tx.unbounded_send(frame)
                 .map_err(|_| io::ErrorKind::BrokenPipe.into())
         };
@@ -109,7 +173,8 @@ impl NativeStdioTransport {
             biased;
             _ = lifetime.cancelled() => Ok(()),
             result = read_frames(reader, &dispatches, &deliver) => { lifetime.cancel(); result },
-            result = write_frames(writer, data_rx, control_rx, &deliver) => { lifetime.cancel(); result },
+            result = inbound.expire() => { lifetime.cancel(); result },
+            result = write_frames(writer, data_rx, control_rx, &inbound, &deliver) => { lifetime.cancel(); result },
             result = capture_frames(rx, &dispatches, data_tx, control_tx) => { lifetime.cancel(); result },
         }
     }
@@ -271,6 +336,7 @@ fn is_control(frame: &TransportFrame) -> bool {
 struct WriteFrame {
     bytes: Vec<u8>,
     native: Option<(RawJsonRpcId, Dispatch)>,
+    response_id: Option<RawJsonRpcId>,
 }
 
 async fn capture_frames(
@@ -303,9 +369,14 @@ async fn capture_frames(
             }
             _ => None,
         };
+        let response_id = match &frame {
+            TransportFrame::Single(RawJsonRpcMessage::Response(reply)) => Some(reply.id().clone()),
+            _ => None,
+        };
         permit.send(WriteFrame {
             bytes: serialize_frame(frame)?,
             native,
+            response_id,
         });
         tokio::task::consume_budget().await;
     }
@@ -343,6 +414,7 @@ async fn write_frames(
     mut writer: impl AsyncWrite + Unpin,
     mut data: mpsc::Receiver<WriteFrame>,
     mut control: mpsc::Receiver<WriteFrame>,
+    inbound: &InboundRequests,
     deliver: impl Fn(TransportFrame) -> io::Result<()>,
 ) -> io::Result<()> {
     loop {
@@ -379,5 +451,8 @@ async fn write_frames(
             writer.write_all(&frame.bytes).await?;
         }
         writer.flush().await?;
+        if let Some(id) = frame.response_id {
+            inbound.flushed(&id);
+        }
     }
 }

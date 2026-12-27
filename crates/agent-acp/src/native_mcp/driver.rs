@@ -3,7 +3,7 @@
 use super::{decode_carrier, decode_reply, encode_request};
 use agent_client_protocol::{Client, JsonRpcMessage, v1::ConnectionTo};
 use querymt_agent_kernel::acp::protocol::{
-    McpRequestId, McpServerAcpId, MessageMcpNotification, MessageMcpRequest,
+    Error, McpRequestId, McpServerAcp, McpServerAcpId, MessageMcpNotification, MessageMcpRequest,
 };
 use querymt_agent_kernel::agent::native_mcp::{
     NativeMcpFailure, NativeMcpOperation, NativeMcpPort, NativeMcpProgress,
@@ -88,6 +88,7 @@ pub struct NativeMcpDriver {
     next_id: AtomicU64,
     progress_namespace: u128,
     active: Arc<ActiveOperations>,
+    registrations: Mutex<HashMap<McpServerAcpId, String>>,
 }
 
 impl NativeMcpDriver {
@@ -98,7 +99,58 @@ impl NativeMcpDriver {
             next_id: AtomicU64::new(0),
             progress_namespace: rand::random(),
             active: Arc::new(ActiveOperations::default()),
+            registrations: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Record a validated setup's native identities as one batch. The edge must
+    /// check setup policy and mixed-list constraints before admitting the batch.
+    /// References are separate: omitting a server must not erase its identity.
+    pub fn admit_registrations(&self, declarations: &[McpServerAcp]) -> Result<(), Error> {
+        let mut history = self
+            .registrations
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if self.lifetime.is_cancelled() {
+            return Err(Error::new(-32002, "Native MCP connection is unavailable"));
+        }
+        if declarations.len() > MAX_REGISTRATIONS {
+            return Err(Error::new(-32004, "Native MCP registration limit exceeded"));
+        }
+        let mut batch = HashMap::new();
+        let mut new_ids = 0;
+        for declaration in declarations {
+            let id = &declaration.server_id;
+            let name = &declaration.name;
+            if id.0.is_empty()
+                || name.trim().is_empty()
+                || id.0.len() > MAX_IDENTITY_BYTES
+                || name.len() > MAX_IDENTITY_BYTES
+            {
+                return Err(
+                    Error::invalid_params().data("Invalid native MCP registration identity")
+                );
+            }
+            if batch.insert(id, name).is_some() {
+                return Err(Error::invalid_params().data("Duplicate native MCP registration"));
+            }
+            match history.get(id) {
+                Some(previous) if previous != name => {
+                    return Err(Error::invalid_params().data("Conflicting native MCP registration"));
+                }
+                None => new_ids += 1,
+                _ => {}
+            }
+        }
+        if history.len() + new_ids > MAX_REGISTRATIONS {
+            return Err(Error::new(-32004, "Native MCP registration limit exceeded"));
+        }
+        for (id, name) in batch {
+            if let Entry::Vacant(slot) = history.entry(id.clone()) {
+                slot.insert(name.clone());
+            }
+        }
+        Ok(())
     }
 
     /// Handle an ID-less provider `mcp/message`. The caller must dispatch by kind
@@ -133,10 +185,15 @@ impl NativeMcpDriver {
     }
 }
 
-// These budgets cover driver admission and native JSON payloads only. The
-// transport must separately bound raw input, output and all retained queues.
+// Per connection: eight active operations, each with at most 1 MiB of JSON
+// and 512 KiB of decoded media; pending work and unread outcomes keep a slot.
+// Keep at most 128 historical identities, with up to 1 KiB per ID and name.
+// Transport queues and raw frame limits are enforced at the edge separately.
 const MAX_ACTIVE_OPERATIONS: usize = 8;
 const MAX_NATIVE_PAYLOAD_BYTES: usize = 1024 * 1024;
+const MAX_DECODED_MEDIA_BYTES: usize = 512 * 1024;
+const MAX_REGISTRATIONS: usize = 128;
+const MAX_IDENTITY_BYTES: usize = 1024;
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -164,6 +221,43 @@ fn check_payload_size(payload: &impl serde::Serialize) -> Result<(), NativeMcpFa
             NativeMcpFailure::InvalidCarrier
         }
     })
+}
+
+fn check_decoded_media_size(result: &Value) -> Result<(), NativeMcpFailure> {
+    // Input requests are rejected independently of tool result conversion.
+    if result
+        .get("resultType")
+        .is_some_and(|kind| kind != "complete")
+    {
+        return Ok(());
+    }
+    let mut remaining = MAX_DECODED_MEDIA_BYTES;
+    for block in result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let encoded = match block.get("type").and_then(Value::as_str) {
+            Some("image" | "audio") => block.get("data"),
+            Some("resource") => block
+                .get("resource")
+                .and_then(|resource| resource.get("blob")),
+            _ => None,
+        };
+        if let Some(encoded) = encoded.and_then(Value::as_str) {
+            // Every non-padding base64 symbol contributes six bits. Count
+            // without decoding or allocating; conversion validates the data.
+            let symbols = encoded
+                .trim_end_matches('=')
+                .len()
+                .max(encoded.len().saturating_sub(2));
+            remaining = remaining
+                .checked_sub(symbols / 4 * 3 + symbols % 4 * 3 / 4)
+                .ok_or(NativeMcpFailure::Overloaded)?;
+        }
+    }
+    Ok(())
 }
 
 type OperationKey = (McpServerAcpId, McpRequestId);
@@ -298,6 +392,14 @@ impl NativeMcpPort for NativeMcpDriver {
         if operation.cancel.is_cancelled() {
             return Err(NativeMcpFailure::Cancelled);
         }
+        if !self
+            .registrations
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .contains_key(server)
+        {
+            return Err(NativeMcpFailure::InvalidCarrier);
+        }
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         let id = self.next_id()?;
         // The writer must observe cancellation and caller drop even if it
@@ -388,6 +490,7 @@ impl OperationWait {
             return;
         }
 
+        let call_tool = req.method == "tools/call";
         let pending = link.request(req, cancel.clone());
         tokio::pin!(pending);
         let error = tokio::select! {
@@ -397,7 +500,13 @@ impl OperationWait {
                     lifetime.cancel();
                 }
                 active.stop_progress();
-                let _ = terminal.send(TerminalOutcome { result: reply, _unread: Some(active) });
+                let result = reply.and_then(|result| {
+                    if call_tool {
+                        check_decoded_media_size(&result)?;
+                    }
+                    Ok(result)
+                });
+                let _ = terminal.send(TerminalOutcome { result, _unread: Some(active) });
                 return;
             }
             _ = lifetime.cancelled() => NativeMcpFailure::Disconnected,
@@ -478,10 +587,15 @@ mod tests {
         frames: tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
         writer: tokio::io::WriteHalf<tokio::io::DuplexStream>,
         server: tokio::task::JoinHandle<()>,
+        held_responses: Arc<tokio::sync::Semaphore>,
     }
 
     impl Wire {
         async fn connect() -> Self {
+            Self::connect_with_held_responses(false).await
+        }
+
+        async fn connect_with_held_responses(hold_responses: bool) -> Self {
             use querymt_agent_kernel::acp::protocol::{
                 InitializeRequest, InitializeResponse, MessageMcpNotification,
             };
@@ -494,7 +608,10 @@ mod tests {
             let reaper = slot.clone();
             let lifetime = CancellationToken::new();
             let (transport, channel, link) = NativeStdioTransport::new(lifetime.clone());
+            let held_responses = Arc::new(tokio::sync::Semaphore::new(0));
+            let admitted = held_responses.clone();
             let server = tokio::spawn(async move {
+                let held = Mutex::new(Vec::new());
                 let sdk = Agent
                     .v1()
                     .on_receive_notification(
@@ -505,14 +622,23 @@ mod tests {
                         agent_client_protocol::on_receive_notification!(),
                     )
                     .on_receive_request(
-                        async |req: InitializeRequest, responder, _cx| {
-                            responder.respond(InitializeResponse::new(req.protocol_version))
+                        async move |req: InitializeRequest, responder, _cx| {
+                            if hold_responses {
+                                held.lock().unwrap().push(responder);
+                                admitted.add_permits(1);
+                                Ok(())
+                            } else {
+                                responder.respond(InitializeResponse::new(req.protocol_version))
+                            }
                         },
                         agent_client_protocol::on_receive_request!(),
                     )
                     .connect_with(channel, async move |cx| {
                         let driver =
                             Arc::new(NativeMcpDriver::new(Arc::new(link.bind(cx)), lifetime));
+                        driver
+                            .admit_registrations(&[McpServerAcp::new("project", "p7")])
+                            .unwrap();
                         let _ = slot.set(driver.clone());
                         let _ = driver_tx.send(driver);
                         std::future::pending::<()>().await;
@@ -534,6 +660,7 @@ mod tests {
                 frames: BufReader::new(client_read).lines(),
                 writer,
                 server,
+                held_responses,
             }
         }
 
@@ -870,6 +997,133 @@ mod tests {
         wire.reply(&written, json!({})).await;
         assert!(first.await.is_ok());
         wire.barrier().await;
+        wire.stop().await;
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_with_deferred_sdk_responses() {
+        let mut wire = Wire::connect_with_held_responses(true).await;
+        let caller = wire.call(None);
+        let request = read_frame(&mut wire.frames).await;
+        for id in 0..16 {
+            wire.send(json!({"jsonrpc":"2.0", "id": format!("held-{id}"),
+                "method":"initialize", "params":{"protocolVersion":1}}))
+                .await;
+            tokio::time::timeout(Duration::from_secs(2), wire.held_responses.acquire())
+                .await
+                .expect("the request within budget must reach the handler")
+                .unwrap()
+                .forget();
+        }
+        wire.reply(&request, json!({})).await;
+        assert!(
+            call_result(caller).await.is_ok(),
+            "deferred handlers must not block native replies"
+        );
+        let caller = wire.call(None);
+        read_frame(&mut wire.frames).await;
+        wire.send(
+            json!({"jsonrpc":"2.0", "id":"excess", "method":"initialize",
+            "params":{"protocolVersion":1}}),
+        )
+        .await;
+        assert!(
+            matches!(
+                tokio::time::timeout(Duration::from_secs(2), caller).await,
+                Ok(Ok(Err(NativeMcpFailure::Disconnected)))
+            ),
+            "requests retained by SDK handlers must exhaust admission even with empty writer queues"
+        );
+        wire.stop().await;
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_without_an_admitted_registration() {
+        let mut wire = Wire::connect().await;
+        let driver = wire.driver.clone();
+        let server = McpServerAcpId::new("unknown");
+        let request = driver.request(
+            &server,
+            NativeMcpOperation {
+                method: NativeMcpMethod::Discover,
+                params: Default::default(),
+                attribution: None,
+                cancel: CancellationToken::new(),
+                progress: None,
+            },
+        );
+        tokio::pin!(request);
+        assert!(
+            matches!(
+                futures_util::poll!(request),
+                std::task::Poll::Ready(Err(NativeMcpFailure::InvalidCarrier))
+            ),
+            "an unregistered ID must not take an operation slot or start on the wire"
+        );
+        wire.barrier().await;
+        wire.stop().await;
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_without_evicting_registration_history() {
+        let wire = Wire::connect().await;
+        let admit = |declarations: &[McpServerAcp]| wire.driver.admit_registrations(declarations);
+        let spare = McpServerAcp::new("spare", "spare-id");
+        let conflict = McpServerAcp::new("different", "p7");
+        let original = McpServerAcp::new("project", "p7");
+        assert_eq!(
+            i32::from(admit(&[spare.clone(), conflict.clone()]).unwrap_err().code),
+            -32602
+        );
+        assert_eq!(
+            i32::from(admit(&[spare.clone(), spare]).unwrap_err().code),
+            -32602
+        );
+        // Failed admissions must not spend any of the historical slots.
+        let remaining: Vec<_> = (1..128)
+            .map(|index| McpServerAcp::new(format!("server-{index}"), format!("id-{index}")))
+            .collect();
+        admit(&remaining).unwrap();
+        admit(std::slice::from_ref(&original)).unwrap();
+        let excess = McpServerAcp::new("excess", "excess-id");
+        assert_eq!(i32::from(admit(&[excess]).unwrap_err().code), -32004);
+        assert_eq!(
+            i32::from(admit(std::slice::from_ref(&conflict)).unwrap_err().code),
+            -32602
+        );
+        wire.stop().await;
+        let other = Wire::connect().await;
+        other
+            .driver
+            .admit_registrations(&[McpServerAcp::new("different", "id-1")])
+            .unwrap();
+        other.stop().await;
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_after_oversized_decoded_media() {
+        let mut wire = Wire::connect().await;
+        let caller = wire.call(None);
+        let request = read_frame(&mut wire.frames).await;
+        let blob = "AAAA".repeat(128 * 1024);
+        wire.reply(&request, json!({"content":[
+            {"type":"image", "mimeType":"image/png", "data": &blob},
+            {"type":"resource", "resource":{"uri":"file:///media", "blob": &blob[..blob.len() / 2]}},
+        ]})).await;
+        assert!(
+            matches!(call_result(caller).await, Err(NativeMcpFailure::Overloaded)),
+            "aggregate decoded media above 512 KiB must fail inside the 1 MiB JSON budget"
+        );
+        let caller = wire.call(None);
+        let request = read_frame(&mut wire.frames).await;
+        wire.reply(
+            &request,
+            json!({"content": [
+                {"type":"audio", "mimeType":"audio/wav", "data": blob},
+            ]}),
+        )
+        .await;
+        assert!(call_result(caller).await.is_ok());
         wire.stop().await;
     }
 

@@ -45,3 +45,21 @@
 - Decision: reviewer
 - Status: accepted
 - Decided by: reviewer
+
+## DEV-6: Verify mixed setup validation before making native catalogs available
+- Ref: `tasks.md`, 3.1
+- Planned: Validate and materialize native declarations in new, cold load and cold resume in one task, with both setup scenarios verified.
+- Implemented: Verified request-shape rejection on the scoped runtime for mixed duplicate names, empty native IDs and duplicate native IDs. These requests neither create a session nor call the port. Well-formed native setup still fails closed, and 3.1 remains unticked. Connection history, workspace and tool policy still need to be checked in the setup flow before catalog effects.
+- Why: This round established the transport budgets and verified the atomic shape check; native materialization and the ready-server scenario need the next round.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer
+
+## DEV-7: Account for mixed-list validation in the kernel allowance
+- Ref: `tasks.md`, 3.1; `scripts/agent-kernel-allowance.json`
+- Planned: Validate native setup under the kernel's existing mixed-list validation without changing public contracts or package boundaries.
+- Implemented: Raised the production-line allowance from 49,812 to the measured 49,832. The public-item list and test-support allowance are unchanged.
+- Why: The original allowance was fully used. The extra lines validate request shape at the existing scoped entry point and share the duplicate-name check with the peer path.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. "(accept increase) Accept the measured kernel allowance increase from 49,812 to 49,832 production lines. The 20 lines implement scoped native validation and shared duplicate-name checks without expanding public contracts or dependency boundaries."
