@@ -132,6 +132,7 @@ struct Connections {
     pending: HashMap<String, PendingEntry>,
     /// The generation published for each server.
     live: HashMap<String, u64>,
+    native_catalogs: HashMap<String, crate::agent::native_mcp::NativeCatalog>,
 }
 
 struct PendingEntry {
@@ -531,6 +532,24 @@ impl McpToolState {
             remove: vec![server.to_string()],
             ..ServerCommit::default()
         });
+    }
+
+    pub(crate) fn publish_native_catalog(
+        &self,
+        name: String,
+        catalog: crate::agent::native_mcp::NativeCatalog,
+    ) {
+        self.connections
+            .lock()
+            .native_catalogs
+            .insert(name, catalog);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn native_catalog_tools(&self, name: &str) -> Option<Arc<[rmcp::model::Tool]>> {
+        let connections = self.connections.lock();
+        let catalog = connections.native_catalogs.get(name)?;
+        catalog.scope.is_live().then(|| catalog.tools.clone())
     }
 
     /// Set the session server order and order the published servers by it.

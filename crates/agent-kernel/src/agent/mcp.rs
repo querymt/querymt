@@ -355,6 +355,9 @@ pub(crate) fn validate_client_servers(
 ) -> Result<(), Error> {
     validate_client_server_names(servers)?;
     for server in servers {
+        if matches!(server, McpServer::Acp(_)) {
+            continue;
+        }
         let invalid = |e: anyhow::Error| Error::invalid_params().data(e.to_string());
         let config = McpServerConfig::from_acp(server).map_err(invalid)?;
         validate_mcp_server(&config).map_err(invalid)?;

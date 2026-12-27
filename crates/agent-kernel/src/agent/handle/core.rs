@@ -906,7 +906,7 @@ impl AgentRuntime {
 
         let Some(profiles) = self.profile_host() else {
             return self
-                .materialize_new_session(&SessionHost::Connection(self), req)
+                .materialize_new_session_scoped(&SessionHost::Connection(self), req, scope)
                 .await;
         };
         let profile_id = match requested_profile_id_from_meta(req.meta.as_ref()) {
@@ -923,7 +923,7 @@ impl AgentRuntime {
             handle: runtime.handle(),
             binding: runtime.session_binding(),
         };
-        self.materialize_new_session(&host, req).await
+        self.materialize_new_session_scoped(&host, req, scope).await
     }
 
     /// Create a session in `host`: prepare it, bind it to the host's profile
@@ -940,6 +940,15 @@ impl AgentRuntime {
         host: &SessionHost<'_>,
         req: NewSessionRequest,
     ) -> std::result::Result<NewSessionResponse, Error> {
+        self.materialize_new_session_scoped(host, req, None).await
+    }
+
+    async fn materialize_new_session_scoped(
+        &self,
+        host: &SessionHost<'_>,
+        req: NewSessionRequest,
+        scope: Option<&crate::agent::native_mcp::NativeMcpScope>,
+    ) -> std::result::Result<NewSessionResponse, Error> {
         let runtime = host.handle();
         if let SessionHost::Profile { handle, .. } = host
             && let Some(bridge) = self.bridge.lock().ok().and_then(|guard| guard.clone())
@@ -950,7 +959,7 @@ impl AgentRuntime {
         // Phase 1: Prepare session (heavy work, NO registry lock held)
         let prepared = runtime
             .session_materializer
-            .prepare_new_session(req)
+            .prepare_new_session_scoped(req, scope)
             .await?;
         let session_id = prepared.session_id.clone();
         if let Some(binding) = host.binding()
@@ -1051,13 +1060,18 @@ impl AgentRuntime {
     > {
         Box::pin(async move {
             crate::agent::native_mcp::check_setup_route(&req.mcp_servers, scope)?;
-            self.load_session_unboxed(req).await
+            self.load_session_unboxed(req, scope).await
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps load ordering across remote, read-only and local paths"
+    )]
     async fn load_session_unboxed(
         &self,
         req: crate::acp::protocol::LoadSessionRequest,
+        scope: Option<&crate::agent::native_mcp::NativeMcpScope>,
     ) -> std::result::Result<crate::acp::protocol::LoadSessionResponse, Error> {
         let session_id = req.session_id.to_string();
         let load_window = crate::session::history_window::load_window_from_meta(req.meta.as_ref());
@@ -1069,6 +1083,7 @@ impl AgentRuntime {
         if let Some(owner) = self.remote_owner_for_open(&session_id).await?
             && let Some(endpoints) = self.ports().endpoint_resolver().cloned()
         {
+            crate::agent::native_mcp::check_setup_route(&req.mcp_servers, None)?;
             return endpoints
                 .load_remote_session(self, &session_id, owner, load_window)
                 .await;
@@ -1082,6 +1097,7 @@ impl AgentRuntime {
             .read_only_reason(&session_id)
             .await?
         {
+            crate::agent::native_mcp::check_setup_route(&req.mcp_servers, None)?;
             // Snapshot and workspace disclosure come from the runtime that
             // owns the session, not necessarily this handle.
             let bound = self.bound_session_handle(&session_id).await?;
@@ -1132,6 +1148,12 @@ impl AgentRuntime {
                         "sessionId": session_id,
                     }))
                 })?;
+                if scope.is_some()
+                    && let Some(local) = delegate_handle.local()
+                {
+                    return local.load_session_scoped(req, scope).await;
+                }
+                crate::agent::native_mcp::check_setup_route(&req.mcp_servers, None)?;
                 return delegate_handle.load_session(req).await;
             }
 
@@ -1149,7 +1171,7 @@ impl AgentRuntime {
             } else {
                 match profile_handle
                     .session_materializer
-                    .prepare_load_session(req, Some(&profile_handle.registry))
+                    .prepare_load_session_scoped(req, Some(&profile_handle.registry), scope)
                     .await?
                 {
                     PreparedSessionResult::Prepared(prepared) => {
@@ -1242,7 +1264,7 @@ impl AgentRuntime {
         // Pass registry so it can re-check after acquiring the lock.
         let (prepared, session_ref) = match self
             .session_materializer
-            .prepare_load_session(req, Some(&self.registry))
+            .prepare_load_session_scoped(req, Some(&self.registry), scope)
             .await?
         {
             PreparedSessionResult::Prepared(prepared) => {

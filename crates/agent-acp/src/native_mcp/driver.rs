@@ -107,6 +107,14 @@ impl NativeMcpDriver {
     /// check setup policy and mixed-list constraints before admitting the batch.
     /// References are separate: omitting a server must not erase its identity.
     pub fn admit_registrations(&self, declarations: &[McpServerAcp]) -> Result<(), Error> {
+        self.check_registration_batch(declarations, true)
+    }
+
+    fn check_registration_batch(
+        &self,
+        declarations: &[McpServerAcp],
+        admit: bool,
+    ) -> Result<(), Error> {
         let mut history = self
             .registrations
             .lock()
@@ -145,9 +153,11 @@ impl NativeMcpDriver {
         if history.len() + new_ids > MAX_REGISTRATIONS {
             return Err(Error::new(-32004, "Native MCP registration limit exceeded"));
         }
-        for (id, name) in batch {
-            if let Entry::Vacant(slot) = history.entry(id.clone()) {
-                slot.insert(name.clone());
+        if admit {
+            for (id, name) in batch {
+                if let Entry::Vacant(slot) = history.entry(id.clone()) {
+                    slot.insert(name.clone());
+                }
             }
         }
         Ok(())
@@ -381,6 +391,14 @@ impl Drop for ActiveOperation {
 
 #[async_trait::async_trait]
 impl NativeMcpPort for NativeMcpDriver {
+    fn check_registrations(&self, declarations: &[McpServerAcp]) -> Result<(), Error> {
+        self.check_registration_batch(declarations, false)
+    }
+
+    fn admit_registrations(&self, declarations: &[McpServerAcp]) -> Result<(), Error> {
+        Self::admit_registrations(self, declarations)
+    }
+
     async fn request(
         &self,
         server: &McpServerAcpId,

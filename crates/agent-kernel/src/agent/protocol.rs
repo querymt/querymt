@@ -340,6 +340,7 @@ pub(crate) async fn connect_server(
     clippy::too_many_arguments,
     reason = "baseline debt; use a parameter struct"
 )]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) async fn build_mcp_state(
     servers: &[McpServer],
     connect_ctx: &McpConnectContext,
@@ -350,6 +351,35 @@ pub(crate) async fn build_mcp_state(
     tool_state: Arc<McpToolState>,
     cwd: Option<&std::path::Path>,
 ) -> Result<HashMap<String, McpConnection>, Error> {
+    build_mcp_state_scoped(
+        servers,
+        connect_ctx,
+        pending_elicitations,
+        event_sink,
+        session_id,
+        client_impl,
+        tool_state,
+        cwd,
+        None,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares the peer setup inputs and explicit native scope"
+)]
+pub(crate) async fn build_mcp_state_scoped(
+    servers: &[McpServer],
+    connect_ctx: &McpConnectContext,
+    pending_elicitations: crate::elicitation::PendingElicitationMap,
+    event_sink: Arc<querymt_agent_services::event_sink::EventSink>,
+    session_id: String,
+    client_impl: &Implementation,
+    tool_state: Arc<McpToolState>,
+    cwd: Option<&std::path::Path>,
+    scope: Option<&crate::agent::native_mcp::NativeMcpScope>,
+) -> Result<HashMap<String, McpConnection>, Error> {
     let mut clients = HashMap::new();
     let order: Vec<String> = servers
         .iter()
@@ -358,6 +388,29 @@ pub(crate) async fn build_mcp_state(
     tool_state.set_server_order(&order);
 
     for server in servers {
+        if let McpServer::Acp(native) = server {
+            let scope = scope.ok_or_else(crate::agent::native_mcp::no_native_mcp_route)?;
+            match crate::agent::native_mcp::discover_catalog(scope, native).await {
+                Ok(catalog) => tool_state.publish_native_catalog(native.name.clone(), catalog),
+                Err(_) => {
+                    let skipped = SkippedMcpServer::connect_failed(
+                        &native.name,
+                        "Native MCP catalog could not be loaded",
+                    );
+                    event_sink.emit_ephemeral(
+                        &session_id,
+                        querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
+                            server_name: skipped.server_name.clone(),
+                            provider_id: skipped.provider_id.clone(),
+                            error: skipped.error.clone(),
+                            kind: skipped.kind,
+                        },
+                    );
+                    tool_state.set_skipped_server(skipped);
+                }
+            }
+            continue;
+        }
         match connect_server(
             server,
             connect_ctx,

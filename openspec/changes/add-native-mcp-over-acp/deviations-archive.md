@@ -63,3 +63,21 @@
 - Decision: arbiter
 - Status: accepted
 - Decided by: arbiter. "(accept increase) Accept the measured kernel allowance increase from 49,812 to 49,832 production lines. The 20 lines implement scoped native validation and shared duplicate-name checks without expanding public contracts or dependency boundaries."
+
+## DEV-8: Account for native cold setup and catalog validation
+- Ref: tasks 3.1–3.2; design decisions 1, 2 and 4
+- Planned: Integrate authorized setup without changing existing Rust entry points or public peer snapshot types.
+- Implemented: Raise the kernel allowance from 49,832 to 50,198 production lines and list both defaulted registration methods in the public API snapshot. The test-support allowance is unchanged.
+- Why: This change introduces `NativeMcpPort`; the public-item list removes or alters no entry from `08c3ac100`. The kernel-owned port supports validation before effects while the ACP driver owns and atomically rechecks registration history.
+- Decision: maintainer
+- Status: accepted
+- Decided by: reviewer. option 1, accept the addition. Keep the defaulted `check_registrations` and `admit_registrations` on `NativeMcpPort` and raise the kernel allowance to the measured 50,198 production lines.
+
+## DEV-9: Verify catalog materialization before invocation
+- Ref: task 3.2; mcp-server-connection / Paginated tools become available together
+- Planned: Verify both pages appear together and the advertised tool can be invoked without extra discovery.
+- Implemented: Verify the complete, private actor catalog, the no-tools capability path, and isolated catalog skips with a controlled port. Leave the task unchecked: the normal offered-tool dispatch path does not yet invoke that catalog, and profile-routed cold load does not yet include catalog skips in response metadata.
+- Why: This round stops at the context limit. The bounded native catalog is not exposed as MCP peer adapters or advertised on stock connections.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. "(Accept staged verification) Keep task 3.2 unchecked. The controlled tests establish catalog materialization, not normal invocation, and profile-routed cold load still lacks skip metadata; retaining both requirements permits staging without weakening the specification."

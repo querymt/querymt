@@ -25,6 +25,327 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+#[tokio::test]
+async fn cold_setup_declares_a_ready_server() {
+    use crate::acp::protocol::{
+        McpServerAcp, McpServerAcpId, NewSessionRequest, ResumeSessionRequest,
+    };
+    use crate::agent::native_mcp::{
+        NativeMcpFailure, NativeMcpMethod, NativeMcpOperation, NativeMcpPort, NativeMcpScope,
+    };
+    use serde_json::{Value, json};
+
+    #[derive(Default)]
+    struct Project(Mutex<Vec<&'static str>>);
+    #[async_trait]
+    impl NativeMcpPort for Project {
+        fn admit_registrations(&self, declarations: &[McpServerAcp]) -> Result<(), Error> {
+            assert_eq!(declarations.len(), 1);
+            assert_eq!(declarations[0].name, "project");
+            assert_eq!(declarations[0].server_id.0.as_ref(), "p7");
+            Ok(())
+        }
+
+        async fn request(
+            &self,
+            server: &McpServerAcpId,
+            operation: NativeMcpOperation,
+        ) -> Result<Value, NativeMcpFailure> {
+            assert_eq!(server.0.as_ref(), "p7");
+            assert!(operation.attribution.is_none());
+            self.0.lock().push(match operation.method {
+                NativeMcpMethod::Discover => "discover",
+                NativeMcpMethod::ListTools => "list",
+                NativeMcpMethod::CallTool => panic!("setup must not call a tool"),
+            });
+            Ok(match operation.method {
+                NativeMcpMethod::Discover => json!({
+                    "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}
+                }),
+                NativeMcpMethod::ListTools => json!({"tools": [{
+                    "name": "inspect_project", "inputSchema": {"type": "object"}
+                }]}),
+                NativeMcpMethod::CallTool => panic!("setup must not call a tool"),
+            })
+        }
+    }
+
+    let rig = Rig::new(&[]).await;
+    let project = Arc::new(Project::default());
+    let scope = NativeMcpScope::new(project.clone(), tokio_util::sync::CancellationToken::new());
+    let servers = || vec![McpServer::Acp(McpServerAcp::new("project", "p7"))];
+    let session = rig
+        .handle
+        .new_session_scoped(
+            NewSessionRequest::new(rig.dir()).mcp_servers(servers()),
+            Some(&scope),
+        )
+        .await;
+    assert!(
+        session.is_ok(),
+        "permitted native new must succeed: {session:?}"
+    );
+    let session = session.unwrap().session_id;
+    async fn assert_ready(rig: &Rig, session: &str) {
+        let endpoint = crate::agent::session_registry::live_session(&rig.handle.registry, session)
+            .await
+            .unwrap();
+        let runtime = endpoint.local().unwrap().runtime().await.unwrap();
+        let tools = runtime
+            .mcp_tool_state
+            .native_catalog_tools("project")
+            .expect("ready catalog");
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "inspect_project");
+        assert!(runtime.mcp_servers.connection_names().is_empty());
+    }
+    assert_ready(&rig, session.0.as_ref()).await;
+    assert_eq!(project.0.lock().as_slice(), ["discover", "list"]);
+    rig.handle
+        .close_session(CloseSessionRequest::new(session.clone()))
+        .await
+        .unwrap();
+    rig.handle
+        .load_session_scoped(
+            LoadSessionRequest::new(session.clone(), rig.dir()).mcp_servers(servers()),
+            Some(&scope),
+        )
+        .await
+        .unwrap();
+    assert_ready(&rig, session.0.as_ref()).await;
+    rig.handle
+        .close_session(CloseSessionRequest::new(session.clone()))
+        .await
+        .unwrap();
+    rig.handle
+        .resume_session_scoped(
+            ResumeSessionRequest::new(session.clone(), rig.dir()).mcp_servers(servers()),
+            Some(&scope),
+        )
+        .await
+        .unwrap();
+    assert_ready(&rig, session.0.as_ref()).await;
+    assert_eq!(project.0.lock().as_slice(), ["discover", "list"].repeat(3));
+}
+
+mod native_catalog_tests {
+    use super::*;
+    use crate::acp::protocol::{McpServerAcp, McpServerAcpId, NewSessionRequest};
+    use crate::agent::core::McpToolState;
+    use crate::agent::native_mcp::{
+        NativeMcpFailure, NativeMcpMethod, NativeMcpOperation, NativeMcpPort, NativeMcpScope,
+    };
+    use serde_json::{Value, json};
+
+    struct CatalogPeer;
+
+    #[async_trait]
+    impl NativeMcpPort for CatalogPeer {
+        fn admit_registrations(&self, _: &[McpServerAcp]) -> Result<(), Error> {
+            Ok(())
+        }
+
+        async fn request(
+            &self,
+            server: &McpServerAcpId,
+            op: NativeMcpOperation,
+        ) -> Result<Value, NativeMcpFailure> {
+            assert!(op.attribution.is_none());
+            let id = server.0.as_ref();
+            let cursor = op.params.get("cursor").and_then(Value::as_str);
+            let tool = |name, schema| json!({"name": name, "inputSchema": schema});
+            let object = json!({"type": "object"});
+            Ok(match op.method {
+                NativeMcpMethod::Discover => {
+                    let version = if id == "version" {
+                        "2025-11-25"
+                    } else {
+                        "2026-07-28"
+                    };
+                    let capabilities = if id == "no-tools" {
+                        json!({"resources": {}})
+                    } else {
+                        json!({"tools": {}})
+                    };
+                    json!({"supportedVersions": [version], "capabilities": capabilities})
+                }
+                NativeMcpMethod::ListTools if id == "no-tools" => panic!("tools not declared"),
+                NativeMcpMethod::ListTools if id == "timeout" => {
+                    futures_util::future::pending().await
+                }
+                NativeMcpMethod::ListTools => match (id, cursor) {
+                    ("healthy", None) => json!({"tools": [tool("healthy_tool", object)]}),
+                    ("external", None) => {
+                        json!({"tools": [tool("secret", json!({"$ref": "https://example.invalid/private"}))]})
+                    }
+                    ("invalid-schema", None) => {
+                        json!({"tools": [tool("secret", json!({"type": "object", "required": [false]}))]})
+                    }
+                    (_, None) => json!({"tools": [tool("first", object)], "nextCursor": "next"}),
+                    ("paged", Some("next")) => json!({"tools": [{
+                        "name": "second", "description": "nested inputs",
+                        "inputSchema": {"type": "object", "properties": {"child": {"type": "object", "properties": {"label": {"type": "string"}}}}}
+                    }]}),
+                    ("duplicate", Some("next")) => json!({"tools": [tool("first", object)]}),
+                    ("cycle", Some("next")) => {
+                        json!({"tools": [tool("second", object)], "nextCursor": "next"})
+                    }
+                    ("failed-page", Some("next")) => return Err(NativeMcpFailure::InvalidCarrier),
+                    _ => panic!("unexpected tools/list"),
+                },
+                NativeMcpMethod::CallTool => panic!("setup must not call a tool"),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn mixed_list_fails_atomically_before_workspace_for_denied_server() {
+        let rig = Rig::build(&[], |builder| {
+            builder.with_denied_tools(["blocked.*".parse().unwrap()])
+        })
+        .await;
+        let scope = NativeMcpScope::new(
+            Arc::new(CatalogPeer),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let servers = [
+            crate::config::McpServerConfig::stdio("peer", "/bin/false").to_acp(),
+            McpServer::Acp(McpServerAcp::new("blocked", "p7")),
+        ];
+        let error = rig
+            .handle
+            .session_materializer
+            .validate_request_mcp_servers(&servers, Some(&scope))
+            .unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+    }
+
+    async fn setup_catalogs(rig: &Rig, names: &[&str]) -> (Arc<McpToolState>, Value) {
+        let scope = NativeMcpScope::new(
+            Arc::new(CatalogPeer),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let servers = names
+            .iter()
+            .map(|name| McpServer::Acp(McpServerAcp::new(*name, (*name).to_owned())))
+            .collect();
+        let response = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir()).mcp_servers(servers),
+                Some(&scope),
+            )
+            .await
+            .expect("isolated catalogs must not fail the whole setup");
+        let endpoint = crate::agent::session_registry::live_session(
+            &rig.handle.registry,
+            response.session_id.0.as_ref(),
+        )
+        .await
+        .unwrap();
+        let runtime = endpoint.local().unwrap().runtime().await.unwrap();
+        (
+            runtime.mcp_tool_state.clone(),
+            serde_json::to_value(response.meta).unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn paginated_tools_become_available_together() {
+        let rig = Rig::new(&[]).await;
+        let (state, _) = setup_catalogs(&rig, &["paged"]).await;
+        let tools = state
+            .native_catalog_tools("paged")
+            .expect("both pages must publish together");
+        assert_eq!(
+            tools
+                .iter()
+                .map(|tool| tool.name.as_ref())
+                .collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert_eq!(tools[1].description.as_deref(), Some("nested inputs"));
+        assert_eq!(
+            tools[1].input_schema["properties"]["child"]["properties"]["label"]["type"],
+            "string"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_tools_capability() {
+        let rig = Rig::new(&[]).await;
+        let (state, _) = setup_catalogs(&rig, &["no-tools"]).await;
+        assert!(
+            state
+                .native_catalog_tools("no-tools")
+                .expect("valid discovery")
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn unusable_catalog_is_isolated() {
+        let rig = Rig::new(&[]).await;
+        tokio::time::pause();
+        let bad = [
+            "version",
+            "cycle",
+            "duplicate",
+            "invalid-schema",
+            "external",
+            "failed-page",
+            "timeout",
+        ];
+        let mut names = bad.to_vec();
+        names.push("healthy");
+        let mut events = rig.handle.subscribe_events();
+        let start = tokio::time::Instant::now();
+        let (state, meta) = setup_catalogs(&rig, &names).await;
+        assert!((Duration::from_secs(60)..Duration::from_secs(61)).contains(&start.elapsed()));
+        assert!(state.native_catalog_tools("healthy").is_some());
+        let skipped = meta[querymt_agent_core::meta::QUERYMT_META_NAMESPACE]["skippedMcpServers"]
+            .as_array()
+            .unwrap();
+        let mut notices = std::collections::HashSet::new();
+        while let Ok(event) = events.try_recv() {
+            if let AgentEventKind::McpServerAuthRequired {
+                server_name,
+                kind,
+                error,
+                ..
+            } = event.kind()
+            {
+                assert_eq!(
+                    *kind,
+                    querymt_agent_core::events::SkippedMcpKind::ConnectFailed
+                );
+                assert_eq!(
+                    error.as_deref(),
+                    Some("Native MCP catalog could not be loaded")
+                );
+                notices.insert(server_name.clone());
+            }
+        }
+        for name in bad {
+            assert!(
+                notices.contains(name),
+                "missing skipped-server notice for {name}"
+            );
+            assert!(
+                state.native_catalog_tools(name).is_none(),
+                "partial or invalid catalog: {name}"
+            );
+            assert!(
+                skipped
+                    .iter()
+                    .any(|entry| entry["server_name"] == name && entry["kind"] == "connect_failed"),
+                "missing safe skip for {name}: {meta}"
+            );
+        }
+        assert!(!meta.to_string().contains("example.invalid"));
+    }
+}
+
 /// Like [`STDIO_SERVER`], and it announces `notifications/tools/list_changed`
 /// once `$TRIGGER` exists; from then on `tools/list` answers with the tool
 /// named in `$TOOL_FILE`.

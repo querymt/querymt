@@ -724,6 +724,8 @@ agent/native_mcp.rs: fn impl NativeMcpScope::is_live
 agent/native_mcp.rs: fn impl NativeMcpScope::new
 agent/native_mcp.rs: fn impl NativeMcpScope::request
 agent/native_mcp.rs: fn no_native_mcp_route
+agent/native_mcp.rs: fn trait NativeMcpPort::admit_registrations
+agent/native_mcp.rs: fn trait NativeMcpPort::check_registrations
 agent/native_mcp.rs: fn trait NativeMcpPort::request
 agent/native_mcp.rs: struct NativeMcpAttribution
 agent/native_mcp.rs: struct NativeMcpBindingFailure

@@ -236,7 +236,7 @@ impl AgentRuntime {
                 if let Some(bridge) = bridge {
                     owner.set_bridge(bridge).await;
                 }
-                owner.resume_session_in_runtime(req).await?
+                owner.resume_session_in_runtime(req, scope).await?
             } else {
                 if self.profile_host().is_some() {
                     return Err(Error::invalid_params().data(serde_json::json!({
@@ -244,7 +244,7 @@ impl AgentRuntime {
                         "sessionId": session_id,
                     })));
                 }
-                self.resume_session_in_runtime(req).await?
+                self.resume_session_in_runtime(req, scope).await?
             };
         let current_mode = session_ref.get_mode().await.map_err(Error::from)?;
         let reasoning_effort = self
@@ -272,6 +272,7 @@ impl AgentRuntime {
     async fn resume_session_in_runtime(
         &self,
         req: ResumeSessionRequest,
+        scope: Option<&crate::agent::native_mcp::NativeMcpScope>,
     ) -> Result<
         (
             Arc<dyn SessionEndpoint>,
@@ -285,10 +286,11 @@ impl AgentRuntime {
         // waits, whether the session is started or its servers are changed.
         let guard = self.session_materializer.lock_session(&session_id).await;
         self.session_materializer
-            .validate_request_mcp_servers(&req.mcp_servers)?;
+            .validate_request_mcp_servers(&req.mcp_servers, scope)?;
         if let Some(session_ref) =
             crate::agent::session_registry::live_session(&self.registry, &session_id).await
         {
+            crate::agent::native_mcp::check_setup_route(&req.mcp_servers, None)?;
             self.replace_client_mcp_servers(&session_id, &session_ref, req.mcp_servers)
                 .await?;
             let skipped = skipped_servers_of(&session_ref).await;
@@ -298,7 +300,7 @@ impl AgentRuntime {
         // and finalization, including concurrent load/resume requests.
         match self
             .session_materializer
-            .prepare_resume_session_locked(req, Some(&self.registry), guard)
+            .prepare_resume_session_locked(req, Some(&self.registry), guard, scope)
             .await?
         {
             PreparedSessionResult::Prepared(prepared) => {
