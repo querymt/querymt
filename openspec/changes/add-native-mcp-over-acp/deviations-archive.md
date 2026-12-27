@@ -1,5 +1,23 @@
 # Deviations archive
 
+## DEV-25: Stage the cross-transport wire fixture
+- Ref: `tasks.md`, 5.3
+- Planned: Verify one scripted peer across all three duplex transports, including coexistence, before projecting the v1 flag and publishing examples.
+- Implemented: Verified ordinary setup and invocation on both JSON edges first. The stdio test still uses its separate fixture. Additional cancellation, progress, error, coexistence, documentation and group-boundary checks remain required. No flags changed; 5.3 remains unchecked.
+- Why: The context stop marker arrived during the focused fixture work.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer
+
+## DEV-24: Use libtest for focused JSON duplex verification
+- Ref: `tasks.md`, 5.2 verification convention
+- Planned: Run the named transport tests and compatibility fixture with `cargo nextest`.
+- Implemented: Ran the equivalent nonempty `cargo test` filters serially in the project devShell, including the downstream compatibility fixture. The suite, advertisement and integration gates are unchanged.
+- Why: `cargo nextest --version` reported `no such command: nextest` in the devShell.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer
+
 ## DEV-23: Stage JSON duplex verification
 - Ref: task 5.2; design decisions 1 and 5
 - Planned: Verify both JSON drivers through close, drop, stalled writers and concurrent permission traffic, including withdrawal before physical write and reserved control delivery.

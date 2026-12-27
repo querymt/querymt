@@ -288,7 +288,7 @@ async fn websocket_event_forwarder_preserves_multi_update_order() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -421,7 +421,7 @@ async fn websocket_event_forwarder_recovers_from_broadcast_lag_in_order() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -668,7 +668,7 @@ async fn websocket_event_forwarder_issues_authority_only_on_capable_loopback_con
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -764,7 +764,7 @@ async fn unauthorized_subscriber_receives_no_elicitation_content() {
         state,
         ConnectionEventState {
             conn_id: "observer".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: forwarded.clone(),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -855,7 +855,7 @@ async fn observer_loaded_after_prompt_cannot_capture_the_question() {
         connections.push((
             ConnectionEventState {
                 conn_id: id.into(),
-                tx,
+                tx: tx.into(),
                 pending_requests: Default::default(),
                 forwarded_elicitations: Default::default(),
                 request_counter: Arc::new(AtomicU64::new(1)),
@@ -1094,7 +1094,7 @@ async fn websocket_event_forwarder_sends_native_elicitation_and_resolves_respons
         state.clone(),
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: pending_requests.clone(),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1162,7 +1162,7 @@ async fn websocket_event_forwarder_emits_owned_delegation_update() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1323,7 +1323,7 @@ async fn websocket_event_forwarder_emits_owned_input_state() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1381,7 +1381,7 @@ async fn websocket_connections_receive_global_extension_notifications() {
             state.clone(),
             ConnectionEventState {
                 conn_id: conn_id.to_string(),
-                tx: wire_tx,
+                tx: wire_tx.into(),
                 pending_requests: Arc::new(Mutex::new(HashMap::new())),
                 forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
                 request_counter: Arc::new(AtomicU64::new(1)),
@@ -1432,7 +1432,7 @@ async fn websocket_connections_receive_model_refresh_notifications() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1704,7 +1704,7 @@ fn connection_state_for_test(
 ) -> ConnectionEventState {
     ConnectionEventState {
         conn_id: conn_id.to_string(),
-        tx,
+        tx: tx.into(),
         pending_requests,
         forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
         request_counter,
@@ -2220,7 +2220,7 @@ async fn websocket_disconnect_keeps_original_elicitation_waiter_pending() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: pending_requests.clone(),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -2656,6 +2656,7 @@ async fn websocket_response_router_handles_errors_unknown_ids_and_disconnects() 
         PendingWsRequest {
             method: "test/error",
             response_tx: error_tx,
+            write: None,
         },
     );
 
@@ -2680,6 +2681,7 @@ async fn websocket_response_router_handles_errors_unknown_ids_and_disconnects() 
         PendingWsRequest {
             method: "test/disconnect",
             response_tx: disconnect_tx,
+            write: None,
         },
     );
     cancel_pending_websocket_requests(&pending).await;
@@ -2709,7 +2711,7 @@ async fn websocket_event_forwarder_deduplicates_elicitation_requests() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -2882,7 +2884,7 @@ async fn permission_event_issues_authority_then_request_on_secure_connection_wit
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -3424,7 +3426,7 @@ pub(crate) async fn assert_prompt_text_updates_precede_response(
         state.clone(),
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx.clone(),
+            tx: wire_tx.clone().into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -3515,7 +3517,7 @@ pub(crate) async fn attach_test_connection(
         state.clone(),
         ConnectionEventState {
             conn_id: conn_id.to_string(),
-            tx: wire_tx.clone(),
+            tx: wire_tx.clone().into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -3697,6 +3699,220 @@ async fn embedded_messages_until(
     .expect("expected embedded message arrives")
 }
 
+#[tokio::test]
+async fn saturated_consumer_releases_capacity_on_embedded_json() {
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+    use serde_json::json;
+
+    let rig = Rig::new(&[]).await;
+    let (connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None).await;
+    connection
+        .send_json(json!({"data": 1}).to_string())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while rx.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first data frame occupies the embedding mailbox");
+    connection
+        .send_json(json!({"data": 2}).to_string())
+        .await
+        .unwrap();
+    connection
+        .receive_json(
+            &json!({"jsonrpc": "2.0", "id": 9,
+        "method": "mcp/message", "params": {}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+
+    let frames = embedded_messages_until(&mut rx, |m| m["id"] == 9).await;
+    assert_eq!(
+        frames.len(),
+        2,
+        "control must precede queued data: {frames:?}"
+    );
+    assert_eq!(frames[0]["data"], 1);
+    assert_eq!(frames[1]["error"]["code"], -32600);
+    assert_eq!(
+        embedded_messages_until(&mut rx, |_| true).await[0]["data"],
+        2
+    );
+}
+
+// Both JSON edges run the same scripted provider against the actual dispatcher.
+#[tokio::test]
+async fn duplex_transports_agree_on_native_json() {
+    use futures_util::{SinkExt, StreamExt};
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+    use serde_json::{Value, json};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+    use tokio_util::task::AbortOnDropHandle;
+
+    enum Peer {
+        Embedded(
+            super::websocket::EmbeddedAcpConnection,
+            mpsc::Receiver<String>,
+        ),
+        WebSocket(WebSocketStream<MaybeTlsStream<TcpStream>>),
+    }
+
+    impl Peer {
+        async fn send(&mut self, frame: Value) {
+            match self {
+                Self::Embedded(edge, _) => edge.receive_json(&frame.to_string()).await.unwrap(),
+                Self::WebSocket(socket) => socket
+                    .send(Message::Text(frame.to_string().into()))
+                    .await
+                    .unwrap(),
+            }
+        }
+
+        async fn request(&mut self, id: u32, method: &str, params: Value) {
+            self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+                .await;
+        }
+
+        async fn read(&mut self) -> Value {
+            match self {
+                Self::Embedded(_, rx) => serde_json::from_str(&rx.recv().await.unwrap()).unwrap(),
+                Self::WebSocket(socket) => {
+                    serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
+                        .unwrap()
+                }
+            }
+        }
+
+        async fn frame(&mut self, accept: impl Fn(&Value) -> bool) -> Value {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let frame = tokio::time::timeout_at(deadline, self.read())
+                    .await
+                    .expect("expected ACP frame");
+                if accept(&frame) {
+                    return frame;
+                }
+            }
+        }
+
+        async fn response(&mut self, id: u32) -> Value {
+            let frame = self.frame(|frame| frame.get("id").is_some()).await;
+            assert_eq!(frame["id"], id, "{frame}");
+            assert!(frame.get("method").is_none(), "{frame}");
+            frame
+        }
+
+        async fn native(&mut self, method: &str) -> Value {
+            let frame = self.frame(|frame| frame.get("id").is_some()).await;
+            assert_eq!(frame["method"], "mcp/message", "{frame}");
+            assert_eq!(frame["params"]["method"], method);
+            let params = &frame["params"];
+            assert_eq!(params["serverId"], "p7");
+            assert_ne!(params["requestId"], frame["id"]);
+            assert_eq!(
+                params["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+                "2026-07-28"
+            );
+            assert_eq!(
+                params["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"],
+                json!({})
+            );
+            assert_eq!(
+                params["params"]["_meta"]["io.modelcontextprotocol/clientInfo"]["name"],
+                "QueryMT"
+            );
+            frame
+        }
+
+        async fn complete(&mut self, request: &Value, result: Value) {
+            self.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": {"result": result}}))
+                .await;
+        }
+    }
+
+    async fn exercise(mut peer: Peer, rig: &Rig) {
+        peer.request(1, "initialize", json!({"protocolVersion": 1}))
+            .await;
+        assert_eq!(peer.response(1).await["result"]["protocolVersion"], 1);
+        peer.request(
+            2,
+            "session/new",
+            json!({"cwd": rig.dir(), "mcpServers": [
+                {"type": "acp", "name": "project", "serverId": "p7"}
+            ]}),
+        )
+        .await;
+        let discover = peer.native("server/discover").await;
+        assert!(discover["params"].get("sessionId").is_none());
+        assert!(discover["params"].get("toolCallId").is_none());
+        peer.complete(
+            &discover,
+            json!({"supportedVersions": ["2026-07-28"],
+            "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"},
+            "ttlMs": 60000, "cacheScope": "private"}),
+        )
+        .await;
+        let list = peer.native("tools/list").await;
+        assert!(list["params"].get("sessionId").is_none());
+        peer.complete(
+            &list,
+            json!({"tools": [{"name": "native_probe", "inputSchema": {"type": "object"}}],
+            "ttlMs": 60000, "cacheScope": "private"}),
+        )
+        .await;
+        let setup = peer.response(2).await;
+        let session = setup["result"]["sessionId"]
+            .as_str()
+            .expect("created session");
+        rig.provider
+            .call_next("reported-call", "native_probe", json!({}));
+        peer.request(
+            3,
+            "session/prompt",
+            json!({"sessionId": session,
+            "prompt": [{"type": "text", "text": "Run the probe"}]}),
+        )
+        .await;
+        let call = peer.native("tools/call").await;
+        assert_eq!(call["params"]["sessionId"], session);
+        assert_eq!(call["params"]["toolCallId"], "reported-call");
+        assert_eq!(call["params"]["params"]["name"], "native_probe");
+        peer.complete(&call, json!({"content": []})).await;
+        assert_eq!(peer.response(3).await["result"]["stopReason"], "end_turn");
+    }
+
+    let rig = Rig::new(&[]).await;
+    let (embedded, rx) =
+        super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None).await;
+    exercise(Peer::Embedded(embedded, rx), &rig).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router(rig.handle.clone());
+    let _server = AbortOnDropHandle::new(tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    }));
+    let (socket, _) = timeout(
+        Duration::from_secs(5),
+        connect_async(format!("ws://{addr}/acp/ws")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    exercise(Peer::WebSocket(socket), &rig).await;
+}
+
 async fn load_embedded_session(
     connection: &super::websocket::EmbeddedAcpConnection,
     rx: &mut mpsc::Receiver<String>,
@@ -3718,6 +3934,15 @@ async fn load_embedded_session(
 
 #[tokio::test]
 async fn disconnect_interrupts_pending_work_on_embedded_json() {
+    pending_embedded_disconnect(true).await;
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_pending_work_on_embedded_json_drop() {
+    pending_embedded_disconnect(false).await;
+}
+
+async fn pending_embedded_disconnect(explicit_close: bool) {
     use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
     use serde_json::json;
 
@@ -3753,7 +3978,9 @@ async fn disconnect_interrupts_pending_work_on_embedded_json() {
         "{discover}"
     );
     assert!(discover["params"].get("sessionId").is_none());
-    connection.close().await;
+    if explicit_close {
+        connection.close().await;
+    }
     drop(connection);
     let tail = timeout(Duration::from_secs(5), async {
         let mut tail = Vec::new();
@@ -3769,6 +3996,15 @@ async fn disconnect_interrupts_pending_work_on_embedded_json() {
 
 #[tokio::test]
 async fn disconnect_interrupts_pending_work_on_websocket() {
+    pending_websocket_disconnect(true).await;
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_pending_work_on_websocket_eof() {
+    pending_websocket_disconnect(false).await;
+}
+
+async fn pending_websocket_disconnect(close_handshake: bool) {
     use futures_util::{SinkExt, StreamExt};
     use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, has};
     use serde_json::{Value, json};
@@ -3831,7 +4067,9 @@ async fn disconnect_interrupts_pending_work_on_websocket() {
         "{discover}"
     );
     assert!(discover["params"].get("sessionId").is_none());
-    socket.close(None).await.unwrap();
+    if close_handshake {
+        socket.close(None).await.unwrap();
+    }
     drop(socket);
     let tools = timeout(Duration::from_secs(5), rig.offered(&session))
         .await

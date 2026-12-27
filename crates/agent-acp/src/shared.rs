@@ -386,6 +386,19 @@ pub async fn queue_rpc_output<S: SendAgent>(
     output: RpcDispatchOutput,
     commit: impl FnOnce(mpsc::Permit<'_, String>, String) -> bool,
 ) {
+    queue_rpc_output_with_frames(agent, tx, output, Some, commit).await;
+}
+
+/// Queue ordinary RPC output in a transport's typed data lane. The commit
+/// callback runs after the response has a reserved place in that lane.
+/// Rejecting a notification stops replay before a subsequent response can commit.
+pub async fn queue_rpc_output_with_frames<S: SendAgent, F>(
+    agent: &S,
+    tx: &mpsc::Sender<F>,
+    output: RpcDispatchOutput,
+    frame: impl Fn(String) -> Option<F>,
+    commit: impl FnOnce(mpsc::Permit<'_, F>, String) -> bool,
+) {
     let mut commit = Some(commit);
     let response_precedes_notifications = output.response_precedes_notifications();
     let RpcDispatchOutput {
@@ -415,7 +428,10 @@ pub async fn queue_rpc_output<S: SendAgent>(
                 continue;
             }
         };
-        if tx.send(json).await.is_err() {
+        let Some(notification) = frame(json) else {
+            return;
+        };
+        if tx.send(notification).await.is_err() {
             return;
         }
     }
@@ -435,10 +451,10 @@ pub async fn queue_rpc_output<S: SendAgent>(
     }
 }
 
-async fn queue_rpc_response(
-    tx: &mpsc::Sender<String>,
+async fn queue_rpc_response<F>(
+    tx: &mpsc::Sender<F>,
     response: RpcResponse,
-    commit: impl FnOnce(mpsc::Permit<'_, String>, String) -> bool,
+    commit: impl FnOnce(mpsc::Permit<'_, F>, String) -> bool,
 ) -> bool {
     let json = match serde_json::to_string(&response) {
         Ok(json) => json,

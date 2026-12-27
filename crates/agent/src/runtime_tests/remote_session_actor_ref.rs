@@ -975,7 +975,7 @@ mod session_actor_ref_remote_tests {
             state.clone(),
             ConnectionEventState {
                 conn_id: "conn".to_string(),
-                tx: wire_tx.clone(),
+                tx: wire_tx.clone().into(),
                 pending_requests: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
                 forwarded_elicitations: Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashSet::new(),
@@ -1126,7 +1126,7 @@ mod session_actor_ref_remote_tests {
             state.clone(),
             ConnectionEventState {
                 conn_id: "conn".to_string(),
-                tx: wire_tx,
+                tx: wire_tx.into(),
                 pending_requests: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
                 forwarded_elicitations: Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashSet::new(),
@@ -1389,7 +1389,7 @@ mod session_actor_ref_remote_tests {
         let (tx, rx) = tokio::sync::mpsc::channel::<String>(16);
         let state = crate::acp::websocket::ConnectionEventState {
             conn_id: id.to_string(),
-            tx,
+            tx: tx.into(),
             pending_requests: pending.clone(),
             forwarded_elicitations: std::sync::Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashSet::new(),
