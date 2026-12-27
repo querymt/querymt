@@ -945,6 +945,8 @@ Native MCP-over-ACP is available only when an ACP v1 endpoint advertises `agentC
 
 Use `session/new`, a cold `session/load`, or `session/resume` to supply native offerings to a local session. A running load does not change installed servers. A changed resume requires an idle session and replaces the ordinary client list, not the agent's base configuration. Native references end when the actor or supplying connection ends. They are not restored from history, inherited by forks or delegates, or forwarded to another node. Remote resume reports `unsupported_remote` without forwarding these declarations. A remote load or a fork request containing a native declaration is rejected, rather than silently dropping the server. Reopening an unloaded local session requires a fresh declaration to use the server again.
 
+Native calls do not request additional input. A result of `input_required`, including one with only `requestState`, fails the call without prompting, storing the state, or retrying. All MCP multi-round-trip input continuation is deferred. This does not change ordinary ACP tool approvals or elicitation.
+
 ## Remote/Mesh API
 
 ### Mesh Configuration

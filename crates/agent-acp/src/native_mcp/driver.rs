@@ -598,6 +598,10 @@ impl OperationWait {
                 }
                 let result = reply.and_then(|result| {
                     if call_tool {
+                        // Preserve the rejection discriminator, not continuation data.
+                        if result.get("resultType").is_some_and(|kind| kind == "input_required") {
+                            return Ok(serde_json::json!({"resultType": "input_required"}));
+                        }
                         check_decoded_media_size(&result)?;
                     }
                     Ok(result)
@@ -931,6 +935,330 @@ mod tests {
             list_project(wire, tool),
         );
         setup.unwrap().session_id.to_string()
+    }
+
+    #[tokio::test]
+    async fn native_cancellation_races_completion() {
+        use querymt_agent_core::events::AgentEventKind;
+        use querymt_agent_core::protocol::CancelNotification;
+        use querymt_agent_kernel::send_agent::SendAgent;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+
+        let rig = Rig::new(&[]).await;
+        let mut wire = Wire::connect().await;
+        let session = setup_project(&rig, &mut wire, "reader").await;
+        let mut events = rig.handle.subscribe_events();
+        rig.provider
+            .call_next("cancelled-read", "reader", json!({}));
+        let ((), ()) = tokio::join!(rig.prompt(&session, "read it"), async {
+            let call = read_frame(&mut wire.frames).await;
+            assert_eq!(call["params"]["method"], "tools/call");
+            rig.handle
+                .cancel(CancelNotification::new(session.clone()))
+                .await
+                .unwrap();
+            let cancel = read_frame(&mut wire.frames).await;
+            assert_eq!(cancel["method"], "$/cancel_request");
+            assert_eq!(cancel["params"]["requestId"], call["id"]);
+            assert_ne!(cancel["params"]["requestId"], call["params"]["requestId"]);
+            let terminal = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let event = events.recv().await.unwrap();
+                    if let AgentEventKind::ToolCallEnd {
+                        result, is_error, ..
+                    } = event.kind()
+                    {
+                        assert!(*is_error);
+                        break result.clone();
+                    }
+                }
+            })
+            .await
+            .expect("tool ends without a provider reply");
+            assert!(terminal.contains("Cancelled by user"));
+            wire.send(progress_frame(&call, 7.0, "late")).await;
+            wire.send(json!({"jsonrpc": "2.0", "id":call["id"],
+                "error":{"code":-32800,"message":"cancelled"}}))
+                .await;
+            wire.reply(
+                &call,
+                json!({"content":[{"type":"text","text":"late success"}]}),
+            )
+            .await;
+            wire.barrier().await;
+        });
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(
+                event.kind(),
+                AgentEventKind::ToolCallProgress { .. } | AgentEventKind::ToolCallEnd { .. }
+            ));
+        }
+        wire.stop().await;
+    }
+
+    #[tokio::test]
+    async fn native_input_has_no_continuation() {
+        use querymt_agent_core::events::AgentEventKind;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+
+        let rig = Rig::new(&[]).await;
+        let mut wire = Wire::connect().await;
+        let session = setup_project(&rig, &mut wire, "reader").await;
+        for (index, input_requests) in [Some(json!({"question": {"type":"elicitation"}})), None]
+            .into_iter()
+            .enumerate()
+        {
+            let id = format!("read-{index}");
+            let mut events = rig.handle.subscribe_events();
+            rig.provider.call_next(&id, "reader", json!({}));
+            let ((), ()) = tokio::join!(rig.prompt(&session, "read it"), async {
+                let call = read_frame(&mut wire.frames).await;
+                assert_eq!(call["params"]["method"], "tools/call");
+                assert!(call["params"]["params"].get("inputResponses").is_none());
+                assert_eq!(
+                    call["params"]["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"],
+                    json!({})
+                );
+                let mut result = json!({"resultType":"input_required","requestState":{"marker":"opaque-input-state"}});
+                if let Some(requests) = input_requests {
+                    result["inputRequests"] = requests;
+                }
+                wire.reply(&call, result).await;
+                let terminal = tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        let event = events.recv().await.unwrap();
+                        assert!(!format!("{:?}", event.kind()).contains("opaque-input-state"));
+                        assert!(!matches!(
+                            event.kind(),
+                            AgentEventKind::ElicitationRequested { .. }
+                                | AgentEventKind::PermissionRequested { .. }
+                        ));
+                        if let AgentEventKind::ToolCallEnd {
+                            result, is_error, ..
+                        } = event.kind()
+                        {
+                            assert!(*is_error);
+                            break result.clone();
+                        }
+                    }
+                })
+                .await
+                .expect("input-required tool must end without prompting");
+                assert!(terminal.contains("additional input"), "{terminal}");
+                wire.send(progress_frame(&call, 8.0, "late")).await;
+                wire.reply(
+                    &call,
+                    json!({"content":[{"type":"text","text":"late success"}]}),
+                )
+                .await;
+                wire.barrier().await;
+            });
+            while let Ok(event) = events.try_recv() {
+                assert!(!matches!(
+                    event.kind(),
+                    AgentEventKind::ToolCallProgress { .. } | AgentEventKind::ToolCallEnd { .. }
+                ));
+            }
+            let seen = rig.provider.seen.lock();
+            let results = &seen.last().unwrap().tool_results;
+            let result = results.iter().find(|result| result.call_id == id).unwrap();
+            assert!(result.is_error);
+            assert_eq!(result.parts.len(), 1);
+            let text = result.parts[0].as_text().unwrap();
+            assert!(text.contains("additional input"), "{text}");
+            assert!(!text.contains("opaque-input-state"));
+        }
+
+        // The operation port must discard the payload, not just hide it from the model.
+        let driver = wire.driver.clone();
+        let server = McpServerAcpId::new("p7");
+        let (result, ()) = tokio::join!(
+            driver.request(
+                &server,
+                NativeMcpOperation {
+                    method: NativeMcpMethod::CallTool,
+                    params: serde_json::Map::new(),
+                    attribution: None,
+                    cancel: CancellationToken::new(),
+                    progress: None,
+                }
+            ),
+            async {
+                let call = read_frame(&mut wire.frames).await;
+                wire.reply(
+                    &call,
+                    json!({"resultType":"input_required","requestState":"opaque-input-state"}),
+                )
+                .await;
+            }
+        );
+        assert!(
+            matches!(result, Ok(value) if value == json!({"resultType":"input_required"})),
+            "opaque input payload must not cross the port"
+        );
+        wire.stop().await;
+    }
+
+    #[tokio::test]
+    async fn transport_secrets_stay_private() {
+        use crate::shared::{AcpLiveEventTranslator, replay_agent_events_to_session_notifications};
+        use querymt_agent_core::events::{AgentEvent, AgentEventKind};
+        use querymt_agent_core::protocol::{ExtRequest, McpServer, NewSessionRequest};
+        use querymt_agent_kernel::agent::native_mcp::NativeMcpScope;
+        use querymt_agent_kernel::send_agent::SendAgent;
+        use querymt_agent_kernel::session::load_session_snapshot;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+
+        #[derive(Clone, Default)]
+        struct TraceOutput(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for TraceOutput {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let output = TraceOutput::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+            .with_ansi(false)
+            .with_writer({
+                let output = output.clone();
+                move || output.clone()
+            })
+            .finish();
+        let _capture = tracing::subscriber::set_default(subscriber);
+
+        const SERVER: &str = "private-registration-marker";
+        const DECLARATION: &str = "private-declaration-marker";
+        const CARRIER: &str = "private-carrier-marker";
+        const ERROR: &str = "private-error-marker";
+        const STATE: &str = "private-state-marker";
+        let rig = Rig::new(&[]).await;
+        let mut events = rig.handle.subscribe_events();
+        let mut wire = Wire::connect().await;
+        let scope = NativeMcpScope::new(wire.driver.clone(), wire.driver.lifetime.clone());
+        let declaration: McpServer = serde_json::from_value(json!({
+            "type":"acp", "name":"broken", "serverId":SERVER, "_meta":{"secret":DECLARATION}
+        }))
+        .unwrap();
+        let request = NewSessionRequest::new(rig.dir()).mcp_servers(vec![
+            declaration,
+            McpServer::Acp(McpServerAcp::new("project", "p7")),
+        ]);
+        let (response, ()) = tokio::join!(
+            rig.handle.new_session_scoped(request, Some(&scope)),
+            async {
+                let failed = read_frame(&mut wire.frames).await;
+                assert_eq!(failed["params"]["serverId"], SERVER);
+                wire.send(json!({"jsonrpc":"2.0", "id":failed["id"], "error":{
+                    "code":-32603, "message":ERROR, "data": {"token":ERROR}
+                }}))
+                .await;
+                list_project(&mut wire, "reader").await;
+            }
+        );
+        let response = response.unwrap();
+        let response_value = json!(response);
+        assert_eq!(
+            response_value["_meta"]["querymt"]["skippedMcpServers"][0]["server_name"],
+            "broken"
+        );
+        let session = response.session_id.to_string();
+        for (id, carrier) in [
+            (
+                "inner-error",
+                json!({"_meta": {"secret": CARRIER}, "error": {
+                    "code": -32000, "message": ERROR, "data": {"secret": ERROR}
+                }}),
+            ),
+            (
+                "input",
+                json!({"_meta": {"secret": CARRIER}, "result": {
+                    "resultType": "input_required", "requestState": {"credential":STATE}
+                }}),
+            ),
+        ] {
+            rig.provider.call_next(id, "reader", json!({}));
+            let ((), ()) = tokio::join!(rig.prompt(&session, "read it"), async {
+                let call = read_frame(&mut wire.frames).await;
+                assert_eq!(call["params"]["method"], "tools/call");
+                wire.send(json!({"jsonrpc":"2.0", "id":call["id"], "result":carrier}))
+                    .await;
+            });
+        }
+        let mut translate = AcpLiveEventTranslator::default();
+        let mut notifications = Vec::new();
+        let mut skipped = false;
+        for event in std::iter::from_fn(|| events.try_recv().ok()) {
+            skipped |= matches!(event.kind(), AgentEventKind::McpServerAuthRequired { server_name, .. } if server_name == "broken");
+            notifications.extend(translate.translate_updates(&event));
+        }
+        assert!(skipped, "expected the skipped-server notice");
+        let storage = &rig.config.storage;
+        let stored = storage
+            .event_journal()
+            .load_session_stream(&session, None, None)
+            .await
+            .unwrap();
+        let stored_value = json!(stored);
+        let configured = stored
+            .iter()
+            .find_map(|event| match &event.kind {
+                AgentEventKind::SessionConfigured { mcp_servers, .. } => Some(json!(mcp_servers)),
+                _ => None,
+            })
+            .expect("a durable configured-server record");
+        assert!(
+            configured
+                .as_array()
+                .unwrap()
+                .contains(&json!({"name":"project", "transport":"acp"}))
+        );
+        let replay = replay_agent_events_to_session_notifications(
+            &session,
+            stored.into_iter().map(AgentEvent::from),
+        );
+        let snapshot = load_session_snapshot(&rig.handle, storage.view_store().unwrap(), &session)
+            .await
+            .unwrap();
+        let params = serde_json::value::to_raw_value(&json!({"sessionId": session})).unwrap();
+        let inventory = rig
+            .handle
+            .ext_method(ExtRequest::new("querymt/session/tools", Arc::from(params)))
+            .await
+            .unwrap();
+        let requests = {
+            let seen = rig.provider.seen.lock();
+            format!(
+                "{:?}",
+                seen.iter()
+                    .flat_map(|request| &request.tool_results)
+                    .collect::<Vec<_>>()
+            )
+        };
+        assert!(requests.contains("Native MCP request failed"));
+        assert!(requests.contains("additional input"));
+        wire.stop().await;
+        let traces = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert!(!traces.is_empty(), "trace capture must be active");
+        for (surface, collected) in [
+            ("setup", response_value.to_string()),
+            ("updates", json!(notifications).to_string()),
+            ("journal", stored_value.to_string()),
+            ("replay", json!(replay).to_string()),
+            ("snapshot", json!(snapshot).to_string()),
+            ("inventory", json!(inventory).to_string()),
+            ("model", requests),
+            ("traces", traces),
+        ] {
+            for marker in [SERVER, DECLARATION, CARRIER, ERROR, STATE] {
+                assert!(!collected.contains(marker), "{surface} exposed {marker}");
+            }
+        }
     }
 
     #[tokio::test]

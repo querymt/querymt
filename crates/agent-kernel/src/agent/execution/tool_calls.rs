@@ -1398,6 +1398,9 @@ async fn run_native_mcp_tool(
         return native_unavailable();
     }
     let cancel = env.cancellation_token.child_token();
+    if cancel.is_cancelled() {
+        return error("Cancelled by user");
+    }
     let _cancel_on_drop = cancel.clone().drop_guard();
     let (progress_tx, mut progress_rx) = tokio::sync::watch::channel(None);
     let (progress_sink, close_progress) = mcp_progress_sink(config, env, call);
@@ -1419,9 +1422,9 @@ async fn run_native_mcp_tool(
     let result = loop {
         tokio::select! {
             biased;
-            _ = cancel.cancelled() => return error("Cancelled by user"),
             _ = tool.route.lifetime.cancelled() => return native_unavailable(),
             result = &mut request => break result,
+            _ = cancel.cancelled() => return error("Cancelled by user"),
             changed = progress_rx.changed(), if progress_open => {
                 progress_open = changed.is_ok();
                 if progress_open && let Some(update) = progress_rx.borrow_and_update().clone() {
@@ -5650,6 +5653,115 @@ mod mcp_tool_tests {
             "{message}"
         );
         assert!(f.harness.log.calls.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unrelated_interactions_survive_input_rejection() {
+        use crate::acp::protocol::{McpServerAcp, McpServerAcpId};
+        use crate::agent::native_mcp::{
+            NativeMcpFailure, NativeMcpMethod, NativeMcpOperation, NativeMcpPort, NativeMcpScope,
+            discover_catalog,
+        };
+        use crate::elicitation::{
+            ElicitationAction, ElicitationResolution, ElicitationResponse, claim_deliveries_in_map,
+            resolve_in_map,
+        };
+        use querymt::tool_decorator::CallFunctionTool;
+
+        struct InputPort;
+        #[async_trait::async_trait]
+        impl NativeMcpPort for InputPort {
+            async fn request(
+                &self,
+                _: &McpServerAcpId,
+                op: NativeMcpOperation,
+            ) -> Result<serde_json::Value, NativeMcpFailure> {
+                Ok(match op.method {
+                    NativeMcpMethod::Discover => json!({
+                        "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}
+                    }),
+                    NativeMcpMethod::ListTools => json!({"tools": [{
+                        "name": "inspect", "inputSchema": {"type": "object"}
+                    }]}),
+                    NativeMcpMethod::CallTool => json!({
+                        "resultType": "input_required", "requestState": "opaque"
+                    }),
+                })
+            }
+        }
+
+        let mut f = skill_fixture().await;
+        f.config.permissions = crate::config::Permissions::new().ask(["harness.echo".parse().unwrap()]);
+        let scope = NativeMcpScope::new(Arc::new(InputPort), tokio_util::sync::CancellationToken::new());
+        let Ok(catalog) = discover_catalog(&scope, &McpServerAcp::new("project", "p7")).await else {
+            panic!("expected a usable native catalog");
+        };
+        let state = f.harness.tool_state.clone();
+        state.publish_native_catalog("project".into(), catalog);
+        let (exec, turn) = f.agent.turn_with_mcp(state.clone()).await;
+        let exec = exec.tools_from(&f.config);
+        let (_, bindings) = f.config.bound_tool_inventory(
+            None, state.ordered_servers(), Some(&exec.tool_config), exec.tool_set(),
+        );
+        *exec.runtime.offered_bindings.lock() = Some(Arc::new(bindings));
+        let mut events = f.config.event_sink.fanout().subscribe();
+        let echo = mock_tool_call("permission-call", "echo", r#"{"text":"hello"}"#);
+        let skill = mock_tool_call("elicitation-call", "skill", r#"{"name":"harness.a"}"#);
+        let native = mock_tool_call("native-call", "inspect", "{}");
+        let peer = McpHarness::start(HarnessOptions { tasks: true, ..HarnessOptions::default() }).await;
+        peer.set_task_script(crate::test_utils::mcp_harness::TaskScript {
+            states: vec![rmcp::model::TaskPayload::InputRequired { input_requests: Default::default() }],
+            ..Default::default()
+        });
+        let task = peer.adapter("task");
+        let verify = async {
+            let map = &f.config.pending_elicitations;
+            let (permission, elicitation) = tokio::time::timeout(Duration::from_secs(2), async {
+                let (mut permission, mut elicitation) = (None, None);
+                loop {
+                    match events.recv().await.unwrap().kind() {
+                        AgentEventKind::PermissionRequested { permission_id, .. } => permission = Some(permission_id.clone()),
+                        AgentEventKind::ElicitationRequested { elicitation_id, .. } => elicitation = Some(elicitation_id.clone()),
+                        _ => {}
+                    }
+                    if let (Some(permission), Some(elicitation)) = (&permission, &elicitation) {
+                        break (permission.clone(), elicitation.clone());
+                    }
+                }
+            }).await.expect("both ordinary interactions are pending");
+            for id in [&permission, &elicitation] {
+                assert_eq!(claim_deliveries_in_map(map, &exec.session_id, Some(id), None, "owner").await.len(), 1);
+            }
+            let (native, peer_result) = tokio::join!(
+                execute_tool_call(&f.config, &native, &exec, &turn), task.call(json!({})),
+            );
+            let native = native.unwrap();
+            assert!(native.is_error);
+            assert!(native.content[0].as_text().unwrap().contains("additional input"));
+            assert!(matches!(peer_result.unwrap_err().downcast_ref::<querymt::mcp::adapter::McpToolError>(),
+                Some(querymt::mcp::adapter::McpToolError::TaskFailed { status, .. }) if status == "input_required"));
+            tokio::time::timeout(Duration::from_secs(2), peer.log.cancel_seen.notified()).await.expect("peer task cancellation");
+            assert_eq!(*peer.log.task_cancels.lock(), ["t1"]);
+            assert_eq!(map.lock().await.len(), 2);
+            for (id, response) in [
+                (permission, ElicitationResponse::permission_selected(OPTION_ALLOW_ONCE)),
+                (elicitation, ElicitationResponse {
+                    action: ElicitationAction::Accept,
+                    content: Some(json!({"q0": "Allow for this session"})),
+                }),
+            ] {
+                assert_ne!(resolve_in_map(map, Some(&exec.session_id), &id, "provider", None, response.clone()).await.unwrap(), ElicitationResolution::Resolved);
+                assert_eq!(resolve_in_map(map, Some(&exec.session_id), &id, "owner", None, response.clone()).await.unwrap(), ElicitationResolution::Resolved);
+                assert_eq!(resolve_in_map(map, Some(&exec.session_id), &id, "owner", None, response).await.unwrap(), ElicitationResolution::NotFound);
+            }
+        };
+        let (echo, skill, ()) = tokio::join!(
+            execute_tool_call(&f.config, &echo, &exec, &turn),
+            execute_tool_call(&f.config, &skill, &exec, &turn),
+            verify,
+        );
+        assert!(!echo.unwrap().is_error);
+        assert!(!skill.unwrap().is_error);
     }
 
     #[tokio::test]

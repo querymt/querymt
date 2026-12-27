@@ -1,5 +1,14 @@
 # Deviations archive
 
+## DEV-20: Verify preserved behavior with temporary faults
+- Ref: tasks 4.6 and 4.7, verification convention
+- Planned: Demonstrate a failing production-path THEN before passing each behavior fixture.
+- Implemented: Temporarily misclassified peer input as failed and traced unredacted native results. Both interaction fixtures failed on peer status and the diagnostics fixture detected opaque state in traces. All three passed after removing both faults.
+- Why: Existing behavior already satisfied the assertions. Fault injection demonstrated sensitivity without changing tests or retaining production changes.
+- Decision: reviewer
+- Status: resolved
+- Decided by: reviewer
+
 ## DEV-17: Account for bound native approvals
 - Ref: tasks.md 4.2; design decision 4
 - Planned: Recheck the bound native route, definition and policy after hooks and approval, without changing peer grants.
@@ -8,6 +17,15 @@
 - Decision: arbiter
 - Status: accepted
 - Decided by: arbiter. “(Accept) Approve the measured kernel allowance increase from 50,660 to 50,711 production lines. Actor-local grant identities, offline argument validation and dispatch revalidation implement design decision 4 at the correct execution boundary.”
+
+## DEV-19: Account for native cancellation ordering
+- Ref: task 4.4; `scripts/agent-kernel-allowance.json`
+- Planned: Preserve the kernel boundary while giving the native transport one terminal winner.
+- Implemented: Raise the measured kernel allowance from 50,735 to 50,753 production lines. Public items, test-support allowance, and package edges are unchanged.
+- Why: Both the native operation and the prepared-call scheduler previously raced the run token; both must let a ready native outcome win without changing peer scheduling or starting a cancelled native operation.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. “(Accept) Raise the measured kernel allowance from 50,735 to 50,753 production lines. All 18 lines support required native cancellation ordering, preserving a completed outcome and preventing cancelled dispatch without changing peer scheduling.”
 
 ## DEV-18: Account for the native progress relay
 - Ref: tasks.md 4.3; design decisions 4 and 5
