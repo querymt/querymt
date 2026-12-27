@@ -803,6 +803,94 @@ mod tests {
         serde_json::from_value(v).expect("valid CallToolResult")
     }
 
+    #[tokio::test]
+    async fn unrelated_interactions_survive_input_rejection() {
+        use rmcp::RoleClient;
+        use rmcp::service::serve_directly;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let client = serve_directly::<RoleClient, _, _, _, _>((), client_io, None);
+        let adapter =
+            McpToolAdapter::try_new(tool_with(None), client.peer().clone(), "peer".into())
+                .expect("valid peer tool");
+        let (reader, mut writer) = tokio::io::split(server_io);
+        let mut lines = BufReader::new(reader).lines();
+        let peer_call = async {
+            let error = adapter
+                .call(json!({}))
+                .await
+                .expect_err("peer task needs input");
+            assert!(
+                matches!(
+                    error.downcast_ref::<McpToolError>(),
+                    Some(McpToolError::TaskFailed { status, .. }) if status == "input_required"
+                ),
+                "peer task should reject additional input: {error:#}"
+            );
+        };
+        let server = async {
+            let call = read_peer_request(&mut lines, "tools/call").await;
+            let mut task = json!({
+                "resultType": "task",
+                "taskId": "peer-task",
+                "status": "working",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "lastUpdatedAt": "2026-01-01T00:00:00Z",
+                "ttlMs": null,
+                "pollIntervalMs": 0,
+            });
+            let reply = json!({"jsonrpc": "2.0", "id": call["id"], "result": task});
+            writer
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+
+            let poll = read_peer_request(&mut lines, "tasks/get").await;
+            assert_eq!(poll["params"]["taskId"], "peer-task");
+            // Reject native input while the peer's task poll is still outstanding.
+            assert!(matches!(
+                map_native_call_result(
+                    json!({"resultType": "input_required", "requestState": "opaque"}),
+                    None,
+                ),
+                Err(NativeToolResultError::InputRequiredUnsupported)
+            ));
+            task["resultType"] = json!("complete");
+            task["status"] = json!("input_required");
+            task["inputRequests"] = json!({});
+            let reply = json!({"jsonrpc": "2.0", "id": poll["id"], "result": task});
+            writer
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+
+            let cancel = read_peer_request(&mut lines, "tasks/cancel").await;
+            assert_eq!(cancel["params"]["taskId"], "peer-task");
+            let reply = json!({"jsonrpc": "2.0", "id": cancel["id"], "result": {}});
+            writer
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        };
+        tokio::join!(peer_call, server);
+        client.cancel().await.expect("peer client shuts down");
+    }
+
+    async fn read_peer_request(
+        lines: &mut tokio::io::Lines<impl tokio::io::AsyncBufRead + Unpin>,
+        expected_method: &str,
+    ) -> Value {
+        let line = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("peer must send {expected_method}"))
+            .expect("read peer request")
+            .expect("peer connection still open");
+        let frame: Value = serde_json::from_str(&line).expect("valid JSON-RPC request");
+        assert_eq!(frame["method"], expected_method, "unexpected peer frame");
+        frame
+    }
+
     fn texts(parts: &[ToolResultPart]) -> Vec<&str> {
         parts
             .iter()
