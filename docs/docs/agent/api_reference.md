@@ -971,6 +971,26 @@ The client replies on that connection with the **outer** ID and an MCP outcome i
 
 The agent next sends `tools/list` with fresh IDs and the same required inner metadata. The provider can return `{"result":{"tools":[{"name":"native_probe","inputSchema":{"type":"object"}}],"ttlMs":60000,"cacheScope":"private"}}` as the outer response's `result` value. No MCP handshake is exchanged. Discovery and listing have neither `sessionId` nor `toolCallId`; an approved `tools/call` after setup may include both when that connection has the active declaration and the IDs are known. `$/cancel_request` targets the outer ACP ID, not the inner `requestId`.
 
+#### Limits and cancellation
+
+| Limit | Client-visible behavior |
+| --- | --- |
+| **60 seconds per native operation**, including queueing | The deadline is absolute; progress does not extend it. A timeout ends the local operation once, without retry. If the request was sent and is still outstanding, QueryMT sends a best-effort `$/cancel_request`, just as it does for explicit cancellation. Cancellation is not rollback: a provider may still finish its work. |
+| **8 native operations per ACP connection**, shared by all sessions and servers | Excess work fails as overloaded without being queued or retried. Queued work and unread results count toward the limit. SDK stdio also keeps an unanswered request's slot until its SDK reply settles or the connection closes. WebSocket and embedded JSON remove the pending entry on cancellation and release the slot after local cleanup. |
+| **1 MiB** serialized native request payload; **1 MiB** successful outer `result` payload on SDK stdio | Oversized native payloads fail the operation. WebSocket and embedded JSON replies are instead subject to the **2 MiB** ACP message cap. |
+| **512 KiB** aggregate decoded binary content per completed tool result | The limit covers images, audio and embedded resource blobs together. An oversized result fails the operation. |
+| **128 distinct `serverId` values per connection**; **1 KiB** each for `serverId` and `name` (UTF-8 bytes) | An ID remains reserved for its original name until the connection ends, even after its references are removed or the provider reports it unavailable. Invalid or conflicting identities fail validation (`-32602`); new IDs beyond the limit are rejected (`-32004`), not evicted. |
+| **60 seconds** for the whole catalog fetch; **32 `tools/list` pages**, **1 MiB** combined discovery and list payloads, **64** levels of JSON nesting | An unusable catalog is not published. Ordinary setup reports `connect_failed` for that server and can continue with healthy servers; independent attach fails. |
+| **4 KiB** of UTF-8 text in a progress notification's `message` | A notification with longer text is ignored. Progress after cancellation or completion is ignored as well. |
+
+An unanswered cancellation **does not close the connection or unregister the server**. Other operations and ordinary ACP traffic can continue. A late reply cannot change the local outcome, retire the registration, or complete another operation. Providers should still answer the original request (with `-32800` if cancelled) so SDK stdio can reclaim the slot. Eight unanswered requests can block new native work on that connection, but do not by themselves block ordinary ACP requests.
+
+ACP transport limits still apply independently:
+
+- **SDK stdio:** 2 MiB per JSON line (excluding its newline), 16 inbound SDK requests through response flush with a separate absolute 60-second response deadline, and 16 queued inbound frames plus 8 reserved for replies and cancellation. The outbound queues hold 16 data frames and 8 cancellation frames. Frame, backlog or inbound response deadline violations can close the connection. When cancelling, failure to withdraw a queued native request or flush a hop cancellation within 2 seconds is a local transport failure; this limit does **not** wait for the provider's reply.
+- **WebSocket and embedded JSON:** 2 MiB per message (also per frame on WebSocket), 16 concurrent ordinary RPC handlers plus 4 reserved for `session/cancel`, and 32 outbound data frames plus 16 control frames. Excess ID-bearing requests can receive `-32004` if the control queue can carry the reply. An oversized message, exhausted control path or stalled output (60-second write limit) can close the connection.
+- **All three:** a connection can track attribution declarations for up to 256 live sessions. An additional live declaration beyond this cap closes the connection rather than evicting an existing one. Actual disconnect, EOF or shutdown retires the connection's native routes.
+
 ### Independent MCP providers (QueryMT extension)
 
 This extension is separate from the MCP-over-ACP draft. Clients must not infer it from `agentCapabilities.mcpCapabilities.acp`. After initialization, supported stock SDK stdio, WebSocket, and embedded JSON connections list **both** `querymt/session/attachMcpProvider` and `querymt/session/detachMcpProvider` under `methods` in `_querymt/capabilities`. Do not use the extension unless both names are listed.

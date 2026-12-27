@@ -30,6 +30,7 @@ const CONTROL_QUEUE: usize = 8;
 const INCOMING_QUEUE: usize = 16;
 const INCOMING_CONTROL: usize = 8;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
+const CANCEL_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const CANCEL_METHOD: &str = "$/cancel_request";
 
 #[derive(Clone, Default)]
@@ -159,6 +160,7 @@ enum WriteState {
     Queued,
     Started,
     Written,
+    CancelFlushed,
 }
 
 #[derive(Clone)]
@@ -274,6 +276,7 @@ impl NativeStdioTransport {
                         .try_send(WriteFrame {
                             bytes: serialize_frame(TransportFrame::Single(reply.into()))?,
                             native: None,
+                            cancel_flushed: None,
                             response_id: Some(id),
                         })
                         .map_err(|_| io::Error::other("ACP output backlog exceeded"));
@@ -417,14 +420,26 @@ impl NativeMcpLink for StdioLink {
         let outcome = tokio::select! {
             biased;
             reply = &mut response => reply,
-            _ = cancel.cancelled() => tokio::select! {
-                biased;
-                reply = &mut response => reply,
-                started = async { writes.wait_for(|state| *state != WriteState::Queued).await.is_ok() } => {
-                    if started {
+            _ = cancel.cancelled() => {
+                let flush_cancel = async {
+                    // A queued request settles locally if the writer withdraws it.
+                    // Otherwise the started frame must finish before the hop cancel can flush.
+                    if writes.wait_for(|state| *state != WriteState::Queued).await.is_ok() {
                         let _ = cancellation.cancel();
+                        let _ = writes.wait_for(|state| *state == WriteState::CancelFlushed).await;
                     }
-                    response.await
+                };
+                tokio::select! {
+                    biased;
+                    reply = &mut response => reply,
+                    flushed = tokio::time::timeout(CANCEL_WRITE_TIMEOUT, flush_cancel) => {
+                        if flushed.is_err() {
+                            self.lifetime.cancel();
+                            return Err(NativeMcpFailure::Disconnected);
+                        }
+                        // The wire is healthy; a missing peer reply only holds this SDK slot.
+                        response.await
+                    }
                 }
             },
         };
@@ -459,7 +474,12 @@ async fn read_frames(
                 .lock()
                 .unwrap_or_else(|err| err.into_inner())
                 .get(reply.id())
-                .is_some_and(|dispatch| *dispatch.state.borrow() != WriteState::Written),
+                .is_some_and(|dispatch| {
+                    matches!(
+                        *dispatch.state.borrow(),
+                        WriteState::Queued | WriteState::Started
+                    )
+                }),
             _ => false,
         };
         if !premature {
@@ -508,6 +528,7 @@ fn is_control(frame: &TransportFrame) -> bool {
 struct WriteFrame {
     bytes: Vec<u8>,
     native: Option<(RawJsonRpcId, Dispatch)>,
+    cancel_flushed: Option<watch::Sender<WriteState>>,
     response_id: Option<RawJsonRpcId>,
 }
 
@@ -599,9 +620,31 @@ async fn capture_frames(
                 return Err(io::Error::other("ACP session declaration limit exceeded"));
             }
         }
+        let cancel_flushed = match &frame {
+            TransportFrame::Single(RawJsonRpcMessage::Notification(notice))
+                if notice.method.as_ref() == CANCEL_METHOD =>
+            {
+                match &notice.params {
+                    Some(RawJsonRpcParams::Object(params)) => params
+                        .get("requestId")
+                        .and_then(|id| serde_json::from_value::<RawJsonRpcId>(id.clone()).ok())
+                        .and_then(|id| {
+                            dispatches
+                                .0
+                                .lock()
+                                .unwrap_or_else(|err| err.into_inner())
+                                .get(&id)
+                                .map(|dispatch| dispatch.state.clone())
+                        }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         permit.send(WriteFrame {
             bytes: serialize_frame(frame)?,
             native,
+            cancel_flushed,
             response_id,
         });
         // Both successful setup responses and native calls use this FIFO.
@@ -707,6 +750,9 @@ async fn write_frames(
             writer.write_all(&frame.bytes).await?;
         }
         writer.flush().await?;
+        if let Some(state) = frame.cancel_flushed {
+            state.send_replace(WriteState::CancelFlushed);
+        }
         if let Some(id) = frame.response_id {
             inbound.flushed(&id);
         }

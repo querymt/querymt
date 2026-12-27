@@ -4011,6 +4011,12 @@ mod independent_provider {
         }
 
         async fn list_tool(&mut self, name: &str) {
+            let frames = self.list_tool_with_ttl(name, 60_000).await;
+            assert_no_session_delivery(&frames);
+        }
+
+        async fn list_tool_with_ttl(&mut self, name: &str, ttl_ms: u64) -> Vec<Value> {
+            let mut frames = Vec::new();
             for (method, result) in [
                 (
                     "server/discover",
@@ -4022,14 +4028,15 @@ mod independent_provider {
                 ),
             ] {
                 let (request, before) = self.until(|m| m["method"] == "mcp/message").await;
-                assert_no_session_delivery(&before);
+                frames.extend(before);
                 assert_eq!(request["params"]["method"], method, "{request}");
                 assert_unattributed(&request);
                 let mut result = result;
-                result["ttlMs"] = json!(60_000);
+                result["ttlMs"] = json!(ttl_ms);
                 result["cacheScope"] = json!("private");
                 self.reply(&request, json!({"result": result})).await;
             }
+            frames
         }
 
         async fn start_prompt(&mut self, id: &str, session: &Value) {
@@ -4087,6 +4094,147 @@ mod independent_provider {
             })
             .count();
         assert_eq!(count, 1, "{frames:?}");
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_cancellation_leaves_embedded_json_usable() {
+        exercise_unanswered_native_json(false, false).await;
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_timeout_leaves_embedded_json_usable() {
+        exercise_unanswered_native_json(false, true).await;
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_cancellation_leaves_websocket_usable() {
+        exercise_unanswered_native_json(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_timeout_leaves_websocket_usable() {
+        exercise_unanswered_native_json(true, true).await;
+    }
+
+    async fn jump_clock(duration: Duration) {
+        // Resume before awaiting socket I/O so Tokio cannot auto-advance its read timeout.
+        tokio::time::pause();
+        tokio::time::advance(duration).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        tokio::time::resume();
+    }
+
+    async fn exercise_unanswered_native_json(websocket: bool, time_out: bool) {
+        let rig = Rig::build(&[], |builder| builder).await;
+        let (mut peer, _unused, _server) = pair(&rig, websocket).await;
+        peer.request("init", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        assert_eq!(
+            peer.result("init").await.0["agentCapabilities"]["mcpCapabilities"]["acp"],
+            true
+        );
+        let mut sessions = Vec::new();
+        for id in ["session-1", "session-2"] {
+            peer.request(
+                id,
+                "session/new",
+                json!({"cwd": rig.dir(), "mcpServers": [
+                    {"type": "acp", "name": "project", "serverId": "p7"}
+                ]}),
+            )
+            .await;
+            peer.list_tool_with_ttl("native_probe", 120_000).await;
+            let session = peer.result(id).await.0["sessionId"].clone();
+            assert!(session.is_string());
+            sessions.push(session);
+        }
+        let [first_session, sibling_session]: [_; 2] = sessions.try_into().unwrap();
+
+        rig.provider
+            .call_next("unanswered", "native_probe", json!({}));
+        peer.start_prompt("first", &first_session).await;
+        let (first, _) = peer.until(|f| f["method"] == "mcp/message").await;
+        assert_eq!(first["params"]["method"], "tools/call");
+        if time_out {
+            jump_clock(Duration::from_secs(58)).await;
+        }
+        rig.provider.call_next("sibling", "native_probe", json!({}));
+        peer.start_prompt("sibling", &sibling_session).await;
+        let (sibling, _) = peer.until(|f| f["method"] == "mcp/message").await;
+        assert_eq!(sibling["params"]["method"], "tools/call");
+        assert_eq!(sibling["params"]["sessionId"], sibling_session);
+        if time_out {
+            jump_clock(Duration::from_secs(3)).await;
+        } else {
+            peer.send_frame(json!({"jsonrpc": "2.0", "method": "session/cancel",
+                "params": {"sessionId": first_session}}))
+                .await;
+        }
+        let mut failed = Vec::new();
+        let mut stop = Value::Null;
+        let mut hop_cancel = Value::Null;
+        // Prompt completion and hop cancellation do not have a fixed wire order.
+        for _ in 0..2 {
+            let (frame, updates) = peer
+                .until(|f| f["method"] == "$/cancel_request" || f["id"] == "first")
+                .await;
+            failed.extend(updates);
+            if frame["method"] == "$/cancel_request" {
+                hop_cancel = frame["params"]["requestId"].clone();
+            } else {
+                stop = frame["result"]["stopReason"].clone();
+            }
+        }
+        assert_eq!(hop_cancel, first["id"]);
+        assert_eq!(stop, if time_out { "end_turn" } else { "cancelled" });
+        assert_failed_once(&failed, "unanswered");
+
+        jump_clock(Duration::from_secs(3)).await;
+        peer.request("ordinary", "_querymt/capabilities", json!({}))
+            .await;
+        peer.result("ordinary").await;
+        peer.reply(
+            &sibling,
+            json!({"result":{"content":[{"type":"text","text":"sibling result"}]}}),
+        )
+        .await;
+        let (reply, updates) = peer.result("sibling").await;
+        assert_eq!(reply["stopReason"], "end_turn");
+        assert!(
+            updates
+                .iter()
+                .any(|f| f["params"]["update"]["toolCallId"] == "sibling"
+                    && f["params"]["update"]["status"] == "completed")
+        );
+
+        rig.provider.call_next("new", "native_probe", json!({}));
+        peer.start_prompt("new", &first_session).await;
+        let (next, _) = peer.until(|f| f["method"] == "mcp/message").await;
+        assert_eq!(next["params"]["method"], "tools/call");
+        assert_ne!(next["id"], first["id"]);
+        peer.send_frame(json!({"jsonrpc":"2.0", "id":first["id"],
+            "error":{"code":-32002,"message":"late"}}))
+            .await;
+        peer.request("barrier", "_querymt/capabilities", json!({}))
+            .await;
+        let (_, before_reply) = peer.result("barrier").await;
+        assert!(!before_reply.iter().any(|f| f["id"] == "new"));
+        peer.reply(
+            &next,
+            json!({"result":{"content":[{"type":"text","text":"new result"}]}}),
+        )
+        .await;
+        let (reply, updates) = peer.result("new").await;
+        assert_eq!(reply["stopReason"], "end_turn");
+        assert!(
+            updates
+                .iter()
+                .any(|f| f["params"]["update"]["toolCallId"] == "new"
+                    && f["params"]["update"]["status"] == "completed")
+        );
+        let seen = rig.provider.seen.lock();
+        let latest = seen.last().unwrap().tool_results.last().unwrap();
+        assert_eq!(latest.parts[0].as_text(), Some("new result"));
     }
 
     async fn pair(

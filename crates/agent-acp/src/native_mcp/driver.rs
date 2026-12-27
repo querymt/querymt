@@ -224,7 +224,6 @@ const MAX_DECODED_MEDIA_BYTES: usize = 512 * 1024;
 const MAX_REGISTRATIONS: usize = 128;
 const MAX_IDENTITY_BYTES: usize = 1024;
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
-const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn check_payload_size(payload: &impl serde::Serialize) -> Result<(), NativeMcpFailure> {
     struct Budget(usize);
@@ -620,15 +619,12 @@ impl OperationWait {
             result: Err(error),
             _unread: None,
         });
-        match tokio::time::timeout(CLEANUP_TIMEOUT, &mut pending).await {
-            Ok(reply) if is_registration_unavailable(&reply) => {
-                active.retire_registration(&registration);
-            }
-            Ok(_) => {}
-            Err(_) => {
-                // The SDK retains its pending entry until settlement or EOF.
-                lifetime.cancel();
-            }
+        // Stdio's SDK retains its pending entry until settlement or EOF. Keep
+        // the slot charged, but never let a late reply affect live work.
+        tokio::select! {
+            biased;
+            _ = lifetime.cancelled() => {},
+            _ = &mut pending => {},
         }
     }
 }
@@ -1877,8 +1873,136 @@ mod tests {
         wire.stop().await;
     }
 
-    #[tokio::test]
-    async fn disconnect_interrupts_pending_work_after_cleanup_timeout() {
+    #[tokio::test(start_paused = true)]
+    async fn unanswered_native_cancellation_leaves_sdk_stdio_usable() {
+        exercise_unanswered_native_stdio(false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unanswered_native_timeout_leaves_sdk_stdio_usable() {
+        exercise_unanswered_native_stdio(true).await;
+    }
+
+    async fn exercise_unanswered_native_stdio(time_out: bool) {
+        let mut wire = Wire::connect().await;
+        let driver = wire.driver.clone();
+        let server = McpServerAcpId::new("p7");
+        let cancel = CancellationToken::new();
+        let operation = || NativeMcpOperation {
+            method: NativeMcpMethod::CallTool,
+            params: serde_json::Map::new(),
+            attribution: None,
+            cancel: CancellationToken::new(),
+            progress: None,
+        };
+        let (progress, mut progress_rx) = watch::channel(None);
+        let call = driver.request(
+            &server,
+            NativeMcpOperation {
+                cancel: cancel.clone(),
+                progress: Some(progress),
+                ..operation()
+            },
+        );
+        tokio::pin!(call);
+        assert!(futures_util::poll!(call.as_mut()).is_pending());
+        let request = read_frame(&mut wire.frames).await;
+        if time_out {
+            tokio::time::advance(Duration::from_secs(59)).await;
+            wire.send(progress_frame(&request, 1.0, "still working"))
+                .await;
+            tokio::time::timeout(Duration::from_millis(100), progress_rx.changed())
+                .await
+                .expect("progress must arrive before the operation deadline")
+                .unwrap();
+        }
+        let sibling = wire.call(None);
+        let sibling_frame = read_frame(&mut wire.frames).await;
+        if time_out {
+            tokio::time::advance(Duration::from_millis(1010)).await;
+            assert!(
+                matches!(
+                    tokio::time::timeout(Duration::from_millis(100), call).await,
+                    Ok(Err(NativeMcpFailure::TimedOut))
+                ),
+                "progress must not reset the 60 second deadline"
+            );
+        } else {
+            cancel.cancel();
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_millis(100), call).await,
+                Ok(Err(NativeMcpFailure::Cancelled))
+            ));
+        }
+        let cancellation = read_frame(&mut wire.frames).await;
+        assert_eq!(cancellation["method"], "$/cancel_request");
+        assert_eq!(cancellation["params"]["requestId"], request["id"]);
+
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(
+            !driver.lifetime.is_cancelled(),
+            "an unanswered hop cancellation must not close stdio"
+        );
+        wire.barrier().await;
+        wire.reply(&sibling_frame, json!({"value":"sibling"})).await;
+        assert_eq!(
+            call_result(sibling).await.ok(),
+            Some(json!({"value":"sibling"}))
+        );
+
+        let mut next = wire.call(None);
+        let next_frame = read_frame(&mut wire.frames).await;
+        assert_ne!(next_frame["id"], request["id"]);
+        // A late unavailable error must neither complete the new call nor retire its server.
+        wire.send(json!({"jsonrpc":"2.0", "id":request["id"],
+            "error":{"code":-32002,"message":"late"}}))
+            .await;
+        wire.barrier().await;
+        tokio::time::timeout(Duration::from_millis(100), async {
+            while driver.active.slots.lock().unwrap().len() != 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("late response must settle only the cancelled slot");
+        assert!(futures_util::poll!(&mut next).is_pending());
+        wire.reply(&next_frame, json!({"value":"new"})).await;
+        assert_eq!(call_result(next).await.ok(), Some(json!({"value":"new"})));
+
+        // A second unanswered cancellation still consumes a slot past the old grace period.
+        let calls: Vec<_> = (0..MAX_ACTIVE_OPERATIONS).map(|_| operation()).collect();
+        let cancel = calls[0].cancel.clone();
+        let mut calls: Vec<_> = calls
+            .into_iter()
+            .map(|op| Box::pin(driver.request(&server, op)))
+            .collect();
+        for call in &mut calls {
+            assert!(futures_util::poll!(call.as_mut()).is_pending());
+            assert_eq!(read_frame(&mut wire.frames).await["method"], "mcp/message");
+        }
+        cancel.cancel();
+        assert!(matches!(
+            calls.remove(0).await,
+            Err(NativeMcpFailure::Cancelled)
+        ));
+        assert_eq!(
+            read_frame(&mut wire.frames).await["method"],
+            "$/cancel_request"
+        );
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_overloaded(
+            driver.request(&server, operation()),
+            "unsettled SDK requests stay charged",
+        )
+        .await;
+        wire.barrier().await;
+        wire.stop().await;
+        drop(calls);
+        assert!(driver.active.slots.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_native_sdk_stdio_write_closes_connection() {
         let mut wire = Wire::connect().await;
         let driver = wire.driver.clone();
         let server = McpServerAcpId::new("p7");
@@ -1887,7 +2011,10 @@ mod tests {
             &server,
             NativeMcpOperation {
                 method: NativeMcpMethod::CallTool,
-                params: serde_json::Map::new(),
+                params: json!({"arguments": {"text": "x".repeat(32 * 1024)}})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
                 attribution: None,
                 cancel: cancel.clone(),
                 progress: None,
@@ -1895,19 +2022,14 @@ mod tests {
         );
         tokio::pin!(call);
         assert!(futures_util::poll!(call.as_mut()).is_pending());
-        let request = read_frame(&mut wire.frames).await;
+        // Observe the first bytes without draining the rest of the frame.
+        assert!(!wire.frames.get_mut().fill_buf().await.unwrap().is_empty());
         cancel.cancel();
         assert!(matches!(call.await, Err(NativeMcpFailure::Cancelled)));
-        let cancellation = read_frame(&mut wire.frames).await;
-        assert_eq!(cancellation["method"], "$/cancel_request");
-        assert_eq!(cancellation["params"]["requestId"], request["id"]);
-        // Keep the peer open and silent: the driver's cleanup deadline, not
-        // EOF from the peer or a test abort, must close the physical transport.
-        tokio::time::timeout(Duration::from_secs(4), &mut wire.server)
+        tokio::time::timeout(Duration::from_secs(3), wire.server)
             .await
-            .expect("driver revocation must reap a silent peer's transport")
+            .expect("a partially written frame cannot be withdrawn or left stalled")
             .unwrap();
-        assert!(wire.frames.next_line().await.unwrap().is_none());
         assert!(driver.active.slots.lock().unwrap().is_empty());
     }
 

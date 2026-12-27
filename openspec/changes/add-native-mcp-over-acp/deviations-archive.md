@@ -1,5 +1,15 @@
 # Deviations archive
 
+## DEV-32: Keep unanswered SDK cancellation local to its operation
+
+- Ref: `design.md`, decision 5; tasks 2.3 and 2.4.
+- Planned: Do not wait indefinitely for remote acknowledgment. The first implementation revoked the connection after 2 seconds without SDK settlement.
+- Implemented: Deliver the terminal outcome immediately. Bound local stdio cancellation writes or queued withdrawal to 2 seconds. Retain the SDK waiter and slot until reply or teardown, discarding late outcomes including registration-unavailable errors. JSON drivers remove pending entries locally.
+- Why: Releasing slots before SDK settlement would allow unbounded pending entries.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter — “(Accept bounded SDK waiter retention) Retain each operation’s slot until late reply or connection teardown, independently of immediate terminal delivery. This preserves cancellation isolation, bounds SDK state, and returns `Overloaded` at saturation without disconnecting a healthy connection, consistent with the existing spec and design.”
+
 ## DEV-31: Notify idle sessions on ordinary native route loss
 
 - Ref: `session-tool-inventory / Revoke native tools promptly and privately`, tasks 3.5 and 6.4.
