@@ -17,6 +17,127 @@ use std::sync::Arc;
 
 const STATES: [&str; 4] = ["plain", "workspace", "profiles", "workspace-profiles"];
 
+#[tokio::test]
+async fn existing_rust_consumers_compile_unchanged() {
+    use querymt::mcp::adapter::McpToolAdapter;
+    use querymt_agent::acp::shared::{
+        RpcDispatchContext, RpcDispatchState, dispatch_rpc_message_with_context,
+        handle_rpc_message, handle_rpc_message_with_context,
+    };
+    use querymt_agent::acp::websocket::EmbeddedAcpConnection;
+    use querymt_agent::agent::core::{
+        McpToolSnapshot, McpToolState, ServerPublication, ServerTools,
+    };
+    use querymt_agent_kernel::control::capabilities_fixtures::{Case, State};
+    use std::collections::HashMap;
+
+    let tools: HashMap<String, Arc<McpToolAdapter>> = HashMap::new();
+    let adapters: Vec<Arc<McpToolAdapter>> = Vec::new();
+    let snapshot = McpToolSnapshot {
+        tools,
+        servers: vec![ServerTools {
+            name: "peer".into(),
+            tools: adapters.clone(),
+        }],
+        server_order: vec!["peer".into()],
+        skills: Vec::new(),
+        skill_servers: HashMap::new(),
+    };
+    let borrowed: Option<&[Arc<McpToolAdapter>]> = snapshot.server_tools("peer");
+    assert!(matches!(borrowed, Some([])));
+    let state = McpToolState::empty();
+    state.publish_server(
+        ServerPublication {
+            server: "peer".into(),
+            tools: adapters,
+            skills: None,
+            skill_peer: None,
+            oauth: false,
+        },
+        None,
+    );
+    let loaded = state.load();
+    let _: &HashMap<String, Arc<McpToolAdapter>> = &loaded.tools;
+
+    let case = Case::new_with(
+        State {
+            workspace: false,
+            profiles: false,
+        },
+        |config, _| querymt_agent::local_handle(config),
+    )
+    .await;
+    let agent = Arc::new(case.handle);
+    let request = || {
+        serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"#,
+        )
+        .unwrap()
+    };
+    let context = || RpcDispatchContext {
+        session_hooks: None,
+        session_bridge: None,
+        elicitation_recovery: None,
+        translator: None,
+        session_load: None,
+        delivery: None,
+    };
+    let owners = Default::default();
+    let pending = Default::default();
+    assert!(
+        handle_rpc_message(agent.as_ref(), &owners, &pending, "direct", request())
+            .await
+            .response
+            .unwrap()
+            .error
+            .is_none()
+    );
+    assert!(
+        handle_rpc_message_with_context(
+            agent.as_ref(),
+            &owners,
+            &pending,
+            "scoped",
+            request(),
+            context()
+        )
+        .await
+        .response
+        .unwrap()
+        .error
+        .is_none()
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    dispatch_rpc_message_with_context(
+        RpcDispatchState {
+            agent: agent.clone(),
+            session_owners: owners,
+            pending_elicitations: pending,
+            conn_id: "dispatch".into(),
+            tx,
+        },
+        request(),
+        context(),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&rx.recv().await.unwrap()).unwrap()["result"]["protocolVersion"],
+        1
+    );
+
+    let (connection, mut rx) = EmbeddedAcpConnection::open(agent, None).await;
+    connection
+        .receive_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&rx.recv().await.unwrap()).unwrap()["result"]["protocolVersion"],
+        1
+    );
+}
+
 pub(crate) fn baseline(build: &str, state: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../agent-kernel/tests/fixtures/capabilities")

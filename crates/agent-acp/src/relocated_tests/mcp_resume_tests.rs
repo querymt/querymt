@@ -48,6 +48,66 @@ async fn second_client_replaces_the_list() {
     assert_eq!(notifications[0]["params"]["session_id"], session.as_str());
 }
 
+#[tokio::test]
+async fn no_return_route() {
+    use crate::shared::{RpcMessage, handle_rpc_message};
+    use serde_json::json;
+
+    let rig = Rig::new(&[]).await;
+    let owners = Default::default();
+    let pending = Default::default();
+    let send = |method: &str, params| {
+        handle_rpc_message(
+            rig.handle.as_ref(),
+            &owners,
+            &pending,
+            "request-only",
+            RpcMessage {
+                jsonrpc: "2.0".into(),
+                method: method.into(),
+                params,
+                id: Some(json!(1)),
+            },
+        )
+    };
+    let setup = || {
+        json!({
+            "cwd": rig.dir(),
+            "mcpServers": [{"type": "acp", "name": "project", "serverId": "p7"}]
+        })
+    };
+    let init = send("initialize", json!({"protocolVersion": 1})).await;
+    assert_ne!(
+        init.response.unwrap().result.unwrap()["agentCapabilities"]["mcpCapabilities"]["acp"],
+        true
+    );
+
+    let session_id = rig.new_session(Vec::new()).await;
+    for method in [
+        "session/fork",
+        "session/new",
+        "session/load",
+        "session/resume",
+    ] {
+        let mut params = setup();
+        if method != "session/new" {
+            params["sessionId"] = json!(session_id);
+        }
+        let output = send(method, params).await;
+        assert!(output.notifications.is_empty());
+        let error = output
+            .response
+            .unwrap()
+            .error
+            .expect("native setup rejected");
+        assert_eq!(error["code"], -32602, "{method}: {error}");
+        assert_eq!(
+            error["data"], "Native MCP declarations require an initialized duplex ACP connection",
+            "{method}"
+        );
+    }
+}
+
 mod tools_changed {
     use super::*;
 

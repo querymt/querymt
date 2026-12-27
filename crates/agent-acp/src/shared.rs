@@ -3677,6 +3677,21 @@ pub async fn is_event_owned(
 #[cfg(test)]
 use querymt_agent_kernel::agent::session_registry::config_options as session_config_options;
 
+fn has_native_mcp_declarations(method: &str, params: &serde_json::Value) -> bool {
+    (method == AGENT_METHOD_NAMES.session_new
+        || method == AGENT_METHOD_NAMES.session_load
+        || method == AGENT_METHOD_NAMES.session_resume
+        || method == AGENT_METHOD_NAMES.session_fork)
+        && params
+            .get("mcpServers")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|servers| {
+                servers.iter().any(|server| {
+                    server.get("type").and_then(serde_json::Value::as_str) == Some("acp")
+                })
+            })
+}
+
 /// Handle an RPC request and return a response.
 ///
 /// This function routes JSON-RPC methods to the appropriate `SendAgent` trait methods.
@@ -3721,6 +3736,10 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
     let result: Result<serde_json::Value, Error> =
         run_with_acp_span(&rpc_method, &rpc_params, async {
             let method = req.method.clone();
+            if has_native_mcp_declarations(&method, &req.params) {
+                return Err(Error::invalid_params()
+                    .data("Native MCP declarations require an initialized duplex ACP connection"));
+            }
             match method.as_str() {
                 m if m == AGENT_METHOD_NAMES.initialize => {
                     match serde_json::from_value::<querymt_agent_kernel::acp::protocol::InitializeRequest>(

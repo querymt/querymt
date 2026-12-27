@@ -62,6 +62,15 @@ impl AcpServer {
     }
 
     pub async fn run_stdio(self) -> anyhow::Result<()> {
+        self.run_lines(tokio::io::stdin(), tokio::io::stdout())
+            .await
+    }
+
+    async fn run_lines(
+        self,
+        input: impl tokio::io::AsyncRead + Unpin,
+        mut output: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
+    ) -> anyhow::Result<()> {
         let state = ServerState {
             agent: self.agent,
             pending_elicitations: self.pending_elicitations,
@@ -75,20 +84,18 @@ impl AcpServer {
         spawn_event_forwarders(&state, conn_id.clone(), tx.clone());
 
         let send_task = tokio::spawn(async move {
-            let mut stdout = tokio::io::stdout();
             while let Some(msg) = rx.recv().await {
-                if stdout.write_all(msg.as_bytes()).await.is_err() {
+                if output.write_all(msg.as_bytes()).await.is_err() {
                     break;
                 }
-                if stdout.write_all(b"\n").await.is_err() {
+                if output.write_all(b"\n").await.is_err() {
                     break;
                 }
-                let _ = stdout.flush().await;
+                let _ = output.flush().await;
             }
         });
 
-        let stdin = BufReader::new(tokio::io::stdin());
-        let mut lines = stdin.lines();
+        let mut lines = BufReader::new(input).lines();
 
         while let Some(line) = lines.next_line().await? {
             if line.trim().is_empty() {
@@ -114,5 +121,56 @@ impl AcpServer {
         send_task.abort();
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+    use serde_json::{Value, json};
+
+    #[tokio::test]
+    async fn no_return_route_on_line_stdio() {
+        let rig = Rig::new(&[]).await;
+        let session_id = rig.new_session(Vec::new()).await;
+        let (client, server) = tokio::io::duplex(8192);
+        let (input, output) = tokio::io::split(server);
+        let server = tokio::spawn(AcpServer::new(rig.handle.clone()).run_lines(input, output));
+        let (input, mut output) = tokio::io::split(client);
+        let mut lines = BufReader::new(input).lines();
+        let params = json!({
+            "sessionId": session_id,
+            "cwd": rig.dir(),
+            "mcpServers": [{"type": "acp", "name": "project", "serverId": "p7"}]
+        });
+        for (id, method, params) in [
+            (1, "initialize", json!({"protocolVersion": 1})),
+            (2, "session/fork", params),
+        ] {
+            let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            output
+                .write_all(format!("{request}\n").as_bytes())
+                .await
+                .unwrap();
+            let line = tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let response: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(response["id"], id);
+            if id == 1 {
+                assert!(response.get("error").is_none());
+                assert_ne!(
+                    response["result"]["agentCapabilities"]["mcpCapabilities"]["acp"],
+                    true
+                );
+            } else {
+                assert_eq!(response["error"]["code"], -32602, "{response}");
+            }
+        }
+        output.shutdown().await.unwrap();
+        server.await.unwrap().unwrap();
     }
 }
