@@ -18,3 +18,30 @@
 - Status: accepted
 - Decided by: arbiter
   > (Accept measured increase) Raise the kernel allowance from 49,655 to 49,812 production lines. The 157-line increase covers the design-required scoped port and additive entry points, preserves existing signatures and package boundaries, and satisfies the gate’s documented deviation policy.
+
+## DEV-3: Driver accounting verified before transport budgets
+- Ref: `tasks.md`, 2.3; `design.md`, section 5
+- Planned: Bound registration history, active work, bytes and queues through release, with control capacity reserved.
+- Implemented: Verified per-connection operation slots, native JSON payload limits, and retained capacity through delayed cancellation settlement and unread outcomes. Raw frame, decoded media, registration, and general transport queue budgets and control reserve are not implemented. Task 2.3 remains unticked and native advertisement remains off.
+- Why: The pinned SDK byte-stream adapter parses unbounded lines and its actors use unbounded queues before the operation driver sees a frame. A driver payload check cannot substitute for bounding those transport resources.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer
+
+## DEV-4: Worker cancellation precedes physical writer integration
+- Ref: `tasks.md`, 2.4; `design.md`, section 5
+- Planned: Suppress unsent work and reap worker and transport state under deadlines.
+- Implemented: The driver resolves cancellation, deadlines and EOF locally, tracks workers through settlement, and revokes admission if the link does not settle. The SDK publishes into a queue and arms cancellation at publication; the fixture proves cancellation before publication, not between enqueue and the first byte. Production transport shutdown wiring and deadline-specific fixtures remain open. Task 2.4 remains unticked.
+- Why: The SDK prepared-request handle does not let the driver withdraw an already queued frame or close the physical edge. That needs a writer boundary and connection-owned teardown before advertisement.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer
+
+## DEV-5: Physical stdio limits before full connection admission
+- Ref: `tasks.md`, 2.3; `design.md`, section 5
+- Planned: Bound registration history, decoded media, and every connection queue through release, with reserved control capacity.
+- Implemented: Bounded raw lines, the input handoff and serialized output lanes on the SDK stdio duplex path. Reserved control slots and verified they can make progress ahead of queued native frames. Task 2.3 remains unticked and native advertisement stays off.
+- Why: The SDK exposes its transport channel but not bounded admission to its internal outgoing, task or parked-message queues. Those producers and handlers need admission limits before stock activation. Registration admission and decoded media have no wired call sites yet.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer

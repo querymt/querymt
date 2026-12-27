@@ -1,0 +1,383 @@
+//! Physical writer boundary for native requests on SDK stdio connections.
+
+use super::driver::{NativeMcpLink, decode_sdk_reply};
+use agent_client_protocol::{
+    Channel, Client, JsonRpcMessage, RawJsonRpcError, RawJsonRpcId, RawJsonRpcMessage,
+    RawJsonRpcResponse, TransportFrame, v1::ConnectionTo,
+};
+use futures_util::{Stream, StreamExt};
+use querymt_agent_kernel::acp::protocol::MessageMcpRequest;
+use querymt_agent_kernel::agent::native_mcp::NativeMcpFailure;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
+
+// Item limits times the frame limit bound the serialized backlog, plus one
+// frame each for capture and the physical writer. Hop cancellation has its
+// own reserve and never interleaves bytes with a frame already in progress.
+const FRAME_BYTES: usize = 2 * 1024 * 1024;
+const DATA_QUEUE: usize = 16;
+const CONTROL_QUEUE: usize = 8;
+const INCOMING_QUEUE: usize = 16;
+const INCOMING_CONTROL: usize = 8;
+const CANCEL_METHOD: &str = "$/cancel_request";
+
+#[derive(Clone, Default)]
+struct Dispatches(Arc<Mutex<HashMap<RawJsonRpcId, Dispatch>>>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteState {
+    Queued,
+    Started,
+    Written,
+}
+
+#[derive(Clone)]
+struct Dispatch {
+    cancel: CancellationToken,
+    state: watch::Sender<WriteState>,
+}
+
+/// The physical half of an SDK connection. The owner drives `run` alongside
+/// the SDK using the returned channel, and drops both futures on revocation.
+pub struct NativeStdioTransport {
+    channel: Channel,
+    dispatches: Dispatches,
+    lifetime: CancellationToken,
+}
+
+/// Cloneable handle for binding the SDK's allocator and pending response table
+/// to this transport's physical writer.
+#[derive(Clone)]
+pub struct NativeStdioLink {
+    dispatches: Dispatches,
+    lifetime: CancellationToken,
+}
+
+impl NativeStdioTransport {
+    pub fn new(lifetime: CancellationToken) -> (Self, Channel, NativeStdioLink) {
+        let (sdk, channel) = Channel::duplex();
+        let dispatches = Dispatches::default();
+        let link = NativeStdioLink {
+            dispatches: dispatches.clone(),
+            lifetime: lifetime.clone(),
+        };
+        (
+            Self {
+                channel,
+                dispatches,
+                lifetime,
+            },
+            sdk,
+            link,
+        )
+    }
+
+    pub async fn run(
+        self,
+        reader: impl AsyncRead + Unpin,
+        writer: impl AsyncWrite + Unpin,
+    ) -> io::Result<()> {
+        let Self {
+            channel,
+            dispatches,
+            lifetime,
+        } = self;
+        let _revoke = lifetime.clone().drop_guard();
+        let (rx, tx) = channel.into_parts();
+        let deliver = |frame| {
+            let limit = INCOMING_QUEUE
+                + if is_control(&frame) {
+                    INCOMING_CONTROL
+                } else {
+                    0
+                };
+            if tx.len() >= limit {
+                return Err(io::Error::other("ACP input backlog exceeded"));
+            }
+            tx.unbounded_send(frame)
+                .map_err(|_| io::ErrorKind::BrokenPipe.into())
+        };
+        let (data_tx, data_rx) = mpsc::channel(DATA_QUEUE);
+        let (control_tx, control_rx) = mpsc::channel(CONTROL_QUEUE);
+        tokio::select! {
+            biased;
+            _ = lifetime.cancelled() => Ok(()),
+            result = read_frames(reader, &dispatches, &deliver) => { lifetime.cancel(); result },
+            result = write_frames(writer, data_rx, control_rx, &deliver) => { lifetime.cancel(); result },
+            result = capture_frames(rx, &dispatches, data_tx, control_tx) => { lifetime.cancel(); result },
+        }
+    }
+}
+
+impl NativeStdioLink {
+    pub fn bind(self, sdk: ConnectionTo<Client>) -> impl NativeMcpLink {
+        StdioLink {
+            sdk,
+            dispatches: self.dispatches,
+            lifetime: self.lifetime,
+        }
+    }
+}
+
+struct StdioLink {
+    sdk: ConnectionTo<Client>,
+    dispatches: Dispatches,
+    lifetime: CancellationToken,
+}
+
+struct DispatchGuard<'a>(&'a Dispatches, RawJsonRpcId);
+
+impl Drop for DispatchGuard<'_> {
+    fn drop(&mut self) {
+        self.0
+            .0
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .remove(&self.1);
+    }
+}
+
+#[async_trait::async_trait]
+impl NativeMcpLink for StdioLink {
+    async fn request(
+        &self,
+        req: MessageMcpRequest,
+        cancel: CancellationToken,
+    ) -> Result<Value, NativeMcpFailure> {
+        if self.lifetime.is_cancelled() || self.sdk.is_incoming_closed() {
+            return Err(NativeMcpFailure::Disconnected);
+        }
+        if cancel.is_cancelled() {
+            return Err(NativeMcpFailure::Cancelled);
+        }
+        let message = req
+            .to_untyped_message()
+            .map_err(|_| NativeMcpFailure::InvalidCarrier)?;
+        let prepared = self.sdk.prepare_request(message);
+        let id = prepared.raw_id().clone();
+        let (state, mut writes) = watch::channel(WriteState::Queued);
+        self.dispatches
+            .0
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(
+                id.clone(),
+                Dispatch {
+                    state,
+                    cancel: cancel.clone(),
+                },
+            );
+        let _dispatch = DispatchGuard(&self.dispatches, id);
+        let cancellation = prepared.cancellation_handle();
+        let response = prepared.block_task();
+        tokio::pin!(response);
+        let outcome = tokio::select! {
+            biased;
+            reply = &mut response => reply,
+            _ = cancel.cancelled() => tokio::select! {
+                biased;
+                reply = &mut response => reply,
+                started = async { writes.wait_for(|state| *state != WriteState::Queued).await.is_ok() } => {
+                    if started {
+                        let _ = cancellation.cancel();
+                    }
+                    response.await
+                }
+            },
+        };
+        if outcome.is_err() && self.lifetime.is_cancelled() {
+            return Err(NativeMcpFailure::Disconnected);
+        }
+        // Local withdrawal may settle the SDK slot before the worker polls
+        // cancellation. It is not a provider error.
+        if cancel.is_cancelled() && *writes.borrow() == WriteState::Queued {
+            return Err(NativeMcpFailure::Cancelled);
+        }
+        decode_sdk_reply(&self.sdk, outcome)
+    }
+}
+
+async fn read_frames(
+    reader: impl AsyncRead + Unpin,
+    dispatches: &Dispatches,
+    deliver: impl Fn(TransportFrame) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    while read_frame(&mut reader, &mut bytes).await? {
+        let line = String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(&bytes));
+        if line.len() > FRAME_BYTES {
+            return Err(io::Error::other("decoded ACP frame exceeds size limit"));
+        }
+        let frame = TransportFrame::parse_json(&line);
+        let premature = match &frame {
+            TransportFrame::Single(RawJsonRpcMessage::Response(reply)) => dispatches
+                .0
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .get(reply.id())
+                .is_some_and(|dispatch| *dispatch.state.borrow() != WriteState::Written),
+            _ => false,
+        };
+        if !premature {
+            deliver(frame)?;
+        }
+        bytes.clear();
+        tokio::task::consume_budget().await;
+    }
+    Ok(())
+}
+
+async fn read_frame(
+    reader: &mut BufReader<impl AsyncRead + Unpin>,
+    bytes: &mut Vec<u8>,
+) -> io::Result<bool> {
+    loop {
+        let buf = reader.fill_buf().await?;
+        if buf.is_empty() {
+            return Ok(!bytes.is_empty());
+        }
+        let end = buf.iter().position(|byte| *byte == b'\n');
+        let len = end.unwrap_or(buf.len());
+        if bytes.len() + len > FRAME_BYTES {
+            return Err(io::Error::other("ACP input frame exceeds size limit"));
+        }
+        bytes.extend_from_slice(&buf[..len]);
+        reader.consume(len + usize::from(end.is_some()));
+        if end.is_some() {
+            return Ok(true);
+        }
+    }
+}
+
+fn is_hop_cancel(frame: &TransportFrame) -> bool {
+    matches!(frame, TransportFrame::Single(RawJsonRpcMessage::Notification(notice))
+        if notice.method.as_ref() == CANCEL_METHOD)
+}
+
+fn is_control(frame: &TransportFrame) -> bool {
+    matches!(
+        frame,
+        TransportFrame::Single(RawJsonRpcMessage::Response(_))
+    ) || is_hop_cancel(frame)
+}
+
+struct WriteFrame {
+    bytes: Vec<u8>,
+    native: Option<(RawJsonRpcId, Dispatch)>,
+}
+
+async fn capture_frames(
+    mut rx: impl Stream<Item = TransportFrame> + Unpin,
+    dispatches: &Dispatches,
+    data: mpsc::Sender<WriteFrame>,
+    control: mpsc::Sender<WriteFrame>,
+) -> io::Result<()> {
+    while let Some(frame) = rx.next().await {
+        let lane = if is_hop_cancel(&frame) {
+            &control
+        } else {
+            &data
+        };
+        let permit = lane
+            .try_reserve()
+            .map_err(|_| io::Error::other("ACP output backlog exceeded"))?;
+        let native = match &frame {
+            TransportFrame::Single(RawJsonRpcMessage::Request(request))
+                if request.method.as_ref() == super::MESSAGE_METHOD =>
+            {
+                let dispatch = dispatches
+                    .0
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .get(&request.id)
+                    .cloned()
+                    .ok_or_else(|| io::Error::other("untracked native MCP request"))?;
+                Some((request.id.clone(), dispatch))
+            }
+            _ => None,
+        };
+        permit.send(WriteFrame {
+            bytes: serialize_frame(frame)?,
+            native,
+        });
+        tokio::task::consume_budget().await;
+    }
+    // Dropping the lane senders lets the writer drain accepted frames.
+    drop((data, control));
+    std::future::pending().await
+}
+
+fn serialize_frame(frame: TransportFrame) -> io::Result<Vec<u8>> {
+    struct Budget(Vec<u8>);
+    impl io::Write for Budget {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.0.len() + buf.len() > FRAME_BYTES {
+                return Err(io::Error::other("ACP output frame exceeds size limit"));
+            }
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut output = Budget(Vec::new());
+    match frame {
+        TransportFrame::Single(message) => {
+            message.serialize(&mut serde_json::Serializer::new(&mut output))?;
+        }
+        _ => return Err(io::Error::other("unexpected malformed ACP output")),
+    }
+    output.0.push(b'\n');
+    Ok(output.0)
+}
+
+async fn write_frames(
+    mut writer: impl AsyncWrite + Unpin,
+    mut data: mpsc::Receiver<WriteFrame>,
+    mut control: mpsc::Receiver<WriteFrame>,
+    deliver: impl Fn(TransportFrame) -> io::Result<()>,
+) -> io::Result<()> {
+    loop {
+        let frame = tokio::select! {
+            biased;
+            Some(frame) = control.recv() => frame,
+            Some(frame) = data.recv() => frame,
+            else => return Ok(()),
+        };
+        if let Some((id, dispatch)) = frame.native {
+            let offset;
+            tokio::select! {
+                biased;
+                _ = dispatch.cancel.cancelled() => {
+                    // Release the SDK response slot without a request or a hop
+                    // cancellation reaching the wire.
+                    drop(frame.bytes);
+                    let reply = RawJsonRpcResponse::new(id, Err(Box::new(RawJsonRpcError::new(-32800, "Cancelled before dispatch"))));
+                    deliver(TransportFrame::Single(reply.into()))?;
+                    continue;
+                }
+                written = writer.write(&frame.bytes) => {
+                    offset = written?;
+                    if offset == 0 {
+                        return Err(io::ErrorKind::WriteZero.into());
+                    }
+                    dispatch.state.send_replace(WriteState::Started);
+                }
+            }
+            writer.write_all(&frame.bytes[offset..]).await?;
+            drop(frame.bytes);
+            dispatch.state.send_replace(WriteState::Written);
+        } else {
+            writer.write_all(&frame.bytes).await?;
+        }
+        writer.flush().await?;
+    }
+}

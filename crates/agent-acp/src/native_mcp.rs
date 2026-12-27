@@ -10,6 +10,7 @@ use querymt_agent_kernel::agent::native_mcp::{
 use serde_json::{Map, Value};
 
 pub mod driver;
+pub mod stdio_transport;
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 pub const MESSAGE_METHOD: &str = "mcp/message";
