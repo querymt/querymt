@@ -1928,6 +1928,188 @@ mod inventory {
             .unwrap_or_else(|| panic!("server `{name}` is listed"))
     }
 
+    #[tokio::test]
+    async fn admission_is_not_delegated_to_providers() {
+        use crate::acp::protocol::NewSessionRequest;
+        use crate::agent::core::ToolPolicy;
+        use crate::agent::native_mcp::NativeMcpScope;
+        use crate::control::tool_inventory::LeftOutReason;
+        use tokio_util::sync::CancellationToken;
+
+        let restricted = |strict| {
+            move |builder: AgentConfigBuilder| {
+                builder
+                    .with_tool_policy(ToolPolicy::BuiltInOnly)
+                    .with_allowed_tools(["read_tool".parse().unwrap()])
+                    .with_denied_tools(["project.blocked".parse().unwrap()])
+                    .with_strict_mcp_tools(strict)
+            }
+        };
+        let peer = Arc::new(NativeFixture {
+            extra_tool: Some("blocked"),
+            ..Default::default()
+        });
+        let lifetime = CancellationToken::new();
+        let scope = NativeMcpScope::new(peer.clone(), lifetime.clone());
+        let rig = Rig::build(&[], restricted(false)).await;
+        let request =
+            |rig: &Rig| NewSessionRequest::new(rig.dir()).mcp_servers(NativeFixture::servers());
+        let session = rig
+            .handle
+            .new_session_scoped(request(&rig), Some(&scope))
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        let listed = inventory(&rig, &session).await;
+        assert_eq!(server(&listed, "project").origin, ServerOrigin::Client);
+        assert_eq!(server(&listed, "project").tool_count, 2);
+        assert!(
+            listed
+                .tools
+                .iter()
+                .any(|tool| tool.name == "inspect_project")
+        );
+        assert!(
+            listed
+                .left_out
+                .iter()
+                .any(|tool| tool.name == "blocked" && tool.reason == LeftOutReason::Denied)
+        );
+        let mut events = rig.handle.subscribe_events();
+        rig.provider
+            .call_next("native", "inspect_project", serde_json::json!({}));
+        rig.provider
+            .call_next("denied", "blocked", serde_json::json!({}));
+        rig.prompt(&session, "call the allowed and denied tools")
+            .await;
+        assert_eq!(
+            tool_end(&until_tool_end(&mut events, "native").await),
+            (false, "inspected".into())
+        );
+
+        let strict = Rig::build(&[], restricted(true)).await;
+        let error = strict
+            .handle
+            .new_session_scoped(request(&strict), Some(&scope))
+            .await
+            .unwrap_err();
+        assert_eq!(i32::from(error.code), -32602);
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let base = Rig::build(
+                &[stdio(dir.path(), "project", "base_tool")],
+                restricted(false),
+            )
+            .await;
+            let error = base
+                .handle
+                .new_session_scoped(request(&base), Some(&scope))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                i32::from(error.code),
+                -32602,
+                "a base override cannot bypass policy"
+            );
+        }
+        assert_eq!(*peer.operations.lock(), ["discover", "list", "call"]);
+        lifetime.cancel();
+        let listed = inventory(&rig, &session).await;
+        assert_eq!(
+            server(&listed, "project").status,
+            ServerStatus::Disconnected
+        );
+        assert_eq!(server(&listed, "project").tool_count, 0);
+        assert!(
+            listed
+                .tools
+                .iter()
+                .all(|tool| tool.name != "inspect_project")
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn native_name_collisions_respect_precedence() {
+        use crate::acp::protocol::NewSessionRequest;
+        use crate::control::tool_inventory::LeftOutReason;
+
+        let rig = Rig::build(&[], |builder| {
+            builder.with_denied_tools(["read_tool".parse().unwrap()])
+        })
+        .await;
+        for native_first in [false, true] {
+            let peer = Arc::new(NativeFixture {
+                extra_tool: Some("read_tool"),
+                ..Default::default()
+            });
+            let scope = peer.scope();
+            let mut declarations = NativeFixture::servers();
+            declarations.push(stdio(rig.dir(), "docs", "inspect_project"));
+            if !native_first {
+                declarations.reverse();
+            }
+            let session = rig
+                .handle
+                .new_session_scoped(
+                    NewSessionRequest::new(rig.dir()).mcp_servers(declarations),
+                    Some(&scope),
+                )
+                .await
+                .unwrap()
+                .session_id
+                .to_string();
+            let (winner, loser, text) = if native_first {
+                ("project", "docs", "inspected")
+            } else {
+                ("docs", "project", "ran on docs")
+            };
+            let listed = inventory(&rig, &session).await;
+            assert_eq!(server(&listed, "project").tool_count, 2);
+            let tool = listed
+                .tools
+                .iter()
+                .find(|tool| tool.name == "inspect_project")
+                .unwrap();
+            assert_eq!(tool.source, ToolSource::mcp(winner));
+            assert!(
+                listed
+                    .left_out
+                    .iter()
+                    .any(|tool| tool.name == "inspect_project"
+                        && tool.source == ToolSource::mcp(loser)
+                        && tool.reason == LeftOutReason::Shadowed
+                        && tool.shadowed_by == Some(ToolSource::mcp(winner)))
+            );
+            assert!(listed.left_out.iter().any(|tool| tool.name == "read_tool"
+                && tool.source == ToolSource::mcp("project")
+                && tool.reason == LeftOutReason::Shadowed
+                && tool.shadowed_by == Some(ToolSource::builtin())));
+            assert!(listed.tools.iter().all(|tool| tool.name != "read_tool"));
+
+            let mut events = rig.handle.subscribe_events();
+            rig.provider
+                .call_next("winner", "inspect_project", serde_json::json!({}));
+            rig.provider
+                .call_next("shadowed", "read_tool", serde_json::json!({}));
+            rig.prompt(&session, "call the winner").await;
+            assert_eq!(
+                tool_end(&until_tool_end(&mut events, "winner").await),
+                (false, text.into())
+            );
+            assert_eq!(
+                peer.operations
+                    .lock()
+                    .iter()
+                    .filter(|op| **op == "call")
+                    .count(),
+                usize::from(native_first)
+            );
+        }
+    }
+
     /// Inventory matches the next turn: the names the inventory lists are
     /// the `tools` of the next model request.
     #[cfg(unix)]

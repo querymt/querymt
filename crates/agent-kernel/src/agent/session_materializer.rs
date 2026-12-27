@@ -1073,6 +1073,7 @@ impl SessionMaterializer {
         &self,
         req: ForkSessionRequest,
     ) -> Result<ForkSessionResponse, Error> {
+        check_setup_route(&req.mcp_servers, None)?;
         let source_session_id = req.session_id.to_string();
 
         // Validate source session exists (heavy I/O)

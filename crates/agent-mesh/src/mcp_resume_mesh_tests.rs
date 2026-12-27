@@ -157,6 +157,94 @@ async fn session_hosted_on_another_node() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn remote_and_restored_sessions_have_no_route() {
+    use querymt_agent_core::protocol::{
+        ForkSessionRequest, LoadSessionRequest, NewSessionRequest, ResumeSessionRequest,
+    };
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::NativeFixture;
+
+    let (viewer, owner, remote) = attached_remote_session().await;
+    let peer = Arc::new(NativeFixture::default());
+    let scope = peer.scope();
+    let response = viewer
+        .handle
+        .resume_session_scoped(
+            ResumeSessionRequest::new(remote.clone(), viewer.dir())
+                .mcp_servers(NativeFixture::servers()),
+            Some(&scope),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        skipped(&response),
+        [("project".into(), "unsupported_remote".into())]
+    );
+    let error = viewer
+        .handle
+        .load_session_scoped(
+            LoadSessionRequest::new(remote.clone(), viewer.dir())
+                .mcp_servers(NativeFixture::servers()),
+            Some(&scope),
+        )
+        .await
+        .expect_err("remote load must reject native declarations");
+    assert_eq!(i32::from(error.code), -32602);
+    let error = viewer
+        .handle
+        .fork_session(
+            ForkSessionRequest::new(remote.clone(), viewer.dir())
+                .mcp_servers(NativeFixture::servers()),
+        )
+        .await
+        .expect_err("remote fork must reject native declarations");
+    assert_eq!(i32::from(error.code), -32602);
+    assert!(
+        tools_request(&owner.handle, &remote)
+            .await
+            .unwrap()
+            .servers
+            .is_empty()
+    );
+    assert!(peer.operations.lock().is_empty());
+
+    let local = viewer
+        .handle
+        .new_session_scoped(
+            NewSessionRequest::new(viewer.dir()).mcp_servers(NativeFixture::servers()),
+            Some(&scope),
+        )
+        .await
+        .unwrap()
+        .session_id;
+    assert!(
+        tools_request(&viewer.handle, local.0.as_ref())
+            .await
+            .unwrap()
+            .tools
+            .iter()
+            .any(|tool| tool.name == "inspect_project")
+    );
+    viewer.handle.stop_session(local.0.as_ref()).await.unwrap();
+    viewer
+        .handle
+        .load_session_scoped(
+            LoadSessionRequest::new(local.clone(), viewer.dir()),
+            Some(&scope),
+        )
+        .await
+        .unwrap();
+    assert!(
+        tools_request(&viewer.handle, local.0.as_ref())
+            .await
+            .unwrap()
+            .servers
+            .is_empty()
+    );
+    assert_eq!(*peer.operations.lock(), ["discover", "list"]);
+}
+
 /// The error text of the first reported skipped server.
 fn skipped_error(response: &ResumeSessionResponse) -> String {
     response.meta.as_ref().unwrap()["querymt"]["skippedMcpServers"][0]["error"]

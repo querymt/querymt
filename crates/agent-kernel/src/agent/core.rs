@@ -61,7 +61,7 @@ pub(crate) enum OrderedMcpServer {
 }
 
 impl OrderedMcpServer {
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         match self {
             Self::Peer(peer) => &peer.name,
             Self::Native(name, _) => name,

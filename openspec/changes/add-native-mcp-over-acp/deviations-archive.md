@@ -1,5 +1,23 @@
 # Deviations archive
 
+## DEV-15: Account for the public fork preparation guard
+- Ref: task 3.7; `scripts/agent-kernel-allowance.json`
+- Planned: Reject explicit native declarations on unmaterialized forks before allocating work.
+- Implemented: Also reject at the public `SessionMaterializer::prepare_fork_session` entry point and raise the measured kernel production-line allowance from 50,649 to 50,650. Public signatures and package boundaries are unchanged.
+- Why: Direct Rust callers could bypass the `SendAgent` guard and silently create a fork without its requested native server.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. “Accept 50,649 to 50,650 kernel lines. The direct fork guard at `crates/agent-kernel/src/agent/session_materializer.rs:1076` closes a real bypass before session work, as required by the specification.”
+
+## DEV-16: Verify ordinary native admission before independent providers
+- Ref: task 4.1; design section 4; `scripts/agent-kernel-allowance.json`
+- Planned: Verify inventory and execution for ordinary and independent native tools, including applicable session disables.
+- Implemented: Share one ordered peer/native view per inventory or model read. Verify ordinary strict admission, base overrides, deny, collisions and disconnect. Defer independent admission until group 6 and session-disable checks until applicable.
+- Why: The stock provider pair is not wired. The former inventory merged tool definitions but counted and classified servers from the peer-only snapshot.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. “Accept 50,650 to 50,660 kernel lines for the design-required shared ordered inventory view at `crates/agent-kernel/src/agent/session_tool_inventory.rs:31`. Keep task 4.1 unchecked until independent-provider admission and applicable session-disable requirements are verified, without weakening any acceptance criteria.”
+
 ## DEV-13: Account for native registration and actor lifetimes
 - Ref: tasks 3.3, 3.5–3.7, 7.2; design decisions 1–2
 - Planned: Revoke per-registration and per-actor work without widening the existing peer APIs or feature boundaries.

@@ -360,3 +360,69 @@ impl Rig {
 pub fn has(tools: &[String], name: &str) -> bool {
     tools.iter().any(|tool| tool == name)
 }
+
+/// One native registration, with independent counts for setup and execution.
+#[derive(Default)]
+pub struct NativeFixture {
+    pub operations: Mutex<Vec<&'static str>>,
+    pub extra_tool: Option<&'static str>,
+}
+
+impl NativeFixture {
+    pub fn scope(self: &Arc<Self>) -> crate::agent::native_mcp::NativeMcpScope {
+        crate::agent::native_mcp::NativeMcpScope::new(
+            self.clone(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+    }
+
+    pub fn servers() -> Vec<McpServer> {
+        vec![McpServer::Acp(crate::acp::protocol::McpServerAcp::new(
+            "project",
+            "project-registration",
+        ))]
+    }
+}
+
+#[async_trait]
+impl crate::agent::native_mcp::NativeMcpPort for NativeFixture {
+    fn admit_registrations(
+        &self,
+        declarations: &[crate::acp::protocol::McpServerAcp],
+    ) -> Result<(), Error> {
+        assert_eq!(declarations.len(), 1);
+        assert_eq!(declarations[0].name, "project");
+        assert_eq!(declarations[0].server_id.0.as_ref(), "project-registration");
+        Ok(())
+    }
+
+    async fn request(
+        &self,
+        server: &crate::acp::protocol::McpServerAcpId,
+        operation: crate::agent::native_mcp::NativeMcpOperation,
+    ) -> Result<serde_json::Value, crate::agent::native_mcp::NativeMcpFailure> {
+        use crate::agent::native_mcp::NativeMcpMethod::*;
+        use serde_json::json;
+
+        assert_eq!(server.0.as_ref(), "project-registration");
+        self.operations.lock().push(match operation.method {
+            Discover => "discover",
+            ListTools => "list",
+            CallTool => "call",
+        });
+        Ok(match operation.method {
+            Discover => json!({
+                "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
+                "ttlMs": 60000, "cacheScope": "private"
+            }),
+            ListTools => {
+                let tools: Vec<_> = std::iter::once("inspect_project")
+                    .chain(self.extra_tool)
+                    .map(|name| json!({"name": name, "inputSchema": {"type": "object"}}))
+                    .collect();
+                json!({"tools": tools, "ttlMs": 60000, "cacheScope": "private"})
+            }
+            CallTool => json!({"content": [{"type": "text", "text": "inspected"}]}),
+        })
+    }
+}
