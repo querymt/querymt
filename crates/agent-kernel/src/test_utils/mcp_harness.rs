@@ -239,6 +239,7 @@ struct Shared {
     /// `Some` enables the skills mode.
     skills: Mutex<Option<SkillsScript>>,
     tools: Mutex<Vec<Tool>>,
+    hold_next_list: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Do not declare the tools capability; `tools/list` then fails.
     no_tools: bool,
     task_script: Mutex<TaskScript>,
@@ -311,7 +312,11 @@ impl ServerHandler for HarnessServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        let hold = self.shared.hold_next_list.lock().take();
         self.log.list_tools_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(hold) = hold {
+            hold.notified().await;
+        }
         if self.shared.no_tools {
             return Err(ErrorData::internal_error("tools are not supported", None));
         }
@@ -792,15 +797,27 @@ pub struct HttpHarness {
 impl HttpHarness {
     /// Serve `skills` on an ephemeral localhost port.
     pub async fn start(skills: Vec<ScriptedSkill>) -> Self {
+        Self::start_with(Some(skills), &[], None).await
+    }
+
+    pub async fn start_tools(names: &[&'static str], fixture_header: &'static str) -> Self {
+        Self::start_with(None, names, Some(fixture_header)).await
+    }
+
+    async fn start_with(
+        skills: Option<Vec<ScriptedSkill>>,
+        names: &[&'static str],
+        fixture_header: Option<&'static str>,
+    ) -> Self {
         use rmcp::transport::streamable_http_server::{
             StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
         };
         let shared = Arc::new(Shared {
-            skills: Mutex::new(Some(SkillsScript {
+            skills: Mutex::new(skills.map(|skills| SkillsScript {
                 skills,
                 ..SkillsScript::default()
             })),
-            tools: Mutex::new(Vec::new()),
+            tools: Mutex::new(names.iter().copied().map(tool).collect()),
             ..Shared::default()
         });
         let log = Arc::new(ServerLog::default());
@@ -815,7 +832,24 @@ impl HttpHarness {
             Arc::new(LocalSessionManager::default()),
             StreamableHttpServerConfig::default(),
         );
-        let router = axum::Router::new().nest_service("/mcp", service);
+        let router = axum::Router::new().nest_service("/mcp", service).layer(
+            axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                    if let Some(expected) = fixture_header
+                        && request
+                            .headers()
+                            .get("x-fixture")
+                            .and_then(|value| value.to_str().ok())
+                            != Some(expected)
+                    {
+                        return axum::response::IntoResponse::into_response(
+                            axum::http::StatusCode::FORBIDDEN,
+                        );
+                    }
+                    next.run(request).await
+                },
+            ),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
@@ -829,6 +863,12 @@ impl HttpHarness {
             shared,
             task,
         }
+    }
+
+    pub fn hold_next_list(&self) -> Arc<tokio::sync::Notify> {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        *self.shared.hold_next_list.lock() = Some(gate.clone());
+        gate
     }
 
     /// Replace the served skills (does not notify).

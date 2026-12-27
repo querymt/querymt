@@ -3748,150 +3748,202 @@ async fn saturated_consumer_releases_capacity_on_embedded_json() {
 // Both JSON edges run the same scripted provider against the actual dispatcher.
 #[tokio::test]
 async fn duplex_transports_agree_on_native_json() {
-    use futures_util::{SinkExt, StreamExt};
-    use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
-    use serde_json::{Value, json};
-    use tokio::net::{TcpListener, TcpStream};
-    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+    run_native_json_wire(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn existing_mcp_clients_coexist_on_native_json() {
+    run_native_json_wire(true).await;
+}
+
+#[tokio::test]
+async fn reject_unavailable_targets() {
+    use crate::session::store::RemoteSessionBookmark;
+    use serde_json::json;
+
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(vec![crate::acp::extension::factory()]);
+    let cold = fixture.create_session().await;
+    fixture.handle.stop_session(&cold).await.unwrap();
+    let store = fixture.config.provider.history_store();
+    assert!(store.get_session(&cold).await.unwrap().is_some());
+    let remote = "remote-bookmark";
+    store
+        .save_remote_session_bookmark(&RemoteSessionBookmark {
+            session_id: remote.into(),
+            node_id: "peer".into(),
+            peer_label: "Peer".into(),
+            cwd: None,
+            created_at: 1,
+            title: Some("Private title".into()),
+            fork_origin: None,
+        })
+        .await
+        .unwrap();
+    let (connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(fixture.handle.clone(), None).await;
+    let attach = |target: &str| {
+        json!({"sessionId": target, "server": {
+            "type": "acp", "name": "project", "serverId": "p7"
+        }})
+    };
+    for (id, method, params, code) in [
+        (
+            1,
+            "_querymt/session/attachMcpProvider",
+            attach(&cold),
+            -32601,
+        ),
+        (2, "initialize", json!({"protocolVersion": 1}), 0),
+        (
+            3,
+            "_querymt/session/attachMcpProvider",
+            attach("not-loaded"),
+            -32002,
+        ),
+        (
+            4,
+            "_querymt/session/detachMcpProvider",
+            json!({"sessionId": "not-loaded", "attachmentId": "00000000-0000-0000-0000-000000000001"}),
+            -32002,
+        ),
+        (
+            5,
+            "_querymt/session/attachMcpProvider",
+            attach(&cold),
+            -32002,
+        ),
+        (
+            6,
+            "_querymt/session/attachMcpProvider",
+            attach(remote),
+            -32002,
+        ),
+    ] {
+        connection
+            .receive_json(
+                &json!({"jsonrpc": "2.0", "id": id,
+            "method": method, "params": params})
+                .to_string(),
+            )
+            .await
+            .unwrap();
+        let frames =
+            embedded_messages_until(&mut rx, |m| m["id"] == id || m["method"] == "mcp/message")
+                .await;
+        let response = frames.last().unwrap();
+        assert_eq!(response["id"], id, "{response}");
+        if code == 0 {
+            assert!(response["result"].is_object());
+        } else {
+            assert_eq!(response["error"]["code"], code, "{response}");
+            let serialized = response.to_string();
+            for private in ["not-loaded", cold.as_str(), remote, "Private title"] {
+                assert!(!serialized.contains(private), "{response}");
+            }
+        }
+    }
+    let registry = fixture.handle.registry.lock().await;
+    assert!(registry.get(&cold).is_none());
+    assert!(registry.get(remote).is_none());
+}
+
+#[cfg(feature = "dashboard-server")]
+#[tokio::test]
+async fn reject_unavailable_targets_at_dashboard_origin_guard() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let router = super::websocket::same_origin_router(fixture.handle.clone());
+    let request = "ws://localhost/acp/ws".into_client_request().unwrap();
+    let (mut parts, ()) = request.into_parts();
+    parts
+        .headers
+        .insert("Origin", "http://other.invalid".parse().unwrap());
+    let response = router
+        .oneshot(axum::http::Request::from_parts(
+            parts,
+            axum::body::Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+}
+
+enum NativeJsonPeer {
+    Embedded(
+        super::websocket::EmbeddedAcpConnection,
+        mpsc::Receiver<String>,
+    ),
+    WebSocket(
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ),
+}
+
+use querymt_agent_kernel::test_utils::mcp_resume_rig::NativeMcpWire;
+
+impl NativeMcpWire for NativeJsonPeer {
+    async fn send_frame(&mut self, frame: serde_json::Value) {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+        match self {
+            Self::Embedded(edge, _) => edge.receive_json(&frame.to_string()).await.unwrap(),
+            Self::WebSocket(socket) => socket
+                .send(Message::Text(frame.to_string().into()))
+                .await
+                .unwrap(),
+        }
+    }
+
+    async fn read_frame(&mut self) -> serde_json::Value {
+        use futures_util::StreamExt;
+        match self {
+            Self::Embedded(_, rx) => serde_json::from_str(&rx.recv().await.unwrap()).unwrap(),
+            Self::WebSocket(socket) => {
+                serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
+                    .unwrap()
+            }
+        }
+    }
+}
+
+async fn run_native_json_wire(coexist: bool) {
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, exercise_native_mcp_wire};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::connect_async;
     use tokio_util::task::AbortOnDropHandle;
 
-    enum Peer {
-        Embedded(
-            super::websocket::EmbeddedAcpConnection,
-            mpsc::Receiver<String>,
-        ),
-        WebSocket(WebSocketStream<MaybeTlsStream<TcpStream>>),
+    async fn exercise(peer: NativeJsonPeer, coexist: bool, rig: &Rig) {
+        #[cfg(unix)]
+        if coexist {
+            use querymt_agent_kernel::test_utils::mcp_resume_rig::exercise_existing_mcp_clients_coexist;
+            return exercise_existing_mcp_clients_coexist(peer, rig).await;
+        }
+        assert!(!coexist);
+        exercise_native_mcp_wire(peer, rig).await;
     }
 
-    impl Peer {
-        async fn send(&mut self, frame: Value) {
-            match self {
-                Self::Embedded(edge, _) => edge.receive_json(&frame.to_string()).await.unwrap(),
-                Self::WebSocket(socket) => socket
-                    .send(Message::Text(frame.to_string().into()))
-                    .await
-                    .unwrap(),
-            }
-        }
-
-        async fn request(&mut self, id: u32, method: &str, params: Value) {
-            self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-                .await;
-        }
-
-        async fn read(&mut self) -> Value {
-            match self {
-                Self::Embedded(_, rx) => serde_json::from_str(&rx.recv().await.unwrap()).unwrap(),
-                Self::WebSocket(socket) => {
-                    serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
-                        .unwrap()
-                }
-            }
-        }
-
-        async fn frame(&mut self, accept: impl Fn(&Value) -> bool) -> Value {
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            loop {
-                let frame = tokio::time::timeout_at(deadline, self.read())
-                    .await
-                    .expect("expected ACP frame");
-                if accept(&frame) {
-                    return frame;
-                }
-            }
-        }
-
-        async fn response(&mut self, id: u32) -> Value {
-            let frame = self.frame(|frame| frame.get("id").is_some()).await;
-            assert_eq!(frame["id"], id, "{frame}");
-            assert!(frame.get("method").is_none(), "{frame}");
-            frame
-        }
-
-        async fn native(&mut self, method: &str) -> Value {
-            let frame = self.frame(|frame| frame.get("id").is_some()).await;
-            assert_eq!(frame["method"], "mcp/message", "{frame}");
-            assert_eq!(frame["params"]["method"], method);
-            let params = &frame["params"];
-            assert_eq!(params["serverId"], "p7");
-            assert_ne!(params["requestId"], frame["id"]);
-            assert_eq!(
-                params["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
-                "2026-07-28"
-            );
-            assert_eq!(
-                params["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"],
-                json!({})
-            );
-            assert_eq!(
-                params["params"]["_meta"]["io.modelcontextprotocol/clientInfo"]["name"],
-                "QueryMT"
-            );
-            frame
-        }
-
-        async fn complete(&mut self, request: &Value, result: Value) {
-            self.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": {"result": result}}))
-                .await;
-        }
+    async fn rig() -> Rig {
+        Rig::build(&[], |builder| {
+            builder.with_denied_tools(["remote.structured".parse().unwrap()])
+        })
+        .await
     }
-
-    async fn exercise(mut peer: Peer, rig: &Rig) {
-        peer.request(1, "initialize", json!({"protocolVersion": 1}))
-            .await;
-        assert_eq!(peer.response(1).await["result"]["protocolVersion"], 1);
-        peer.request(
-            2,
-            "session/new",
-            json!({"cwd": rig.dir(), "mcpServers": [
-                {"type": "acp", "name": "project", "serverId": "p7"}
-            ]}),
-        )
-        .await;
-        let discover = peer.native("server/discover").await;
-        assert!(discover["params"].get("sessionId").is_none());
-        assert!(discover["params"].get("toolCallId").is_none());
-        peer.complete(
-            &discover,
-            json!({"supportedVersions": ["2026-07-28"],
-            "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"},
-            "ttlMs": 60000, "cacheScope": "private"}),
-        )
-        .await;
-        let list = peer.native("tools/list").await;
-        assert!(list["params"].get("sessionId").is_none());
-        peer.complete(
-            &list,
-            json!({"tools": [{"name": "native_probe", "inputSchema": {"type": "object"}}],
-            "ttlMs": 60000, "cacheScope": "private"}),
-        )
-        .await;
-        let setup = peer.response(2).await;
-        let session = setup["result"]["sessionId"]
-            .as_str()
-            .expect("created session");
-        rig.provider
-            .call_next("reported-call", "native_probe", json!({}));
-        peer.request(
-            3,
-            "session/prompt",
-            json!({"sessionId": session,
-            "prompt": [{"type": "text", "text": "Run the probe"}]}),
-        )
-        .await;
-        let call = peer.native("tools/call").await;
-        assert_eq!(call["params"]["sessionId"], session);
-        assert_eq!(call["params"]["toolCallId"], "reported-call");
-        assert_eq!(call["params"]["params"]["name"], "native_probe");
-        peer.complete(&call, json!({"content": []})).await;
-        assert_eq!(peer.response(3).await["result"]["stopReason"], "end_turn");
-    }
-
-    let rig = Rig::new(&[]).await;
+    let embedded_rig = rig().await;
     let (embedded, rx) =
-        super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None).await;
-    exercise(Peer::Embedded(embedded, rx), &rig).await;
+        super::websocket::EmbeddedAcpConnection::open(embedded_rig.handle.clone(), None).await;
+    exercise(
+        NativeJsonPeer::Embedded(embedded, rx),
+        coexist,
+        &embedded_rig,
+    )
+    .await;
 
+    let rig = rig().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let app = router(rig.handle.clone());
@@ -3910,7 +3962,378 @@ async fn duplex_transports_agree_on_native_json() {
     .await
     .unwrap()
     .unwrap();
-    exercise(Peer::WebSocket(socket), &rig).await;
+    exercise(NativeJsonPeer::WebSocket(socket), coexist, &rig).await;
+}
+
+mod independent_provider {
+    use super::*;
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, has};
+    use serde_json::{Value, json};
+    use tokio_tungstenite::connect_async;
+    use tokio_util::task::AbortOnDropHandle;
+
+    const ATTACH: &str = "_querymt/session/attachMcpProvider";
+    const DETACH: &str = "_querymt/session/detachMcpProvider";
+    const TOOLS_CHANGED: &str = "querymt/session/toolsChanged";
+
+    impl NativeJsonPeer {
+        async fn request(&mut self, id: &str, method: &str, params: Value) {
+            self.send_frame(
+                json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            )
+            .await;
+        }
+
+        async fn reply(&mut self, request: &Value, result: Value) {
+            self.send_frame(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+                .await;
+        }
+
+        async fn until(&mut self, matches: impl Fn(&Value) -> bool) -> (Value, Vec<Value>) {
+            timeout(Duration::from_secs(8), async {
+                let mut before = Vec::new();
+                loop {
+                    let frame = self.read_frame().await;
+                    if matches(&frame) {
+                        return (frame, before);
+                    }
+                    before.push(frame);
+                }
+            })
+            .await
+            .expect("expected wire frame")
+        }
+
+        async fn result(&mut self, id: &str) -> (Value, Vec<Value>) {
+            let (response, before) = self.until(|frame| frame["id"] == id).await;
+            assert!(response.get("result").is_some(), "{response}");
+            (response["result"].clone(), before)
+        }
+
+        async fn list_tool(&mut self, name: &str) {
+            for (method, result) in [
+                (
+                    "server/discover",
+                    json!({"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}),
+                ),
+                (
+                    "tools/list",
+                    json!({"tools": [{"name": name, "inputSchema": {"type": "object"}}]}),
+                ),
+            ] {
+                let (request, before) = self.until(|m| m["method"] == "mcp/message").await;
+                assert_no_session_delivery(&before);
+                assert_eq!(request["params"]["method"], method, "{request}");
+                assert_unattributed(&request);
+                let mut result = result;
+                result["ttlMs"] = json!(60_000);
+                result["cacheScope"] = json!("private");
+                self.reply(&request, json!({"result": result})).await;
+            }
+        }
+
+        async fn start_prompt(&mut self, id: &str, session: &Value) {
+            self.request(
+                id,
+                "session/prompt",
+                json!({"sessionId": session,
+                "prompt": [{"type": "text", "text": "Run the provider tool"}]}),
+            )
+            .await;
+        }
+
+        async fn permission(&mut self, session: &Value, prompt: &str) -> Value {
+            let (frame, _) = self
+                .until(|m| m["method"] == "session/request_permission" || m["id"] == prompt)
+                .await;
+            assert_eq!(frame["method"], "session/request_permission", "{frame}");
+            assert_eq!(&frame["params"]["sessionId"], session);
+            frame
+        }
+
+        async fn assert_provider_only(&mut self) {
+            self.request("barrier", "_querymt/capabilities", json!({}))
+                .await;
+            let (_, before) = self.result("barrier").await;
+            assert_no_session_delivery(&before);
+            assert!(
+                before.iter().all(|m| m["method"] != "mcp/message"),
+                "{before:?}"
+            );
+        }
+    }
+
+    fn assert_no_session_delivery(frames: &[Value]) {
+        for frame in frames {
+            let method = frame["method"].as_str().unwrap_or_default();
+            assert!(
+                !method.starts_with("session/") && method != TOOLS_CHANGED,
+                "{frame}"
+            );
+        }
+    }
+
+    fn assert_unattributed(frame: &Value) {
+        assert!(frame["params"].get("sessionId").is_none(), "{frame}");
+        assert!(frame["params"].get("toolCallId").is_none(), "{frame}");
+    }
+
+    fn assert_failed_once(frames: &[Value], tool: &str) {
+        let count = frames
+            .iter()
+            .filter(|frame| {
+                let update = &frame["params"]["update"];
+                update["toolCallId"] == tool && update["status"] == "failed"
+            })
+            .count();
+        assert_eq!(count, 1, "{frames:?}");
+    }
+
+    async fn pair(
+        rig: &Rig,
+        websocket: bool,
+    ) -> (
+        NativeJsonPeer,
+        NativeJsonPeer,
+        Option<AbortOnDropHandle<()>>,
+    ) {
+        if !websocket {
+            let (a, a_rx) =
+                super::super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None)
+                    .await;
+            let (b, b_rx) =
+                super::super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None)
+                    .await;
+            return (
+                NativeJsonPeer::Embedded(a, a_rx),
+                NativeJsonPeer::Embedded(b, b_rx),
+                None,
+            );
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+        let app = router(rig.handle.clone());
+        let server = AbortOnDropHandle::new(tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        }));
+        let connect = || async {
+            let (socket, _) = timeout(Duration::from_secs(5), connect_async(&url))
+                .await
+                .unwrap()
+                .unwrap();
+            NativeJsonPeer::WebSocket(socket)
+        };
+        (connect().await, connect().await, Some(server))
+    }
+
+    async fn rig(_base: &std::path::Path) -> Rig {
+        #[cfg(unix)]
+        let base = [querymt_agent_kernel::test_utils::mcp_resume_rig::stdio(
+            _base,
+            "base",
+            "base_probe",
+        )];
+        #[cfg(not(unix))]
+        let base = [];
+        let permissions: crate::config::PermissionsConfig =
+            serde_json::from_value(json!({"ask": ["project.provider_probe"], "timeout_sec": 2}))
+                .unwrap();
+        Rig::build_with(
+            &base,
+            |builder| builder.with_permissions(permissions.to_permissions()),
+            crate::local_handle,
+        )
+        .await
+    }
+
+    async fn setup(rig: &Rig, a: &mut NativeJsonPeer, b: &mut NativeJsonPeer) -> (Value, Value) {
+        for peer in [&mut *a, &mut *b] {
+            peer.request("init", "initialize", json!({"protocolVersion": 1}))
+                .await;
+            assert_eq!(
+                peer.result("init").await.0["agentCapabilities"]["mcpCapabilities"]["acp"],
+                true
+            );
+        }
+        a.request(
+            "session",
+            "session/new",
+            json!({"cwd": rig.dir(), "mcpServers": [
+                {"type": "acp", "name": "ordinary", "serverId": "same-id"}
+            ]}),
+        )
+        .await;
+        a.list_tool("ordinary_probe").await;
+        let session = a.result("session").await.0["sessionId"].clone();
+        assert!(session.is_string());
+        b.request(
+            "attach",
+            ATTACH,
+            json!({"sessionId": session, "server": {
+                "type": "acp", "name": "project", "serverId": "same-id"
+            }}),
+        )
+        .await;
+        b.list_tool("provider_probe").await;
+        let (result, before) = b.result("attach").await;
+        assert_no_session_delivery(&before);
+        let attachment = result["attachmentId"].clone();
+        assert!(attachment.is_string());
+        (session, attachment)
+    }
+
+    #[tokio::test]
+    async fn provider_joins_without_taking_control_permission_belongs_to_the_session_provider_reference_is_not_setup()
+     {
+        for websocket in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let rig = rig(base.path()).await;
+            let (mut a, mut b, _server) = pair(&rig, websocket).await;
+            let (session, attachment) = setup(&rig, &mut a, &mut b).await;
+            let id = session.as_str().unwrap();
+            let offered = rig.offered(id).await;
+            assert!(has(&offered, "ordinary_probe") && has(&offered, "provider_probe"));
+            a.request(
+                "resume",
+                "session/resume",
+                json!({"sessionId": session, "cwd": rig.dir(), "mcpServers": []}),
+            )
+            .await;
+            a.result("resume").await;
+            let offered = rig.offered(id).await;
+            assert!(!has(&offered, "ordinary_probe") && has(&offered, "provider_probe"));
+            #[cfg(unix)]
+            assert!(has(&offered, "base_probe"));
+
+            rig.provider
+                .call_next("unanswered", "provider_probe", json!({"value": 7}));
+            a.start_prompt("unanswered", &session).await;
+            let permission = a.permission(&session, "unanswered").await;
+            b.reply(&permission, selected("allow_once")).await;
+            b.assert_provider_only().await;
+            let (result, frames) = a.result("unanswered").await;
+            assert_eq!(result["stopReason"], "end_turn");
+            assert_failed_once(&frames, "unanswered");
+            b.assert_provider_only().await;
+
+            rig.provider
+                .call_next("fresh", "provider_probe", json!({"value": 9}));
+            a.start_prompt("fresh", &session).await;
+            let permission = a.permission(&session, "fresh").await;
+            a.reply(&permission, selected("allow_once")).await;
+            let (call, before) = b.until(|m| m["method"] == "mcp/message").await;
+            assert_no_session_delivery(&before);
+            assert_eq!(call["params"]["method"], "tools/call");
+            assert_eq!(call["params"]["params"]["name"], "provider_probe");
+            assert_eq!(call["params"]["params"]["arguments"], json!({"value": 9}));
+            assert_unattributed(&call);
+            b.send_frame(json!({"jsonrpc": "2.0", "id": call["id"], "error": {
+                "code": -32602, "message": "Attribution required"
+            }}))
+            .await;
+            let (result, frames) = a.result("fresh").await;
+            assert_eq!(result["stopReason"], "end_turn");
+            assert_failed_once(&frames, "fresh");
+            b.assert_provider_only().await;
+            b.request(
+                "detach",
+                DETACH,
+                json!({"sessionId": session, "attachmentId": attachment}),
+            )
+            .await;
+            assert_eq!(b.result("detach").await.0, json!({}));
+            assert!(!has(&rig.offered(id).await, "provider_probe"));
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Loss {
+        BeforeApproval,
+        ChannelDuringCall,
+        RegistrationDuringCall,
+    }
+
+    #[tokio::test]
+    async fn provider_drops_during_a_turn() {
+        for websocket in [false, true] {
+            for loss in [
+                Loss::BeforeApproval,
+                Loss::ChannelDuringCall,
+                Loss::RegistrationDuringCall,
+            ] {
+                exercise_provider_loss(websocket, loss).await;
+            }
+        }
+    }
+
+    async fn exercise_provider_loss(websocket: bool, loss: Loss) {
+        let base = tempfile::tempdir().unwrap();
+        let rig = rig(base.path()).await;
+        let (mut a, mut b, _server) = pair(&rig, websocket).await;
+        let (session, _) = setup(&rig, &mut a, &mut b).await;
+        // Consume the attach hint before waiting for a second hint from revocation.
+        a.until(|m| m["method"] == TOOLS_CHANGED).await;
+        rig.provider
+            .call_next("pending", "provider_probe", json!({}));
+        a.start_prompt("pending", &session).await;
+        let permission = a.permission(&session, "pending").await;
+        let grant_first = !matches!(loss, Loss::BeforeApproval);
+        let call = if grant_first {
+            a.reply(&permission, selected("allow_once")).await;
+            let (call, _) = b.until(|m| m["method"] == "mcp/message").await;
+            assert_eq!(call["params"]["method"], "tools/call");
+            Some(call)
+        } else {
+            None
+        };
+        let mut live_peer = Some(b);
+        if matches!(loss, Loss::RegistrationDuringCall) {
+            live_peer
+                .as_mut()
+                .unwrap()
+                .send_frame(json!({"jsonrpc": "2.0", "id": call.unwrap()["id"],
+                    "error": {"code": -32002, "message": "Registration released"}}))
+                .await;
+        } else {
+            drop(live_peer.take());
+        }
+        let (hint, mut frames) = a.until(|m| m["method"] == TOOLS_CHANGED).await;
+        assert_eq!(hint["params"]["session_id"], session);
+        if !grant_first {
+            a.reply(&permission, selected("allow_once")).await;
+        }
+        let result = if let Some(response) = frames.iter().find(|m| m["id"] == "pending") {
+            response["result"].clone()
+        } else {
+            let (result, later) = a.result("pending").await;
+            frames.extend(later);
+            result
+        };
+        assert_eq!(result["stopReason"], "end_turn");
+        assert_failed_once(&frames, "pending");
+        a.request(
+            "inventory",
+            "_querymt/session/tools",
+            json!({"sessionId": session}),
+        )
+        .await;
+        let (inventory, _) = a.result("inventory").await;
+        let servers = inventory["servers"].as_array().unwrap();
+        assert!(servers.iter().any(|server| server["name"] == "ordinary"));
+        assert!(!servers.iter().any(|server| server["name"] == "project"));
+        a.start_prompt("next", &session).await;
+        assert_eq!(a.result("next").await.0["stopReason"], "end_turn");
+        assert!(has(&rig.provider.last_tools(), "ordinary_probe"));
+        assert!(!has(&rig.provider.last_tools(), "provider_probe"));
+        if let Some(b) = live_peer.as_mut() {
+            b.assert_provider_only().await;
+        }
+    }
 }
 
 async fn load_embedded_session(

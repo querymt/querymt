@@ -23,6 +23,8 @@ use querymt::LLMProvider;
 use querymt::chat::{ChatCall, ChatCapabilities, ChatOutput, FinishReason, Tool};
 use querymt::error::LLMError;
 use querymt::plugin::{Fut, LLMProviderFactory};
+use serde_json::{Value, json};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -373,6 +375,431 @@ impl Rig {
 
 pub fn has(tools: &[String], name: &str) -> bool {
     tools.iter().any(|tool| tool == name)
+}
+
+/// The same raw ACP peer script drives SDK stdio, WebSocket and embedded JSON.
+pub trait NativeMcpWire {
+    fn send_frame(&mut self, frame: Value) -> impl Future<Output = ()>;
+    fn read_frame(&mut self) -> impl Future<Output = Value>;
+}
+
+struct NativePeer<W> {
+    wire: W,
+    logical_ids: std::collections::HashSet<String>,
+    retired_tool: Option<&'static str>,
+}
+
+impl<W: NativeMcpWire> NativePeer<W> {
+    async fn request(&mut self, id: u32, method: &str, params: Value) {
+        self.wire
+            .send_frame(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+    }
+
+    async fn until(&mut self, accept: impl Fn(&Value) -> bool) -> (Value, Vec<Value>) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut skipped = Vec::new();
+            loop {
+                let frame = self.wire.read_frame().await;
+                if accept(&frame) {
+                    return (frame, skipped);
+                }
+                assert_ne!(
+                    frame["method"], "$/cancel_request",
+                    "unexpected cancel: {frame}"
+                );
+                if let Some(tool) = self.retired_tool {
+                    assert_ne!(
+                        frame["params"]["update"]["toolCallId"], tool,
+                        "late update: {frame}"
+                    );
+                }
+                assert!(frame.get("id").is_none(), "unexpected frame: {frame}");
+                skipped.push(frame);
+            }
+        })
+        .await
+        .expect("expected ACP frame")
+    }
+
+    async fn response(&mut self, id: u32) -> (Value, Vec<Value>) {
+        let (frame, skipped) = self.until(|frame| frame.get("id").is_some()).await;
+        assert_eq!(frame["id"], id, "{frame}");
+        assert!(frame.get("method").is_none(), "{frame}");
+        (frame, skipped)
+    }
+
+    async fn native(&mut self, method: &str) -> Value {
+        let (frame, _) = self.until(|frame| frame.get("id").is_some()).await;
+        assert_eq!(frame["method"], "mcp/message", "{frame}");
+        let params = &frame["params"];
+        assert_eq!(params["method"], method, "{frame}");
+        assert_eq!(params["serverId"], "p7");
+        assert_ne!(params["requestId"], frame["id"]);
+        assert!(
+            self.logical_ids
+                .insert(params["requestId"].as_str().unwrap().into())
+        );
+        let meta = &params["params"]["_meta"];
+        assert_eq!(
+            meta["io.modelcontextprotocol/protocolVersion"],
+            "2026-07-28"
+        );
+        assert_eq!(
+            meta["io.modelcontextprotocol/clientCapabilities"],
+            json!({})
+        );
+        assert_eq!(
+            meta["io.modelcontextprotocol/clientInfo"]["name"],
+            "QueryMT"
+        );
+        assert!(meta["io.modelcontextprotocol/clientInfo"]["version"].is_string());
+        frame
+    }
+
+    async fn reply(&mut self, request: &Value, result: Value) {
+        self.wire
+            .send_frame(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+            .await;
+    }
+
+    async fn outer_error(&mut self, request: &Value, code: i32) {
+        self.wire
+            .send_frame(json!({"jsonrpc": "2.0", "id": request["id"],
+                "error": {"code": code, "message": "fixture error"}}))
+            .await;
+    }
+
+    async fn progress(&mut self, call: &Value, progress: u32, message: &str) {
+        let params = &call["params"];
+        let token = &params["params"]["_meta"]["progressToken"];
+        assert!(token.is_string());
+        self.wire
+            .send_frame(json!({"jsonrpc": "2.0", "method": "mcp/message", "params": {
+                "serverId": params["serverId"], "requestId": params["requestId"],
+                "method": "notifications/progress", "params": {
+                    "progressToken": token, "progress": progress, "total": 10, "message": message
+                }
+            }}))
+            .await;
+    }
+
+    async fn prompt(&mut self, id: u32, session: &Value) {
+        self.request(
+            id,
+            "session/prompt",
+            json!({"sessionId": session,
+            "prompt": [{"type": "text", "text": "Run the probe"}]}),
+        )
+        .await;
+    }
+}
+
+fn terminal_updates(frames: &[Value], tool_id: &str, status: &str) -> usize {
+    frames
+        .iter()
+        .filter(|frame| {
+            let update = &frame["params"]["update"];
+            frame["method"] == "session/update"
+                && update["toolCallId"] == tool_id
+                && update["status"] == status
+        })
+        .count()
+}
+
+impl<W: NativeMcpWire> NativeMcpWire for &mut W {
+    async fn send_frame(&mut self, frame: Value) {
+        (**self).send_frame(frame).await;
+    }
+
+    async fn read_frame(&mut self) -> Value {
+        (**self).read_frame().await
+    }
+}
+
+pub async fn exercise_native_mcp_wire(wire: impl NativeMcpWire, rig: &Rig) {
+    let mut peer = NativePeer {
+        wire,
+        logical_ids: Default::default(),
+        retired_tool: None,
+    };
+    peer.request(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (initialize, _) = peer.response(1).await;
+    assert_eq!(initialize["result"]["protocolVersion"], 1);
+    assert_eq!(
+        initialize["result"]["agentCapabilities"]["mcpCapabilities"]["acp"], true,
+        "usable duplex ACP v1 connections advertise native MCP"
+    );
+    peer.request(
+        2,
+        "session/new",
+        json!({"cwd": rig.dir(), "mcpServers": [
+            {"type": "acp", "name": "project", "serverId": "p7"}
+        ]}),
+    )
+    .await;
+    let discover = peer.native("server/discover").await;
+    peer.request(
+        20,
+        "mcp/message",
+        json!({"serverId": "p7", "requestId": "reverse", "method": "tools/list"}),
+    )
+    .await;
+    assert_eq!(peer.response(20).await.0["error"]["code"], -32600);
+    peer.reply(&discover, json!({"result": {
+        "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
+        "serverInfo": {"name": "fixture", "version": "1"}, "ttlMs": 60000, "cacheScope": "private"
+    }})).await;
+    let list = peer.native("tools/list").await;
+    for frame in [&discover, &list] {
+        assert!(frame["params"].get("sessionId").is_none());
+        assert!(frame["params"].get("toolCallId").is_none());
+    }
+    peer.reply(
+        &list,
+        json!({"result": {
+            "tools": [{"name": "native_probe", "inputSchema": {"type": "object"}}],
+            "ttlMs": 60000, "cacheScope": "private"
+        }}),
+    )
+    .await;
+    let session = peer.response(2).await.0["result"]["sessionId"].clone();
+    assert!(session.is_string());
+
+    rig.provider
+        .call_next("reported-call", "native_probe", json!({"value": 7}));
+    peer.prompt(3, &session).await;
+    let call = peer.native("tools/call").await;
+    assert_eq!(call["params"]["sessionId"], session);
+    assert_eq!(call["params"]["toolCallId"], "reported-call");
+    assert_eq!(call["params"]["params"]["name"], "native_probe");
+    assert_eq!(call["params"]["params"]["arguments"], json!({"value": 7}));
+    peer.progress(&call, 3, "reading").await;
+    peer.until(|frame| {
+        let update = &frame["params"]["update"];
+        frame["method"] == "session/update"
+            && update["toolCallId"] == "reported-call"
+            && update["status"] == "in_progress"
+            && update["content"][0]["content"]["text"] == "reading (30%)"
+    })
+    .await;
+    peer.reply(&call, json!({"result": {"resultType": "complete", "content": [{"type": "text", "text": "probe done"}]}})).await;
+    let (response, frames) = peer.response(3).await;
+    assert_eq!(response["result"]["stopReason"], "end_turn");
+    assert_eq!(terminal_updates(&frames, "reported-call", "completed"), 1);
+    assert_eq!(
+        rig.provider.seen.lock().last().unwrap().tool_results[0].parts[0].as_text(),
+        Some("probe done")
+    );
+
+    // Only the current outer unavailable code retires an otherwise callable server.
+    for (id, code, inner) in [(4, -32002, true), (5, -32004, false), (6, -33001, false)] {
+        rig.provider
+            .call_next("failed-call", "native_probe", json!({}));
+        peer.prompt(id, &session).await;
+        let call = peer.native("tools/call").await;
+        if inner {
+            peer.reply(
+                &call,
+                json!({"error": {"code": code, "message": "inner", "data": null}}),
+            )
+            .await;
+        } else {
+            peer.outer_error(&call, code).await;
+        }
+        let (response, frames) = peer.response(id).await;
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+        assert_eq!(terminal_updates(&frames, "failed-call", "failed"), 1);
+    }
+
+    rig.provider
+        .call_next("cancelled-call", "native_probe", json!({}));
+    peer.prompt(7, &session).await;
+    let call = peer.native("tools/call").await;
+    peer.wire
+        .send_frame(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        )
+        .await;
+    let (cancel, mut before_cancel) = peer
+        .until(|frame| frame["method"] == "$/cancel_request")
+        .await;
+    assert_eq!(cancel["params"]["requestId"], call["id"]);
+    assert_ne!(cancel["params"]["requestId"], call["params"]["requestId"]);
+    let (response, frames) = peer.response(7).await;
+    assert_eq!(response["result"]["stopReason"], "cancelled");
+    before_cancel.extend(frames);
+    assert_eq!(
+        terminal_updates(&before_cancel, "cancelled-call", "failed"),
+        1
+    );
+    peer.retired_tool = Some("cancelled-call");
+    peer.outer_error(&call, -32800).await;
+    peer.progress(&call, 10, "late").await;
+    peer.reply(&call, json!({"result": {"content": []}})).await;
+
+    rig.provider
+        .call_next("released-call", "native_probe", json!({}));
+    peer.prompt(8, &session).await;
+    let released = peer.native("tools/call").await;
+    peer.outer_error(&released, -32002).await;
+    let (response, frames) = peer.response(8).await;
+    assert_eq!(response["result"]["stopReason"], "end_turn");
+    assert_eq!(terminal_updates(&frames, "released-call", "failed"), 1);
+    peer.prompt(9, &session).await;
+    let (response, _) = peer.response(9).await;
+    assert_eq!(response["result"]["stopReason"], "end_turn");
+    assert!(!has(&rig.provider.last_tools(), "native_probe"));
+}
+
+/// The HTTP fixture requires its declared header on every HTTP request.
+/// The test holds its list response in one run and adds native to a ready peer set in the other.
+#[cfg(unix)]
+pub async fn exercise_existing_mcp_clients_coexist(wire: impl NativeMcpWire, rig: &Rig) {
+    use crate::acp::protocol::{HttpHeader, McpServerHttp};
+    use crate::test_utils::mcp_harness::HttpHarness;
+    use std::sync::atomic::Ordering;
+
+    let http = HttpHarness::start_tools(&["echo", "structured"], "fixture").await;
+    let http_server = McpServer::Http(
+        McpServerHttp::new("remote", &http.url)
+            .headers(vec![HttpHeader::new("X-Fixture", "fixture")]),
+    );
+    let local = stdio(rig.dir(), "local", "echo");
+    let mut peer = NativePeer {
+        wire,
+        logical_ids: Default::default(),
+        retired_tool: None,
+    };
+    peer.request(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    assert_eq!(peer.response(1).await.0["result"]["protocolVersion"], 1);
+
+    for (http_first, native_first) in [(true, false), (false, true)] {
+        let mut servers = vec![http_server.clone(), local.clone()];
+        if !http_first {
+            servers.reverse();
+        }
+        let winner = if http_first {
+            "from HTTP"
+        } else {
+            "ran on local"
+        };
+        let declarations = json!(servers);
+        peer.request(
+            2,
+            "session/new",
+            json!({"cwd": rig.dir(), "mcpServers": declarations}),
+        )
+        .await;
+        let session = peer.response(2).await.0["result"]["sessionId"].clone();
+        assert!(session.is_string());
+        peer_call(&mut peer, rig, &session, 3, winner).await;
+        peer.prompt(4, &session).await;
+        assert_eq!(peer.response(4).await.0["result"]["stopReason"], "end_turn");
+        assert!(!has(&rig.provider.last_tools(), "structured"));
+
+        // For the native-first completion, stage the same declaration order on an empty
+        // actor. Hold the HTTP list until a second native operation proves discovery ran.
+        let (session, release_list) = if native_first {
+            peer.request(
+                5,
+                "session/new",
+                json!({"cwd": rig.dir(), "mcpServers": []}),
+            )
+            .await;
+            (
+                peer.response(5).await.0["result"]["sessionId"].clone(),
+                Some(http.hold_next_list()),
+            )
+        } else {
+            (session, None)
+        };
+        let lists_before = http.log.list_tools_calls.load(Ordering::SeqCst);
+        let calls_before = http.log.calls.lock().len();
+        let mut mixed = declarations.as_array().unwrap().clone();
+        mixed.insert(
+            1,
+            json!({"type": "acp", "name": "project", "serverId": "p7"}),
+        );
+        peer.request(
+            6,
+            "session/resume",
+            json!({"sessionId": session, "cwd": rig.dir(), "mcpServers": mixed}),
+        )
+        .await;
+        let discover = peer.native("server/discover").await;
+        peer.reply(
+            &discover,
+            json!({"result": {
+                "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
+                "serverInfo": {"name": "fixture", "version": "1"},
+                "ttlMs": 60000, "cacheScope": "private"
+            }}),
+        )
+        .await;
+        let list = peer.native("tools/list").await;
+        peer.reply(
+            &list,
+            json!({"result": {
+                "tools": [{"name": "echo", "inputSchema": {"type": "object"}},
+                          {"name": "native_probe", "inputSchema": {"type": "object"}}],
+                "nextCursor": "last", "ttlMs": 60000, "cacheScope": "private"
+            }}),
+        )
+        .await;
+        let last = peer.native("tools/list").await;
+        assert_eq!(last["params"]["params"]["cursor"], "last");
+        peer.reply(
+            &last,
+            json!({"result": {"tools": [], "ttlMs": 60000, "cacheScope": "private"}}),
+        )
+        .await;
+        if let Some(release) = release_list {
+            // Withdrawal of this gate is explicit, never a wall-clock race between peers.
+            release.notify_one();
+        }
+        let resumed = peer.response(6).await.0;
+        assert!(resumed["result"].is_object(), "{resumed}");
+        assert_eq!(
+            http.log.list_tools_calls.load(Ordering::SeqCst),
+            lists_before + usize::from(native_first)
+        );
+
+        peer_call(&mut peer, rig, &session, 7, winner).await;
+        assert_eq!(
+            http.log.calls.lock().len(),
+            calls_before + usize::from(http_first)
+        );
+        assert!(!has(&rig.provider.last_tools(), "structured"));
+        rig.provider.call_next("native", "native_probe", json!({}));
+        peer.prompt(8, &session).await;
+        let call = peer.native("tools/call").await;
+        assert_eq!(call["params"]["params"]["name"], "native_probe");
+        peer.reply(&call, json!({"result": {"content": []}})).await;
+        assert_eq!(peer.response(8).await.0["result"]["stopReason"], "end_turn");
+    }
+}
+
+#[cfg(unix)]
+async fn peer_call<W: NativeMcpWire>(
+    peer: &mut NativePeer<W>,
+    rig: &Rig,
+    session: &Value,
+    id: u32,
+    expected: &str,
+) {
+    rig.provider
+        .call_next("peer", "echo", json!({"text": "from HTTP"}));
+    peer.prompt(id, session).await;
+    let (response, frames) = peer.response(id).await;
+    assert_eq!(response["result"]["stopReason"], "end_turn");
+    assert_eq!(terminal_updates(&frames, "peer", "completed"), 1);
+    let seen = rig.provider.seen.lock();
+    let result = &seen.last().unwrap().tool_results[0];
+    assert!(!result.is_error);
+    assert_eq!(result.parts[0].as_text(), Some(expected));
 }
 
 /// One native registration, with independent counts for setup and execution.

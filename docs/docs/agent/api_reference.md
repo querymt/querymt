@@ -947,6 +947,47 @@ Use `session/new`, a cold `session/load`, or `session/resume` to supply native o
 
 Native calls do not request additional input. A result of `input_required`, including one with only `requestState`, fails the call without prompting, storing the state, or retrying. All MCP multi-round-trip input continuation is deferred. This does not change ordinary ACP tool approvals or elicitation.
 
+#### Example: Serve tools on the ACP connection
+
+Stock `qmtcode` accepts native declarations on its SDK stdio and WebSocket connections under the existing ACP endpoint trust rules, without a separate provider login. Embedded JSON supports the same exchange. Request-only endpoints do not advertise the binding. Stdio and HTTP MCP declarations can still appear in the same `mcpServers` list.
+
+After `initialize` with `protocolVersion: 1`, check the response's `agentCapabilities.mcpCapabilities.acp` flag. The client can then send:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/path/to/project","mcpServers":[{"type":"acp","name":"project","serverId":"p7"}]}}
+```
+
+Before answering `session/new`, the agent asks the client to discover and list tools. This is the first agent-to-client request (IDs and implementation version are illustrative):
+
+```json
+{"jsonrpc":"2.0","id":10,"method":"mcp/message","params":{"serverId":"p7","requestId":"native-0","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"QueryMT","version":"2.0.0"}}}}}
+```
+
+The client replies on that connection with the **outer** ID and an MCP outcome inside the ACP result:
+
+```json
+{"jsonrpc":"2.0","id":10,"result":{"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"serverInfo":{"name":"project","version":"1"},"ttlMs":60000,"cacheScope":"private"}}}
+```
+
+The agent next sends `tools/list` with fresh IDs and the same required inner metadata. The provider can return `{"result":{"tools":[{"name":"native_probe","inputSchema":{"type":"object"}}],"ttlMs":60000,"cacheScope":"private"}}` as the outer response's `result` value. No MCP handshake is exchanged. Discovery and listing have neither `sessionId` nor `toolCallId`; an approved `tools/call` after setup may include both when that connection has the active declaration and the IDs are known. `$/cancel_request` targets the outer ACP ID, not the inner `requestId`.
+
+### Independent MCP providers (QueryMT extension, not advertised)
+
+This extension is separate from the MCP-over-ACP draft. Clients must not infer it from `agentCapabilities.mcpCapabilities.acp`. Wait until `_querymt/capabilities` lists **both** `querymt/session/attachMcpProvider` and `querymt/session/detachMcpProvider` under `methods` before using it. The pair is not advertised yet.
+
+The extension uses the stock ACP endpoint's existing trust and restrictions. It adds no provider-specific login, credential, or mesh ownership requirement. An initialized provider can offer a native server to an idle, already loaded local session. Attaching does not load the session, subscribe the provider to its transcript, or grant control or permission ownership. No UI is required. Session tool policy still applies; an independent provider does not get the ordinary attachment exemption.
+
+Wire shapes for the extension, once advertised (illustrative IDs):
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"_querymt/session/attachMcpProvider","params":{"sessionId":"s7","server":{"type":"acp","name":"project","serverId":"p7"}}}
+{"jsonrpc":"2.0","id":1,"result":{"attachmentId":"36b8f84d-df4e-4d49-b662-bcde71a8764f"}}
+{"jsonrpc":"2.0","id":2,"method":"_querymt/session/detachMcpProvider","params":{"sessionId":"s7","attachmentId":"36b8f84d-df4e-4d49-b662-bcde71a8764f"}}
+{"jsonrpc":"2.0","id":2,"result":{}}
+```
+
+Attach returns the opaque handle after discovery and publication. Only the supplying connection can detach that handle on the same live actor, and detach also requires idle. `session/resume` still replaces just the ordinary client list. The independent reference ends on detach, registration loss, actor teardown, or provider disconnect; it is not restored later. A provider-only attachment has no draft setup evidence, so discovery and calls omit both `sessionId` and `toolCallId`. A provider that needs attribution must use ordinary setup instead.
+
 ## Remote/Mesh API
 
 ### Mesh Configuration

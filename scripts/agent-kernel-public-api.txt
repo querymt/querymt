@@ -417,8 +417,10 @@ agent/handle/runtime_observation.rs: fn impl AgentRuntime::observe_session_runti
 agent/handle/runtime_observation.rs: fn pause_next_probe
 agent/handle/runtime_observation.rs: struct ProbePause
 agent/handle/send_agent_config.rs: fn impl AgentRuntime::set_session_title
+agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::attach_native_mcp_provider
 agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::clear_delegate_model_overrides
 agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::delete_session_owned
+agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::detach_native_mcp_provider
 agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::resume_session_scoped
 agent/handle/session_config.rs: fn impl AgentRuntime::create_driver
 agent/handle/session_config.rs: fn impl AgentRuntime::get_llm_config

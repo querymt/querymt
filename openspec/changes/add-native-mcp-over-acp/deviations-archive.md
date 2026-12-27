@@ -1,5 +1,41 @@
 # Deviations archive
 
+## DEV-29: Combine stock ownership scenarios and stage the remaining checks
+- Ref: tasks 4.1 and 6.1-6.4; verification convention
+- Planned: Verify each scenario with production-path red/green evidence per behavior task.
+- Implemented: A post-attach subscription broke the shared ownership assertion; restoring production behavior passed. Session-specific disables are absent (search evidence in tasks.md); `turn-session-tools-off` owns them.
+- Why: Keeping one controller across resume and provider attachment tests continuity. A remote bookmark cannot prove loaded-mesh isolation.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. "RULING DEV-29: (accept combined fixture) The shared two-client fixture exercises all three named scenarios on both JSON transports while preserving controller continuity. Retain production-path red/green evidence per behavior task, mandatory loaded-mesh isolation with a forwarding spy, positive discovery on all three supported transports and passing group 6 nextest gates; session-specific disables are inapplicable only upon reviewer confirmation of their absence."
+
+## DEV-27: Measure the kernel allowance for independent provider references
+- Ref: tasks 6.1-6.2; design sections 2-4
+- Planned: Add connection-scoped, idle-only mutations without changing existing Rust contracts.
+- Implemented: Add `#[doc(hidden)]` methods `AgentRuntime::attach_native_mcp_provider` and `AgentRuntime::detach_native_mcp_provider` and raise the production allowance from 50,808 to 51,061 lines. No existing public item changes.
+- Why: The provider set belongs beside `effective_servers` in the kernel. ACP needs scoped entry points without a kernel-to-ACP dependency.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer. RULING DEV-27: (accept hidden methods and measured allowance) The reviewer's superseding decision resolves the escalation. Retain both hidden `AgentRuntime` entry points and the 51,061-line allowance; ACP calls both methods and the kernel owns the required lifecycle logic.
+
+## DEV-28: Stage independent-provider verification before advertisement
+- Ref: tasks 4.1 and 6.1-6.4; tasks.md verification convention
+- Planned: Verify all named scenarios, advertise the pair per connection and run group 6 boundary suites.
+- Implemented: Wired the pair and verified draft-only stdio, unknown and uninitialized embedded targets, kernel idle gating, handle ownership and reuse, and provider admission without the ordinary exemption. Review reran the existing focused cases under nextest. No independent-provider capability listing is enabled. Keep the tasks unchecked.
+- Why: The context stop marker arrived before the remaining fixtures. Endpoint guards, unloaded/remote/stale targets, queued prompts and concurrent mutations, applicable session-disable rules, stock two-client ownership, revocation and group 6 suites still need verification. These checks are mandatory before pair advertisement.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. "RULING DEV-28: (staged verification) Accept the partial implementation with tasks 4.1 and 6.1–6.4 unchecked and the pair unadvertised. Require all remaining scenarios and group 6 boundary suites to pass under nextest before advertisement, without waiving any checks."
+
+## DEV-26: Stage shared duplex coverage behind the group 5 boundary
+- Ref: task 5.3; group 5 verification boundary
+- Planned: Verify duplex behavior and the facade suite before merging v1 advertisement and documentation.
+- Implemented: Verified SDK stdio and both JSON paths. On tree `6a29f13965bb08aaeb6e1135d24ec721549ff89d`, `cargo t-agent --locked --no-fail-fast` under nextest passed (856 passed, 5 skipped), including `loaded_session_emits_live_delegation_completion_without_reloading`.
+- Why: The maintainer superseded the isolated libtest exception. No baseline comparison or exception was needed under nextest.
+- Decision: maintainer
+- Status: resolved
+- Decided by: maintainer. Reviewer supersedes DEV-26: run full cargo t-agent --locked --no-fail-fast with nextest on current work. If green record and close DEV-26.
+
 ## DEV-25: Stage the cross-transport wire fixture
 - Ref: `tasks.md`, 5.3
 - Planned: Verify one scripted peer across all three duplex transports, including coexistence, before projecting the v1 flag and publishing examples.

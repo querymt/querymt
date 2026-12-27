@@ -738,6 +738,178 @@ mod native_catalog_tests {
         assert_eq!(*peer.0.lock(), ["discover", "list"]);
     }
 
+    #[tokio::test]
+    async fn detach_cannot_remove_another_offering() {
+        let rig = Rig::new(&[]).await;
+        let session = rig.new_session(vec![]).await;
+        let (_, owner) = catalog_scope();
+        let (_, other) = catalog_scope();
+        let server = || McpServer::Acp(McpServerAcp::new("project", "healthy"));
+        let attach = || {
+            rig.handle
+                .attach_native_mcp_provider(&session, &owner, server())
+        };
+        let id = attach().await.unwrap();
+        assert_eq!(
+            attach().await.unwrap_err().code,
+            Error::invalid_params().code
+        );
+        assert_eq!(
+            rig.handle
+                .detach_native_mcp_provider(&session, &other, &id)
+                .await
+                .unwrap_err()
+                .code,
+            Error::invalid_params().code
+        );
+        assert_eq!(
+            rig.handle
+                .resume_session_scoped(
+                    ResumeSessionRequest::new(session.clone(), rig.dir())
+                        .mcp_servers(vec![server()]),
+                    Some(&other),
+                )
+                .await
+                .unwrap_err()
+                .code,
+            Error::invalid_params().code
+        );
+        rig.resume(&session, vec![]).await.unwrap();
+        assert!(has(&rig.offered(&session).await, "healthy_tool"));
+        rig.handle
+            .detach_native_mcp_provider(&session, &owner, &id)
+            .await
+            .unwrap();
+        assert!(!has(&rig.offered(&session).await, "healthy_tool"));
+        let next = attach().await.unwrap();
+        assert_ne!(id, next);
+        rig.handle
+            .detach_native_mcp_provider(&session, &owner, &id)
+            .await
+            .unwrap_err();
+        rig.handle.stop_session(&session).await.unwrap();
+        rig.resume(&session, vec![]).await.unwrap();
+        rig.handle
+            .detach_native_mcp_provider(&session, &owner, &next)
+            .await
+            .unwrap_err();
+        assert!(!has(&rig.offered(&session).await, "healthy_tool"));
+    }
+
+    #[tokio::test]
+    async fn concurrent_provider_mutation() {
+        let rig = Rig::new(&[]).await;
+        let session = rig.new_session(vec![]).await;
+        let (peer, scope) = catalog_scope();
+        let attach = |name, id| {
+            rig.handle.attach_native_mcp_provider(
+                &session,
+                &scope,
+                McpServer::Acp(McpServerAcp::new(name, id)),
+            )
+        };
+        let runtime = rig.runtime(&session).await;
+        let busy = runtime.execution_permit.try_acquire().unwrap();
+        assert_eq!(
+            attach("project", "healthy").await.unwrap_err().code,
+            Error::invalid_request().code
+        );
+        assert!(peer.0.lock().is_empty());
+        drop(busy);
+        assert!(attach("broken", "version").await.is_err());
+        assert!(runtime.mcp_tool_state.ordered_servers().is_empty());
+
+        let lifetime = tokio_util::sync::CancellationToken::new();
+        let staged = NativeMcpScope::new(peer.clone(), lifetime.clone());
+        let held = Arc::new(PageBarrier::default());
+        *peer.1.lock() = Some(held.clone());
+        let (result, ()) = tokio::join!(
+            rig.handle.attach_native_mcp_provider(
+                &session,
+                &staged,
+                McpServer::Acp(McpServerAcp::new("private", "private")),
+            ),
+            async {
+                tokio::time::timeout(Duration::from_secs(5), held.reached.notified())
+                    .await
+                    .unwrap();
+                assert!(runtime.execution_permit.try_acquire().is_err());
+                assert!(runtime.mcp_tool_state.ordered_servers().is_empty());
+                lifetime.cancel();
+            }
+        );
+        assert_eq!(result.unwrap_err().code, Error::new(-32002, "").code);
+        assert!(runtime.mcp_tool_state.ordered_servers().is_empty());
+        assert!(attach("project", "healthy").await.is_ok());
+        assert!(has(&rig.offered(&session).await, "healthy_tool"));
+    }
+
+    #[tokio::test]
+    async fn concurrent_provider_mutation_queued_prompt_sees_commit() {
+        let rig = Rig::new(&[]).await;
+        let session = rig.new_session(vec![]).await;
+        let (peer, scope) = catalog_scope();
+        let held = Arc::new(PageBarrier::default());
+        *peer.1.lock() = Some(held.clone());
+        let (_, other) = catalog_scope();
+        let (attached, (competing, ())) = tokio::join!(
+            rig.handle.attach_native_mcp_provider(
+                &session,
+                &scope,
+                McpServer::Acp(McpServerAcp::new("project", "private")),
+            ),
+            async {
+                tokio::time::timeout(Duration::from_secs(5), held.reached.notified())
+                    .await
+                    .expect("discovery reached its final page");
+                let prompt = rig.prompt(&session, "during provider discovery");
+                let competing = rig.handle.attach_native_mcp_provider(
+                    &session,
+                    &other,
+                    McpServer::Acp(McpServerAcp::new("project", "healthy")),
+                );
+                tokio::pin!(prompt, competing);
+                assert!(futures_util::poll!(&mut prompt).is_pending());
+                assert!(futures_util::poll!(&mut competing).is_pending());
+                assert_eq!(rig.provider.requests(), 0);
+                held.release.notify_one();
+                tokio::join!(competing, prompt)
+            },
+        );
+        attached.unwrap();
+        let code = competing.unwrap_err().code;
+        assert!(code == Error::invalid_params().code || code == Error::invalid_request().code);
+        assert!(has(&rig.provider.last_tools(), "late_page"));
+        assert!(!has(&rig.provider.last_tools(), "healthy_tool"));
+    }
+
+    #[tokio::test]
+    async fn reject_unavailable_targets_when_actor_is_replaced_during_discovery() {
+        let rig = Rig::new(&[]).await;
+        let session = rig.new_session(vec![]).await;
+        let (peer, scope) = catalog_scope();
+        let held = Arc::new(PageBarrier::default());
+        *peer.1.lock() = Some(held.clone());
+        let (result, ()) = tokio::join!(
+            rig.handle.attach_native_mcp_provider(
+                &session,
+                &scope,
+                McpServer::Acp(McpServerAcp::new("project", "private")),
+            ),
+            async {
+                tokio::time::timeout(Duration::from_secs(5), held.reached.notified())
+                    .await
+                    .expect("discovery reached its final page");
+                rig.handle.stop_session(&session).await.unwrap();
+                held.release.notify_one();
+            },
+        );
+        assert_eq!(i32::from(result.unwrap_err().code), -32002);
+        assert!(rig.handle.registry.lock().await.get(&session).is_none());
+        rig.resume(&session, vec![]).await.unwrap();
+        assert!(!has(&rig.offered(&session).await, "late_page"));
+    }
+
     fn catalog_scope() -> (Arc<CatalogPeer>, NativeMcpScope) {
         let peer = Arc::new(CatalogPeer::default());
         let scope = NativeMcpScope::new(peer.clone(), tokio_util::sync::CancellationToken::new());
@@ -2122,6 +2294,15 @@ mod inventory {
             (false, "inspected".into())
         );
 
+        let independent = rig.new_session(vec![]).await;
+        let error = rig
+            .handle
+            .attach_native_mcp_provider(&independent, &scope, NativeFixture::servers().remove(0))
+            .await
+            .unwrap_err();
+        assert_eq!(i32::from(error.code), -32002);
+        assert!(inventory(&rig, &independent).await.servers.is_empty());
+
         let strict = Rig::build(&[], restricted(true)).await;
         let error = strict
             .handle
@@ -2129,6 +2310,14 @@ mod inventory {
             .await
             .unwrap_err();
         assert_eq!(i32::from(error.code), -32602);
+        let strict_session = strict.new_session(vec![]).await;
+        let error = strict
+            .handle
+            .attach_native_mcp_provider(&strict_session, &scope, NativeFixture::servers().remove(0))
+            .await
+            .unwrap_err();
+        assert_eq!(i32::from(error.code), -32002);
+        assert!(inventory(&strict, &strict_session).await.servers.is_empty());
         #[cfg(unix)]
         {
             let dir = tempfile::tempdir().unwrap();
@@ -2162,6 +2351,43 @@ mod inventory {
                 .iter()
                 .all(|tool| tool.name != "inspect_project")
         );
+    }
+
+    #[tokio::test]
+    async fn admission_is_not_delegated_to_providers_even_for_an_allowed_server() {
+        use crate::control::tool_inventory::LeftOutReason;
+
+        let rig = Rig::build(&[], |builder| {
+            builder
+                .with_allowed_tools(["project.*".parse().unwrap()])
+                .with_denied_tools(["project.blocked".parse().unwrap()])
+        })
+        .await;
+        let session = rig.new_session(vec![]).await;
+        let peer = Arc::new(NativeFixture {
+            extra_tool: Some("blocked"),
+            ..Default::default()
+        });
+        rig.handle
+            .attach_native_mcp_provider(&session, &peer.scope(), NativeFixture::servers().remove(0))
+            .await
+            .unwrap();
+        let listed = inventory(&rig, &session).await;
+        assert_eq!(server(&listed, "project").origin, ServerOrigin::Client);
+        assert!(
+            listed
+                .left_out
+                .iter()
+                .any(|tool| { tool.name == "blocked" && tool.reason == LeftOutReason::Denied })
+        );
+        rig.provider
+            .call_next("blocked", "blocked", serde_json::json!({}));
+        rig.prompt(&session, "the provider advertised a denied tool")
+            .await;
+        let offered = rig.provider.last_tools();
+        assert!(has(&offered, "inspect_project"));
+        assert!(!has(&offered, "blocked"));
+        assert_eq!(*peer.operations.lock(), ["discover", "list"]);
     }
 
     #[cfg(unix)]

@@ -1,6 +1,183 @@
 use super::*;
+use crate::acp::protocol::McpServer;
+use crate::agent::mcp::get_mcp_server_name;
+use crate::agent::mcp_server_change::{announce_servers_changed, idle_only_error};
+use crate::agent::native_mcp::NativeMcpScope;
+
+fn unavailable_provider() -> Error {
+    Error::new(-32002, "Native MCP offering is unavailable")
+}
 
 impl AgentRuntime {
+    /// A transport-owned native provider reference, not a session attachment.
+    #[doc(hidden)]
+    pub async fn attach_native_mcp_provider(
+        &self,
+        session_id: &str,
+        scope: &NativeMcpScope,
+        server: McpServer,
+    ) -> Result<String, Error> {
+        let McpServer::Acp(native) = &server else {
+            return Err(Error::invalid_params().data("Expected a native MCP server"));
+        };
+        let declaration = std::slice::from_ref(&server);
+        crate::agent::native_mcp::check_setup_route(declaration, Some(scope))?;
+        let hosted = self.native_provider_host(session_id).await;
+        let host = hosted.as_deref().unwrap_or(self);
+        let (actor, _guard) = host.lock_provider_target(session_id).await?;
+        let local = actor.local().ok_or_else(unavailable_provider)?;
+        let runtime = local.runtime().await.map_err(|_| unavailable_provider())?;
+        let _idle = runtime
+            .execution_permit
+            .try_acquire()
+            .map_err(|_| idle_only_error(session_id))?;
+        let name = &native.name;
+        if runtime
+            .mcp_servers
+            .effective()
+            .iter()
+            .any(|server| get_mcp_server_name(server) == name)
+            || runtime.mcp_tool_state.load().server_tools(name).is_some()
+            || runtime.mcp_tool_state.independent_name_conflict(name)
+        {
+            return Err(Error::invalid_params().data("Conflicting MCP server name"));
+        }
+        if !host.admits_independent_mcp(name) {
+            return Err(unavailable_provider());
+        }
+        if runtime.managed_checkout.get() == Some(&true) {
+            host.config
+                .session_mcp_attachment_source
+                .validate_workspace_roots(
+                    &crate::agent::session_mcp::SessionMcpAttachmentContext {
+                        session_id: session_id.to_string(),
+                        cwd: runtime.cwd.clone(),
+                        kind: crate::agent::session_mcp::SessionMaterializationKind::Resume,
+                    },
+                    declaration,
+                    &[],
+                )
+                .await
+                .map_err(|_| unavailable_provider())?;
+        }
+        crate::agent::native_mcp::check_setup_registrations(declaration, Some(scope), true)?;
+        let id = uuid::Uuid::new_v4();
+        let catalog = crate::agent::native_mcp::discover_catalog_for(scope, native, Some(id))
+            .await
+            .map_err(|_| unavailable_provider())?;
+        let lifetime = catalog.route.lifetime.clone();
+        {
+            let registry = host.registry.lock().await;
+            if !registry
+                .get(session_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &actor))
+                || !local.is_alive()
+                || !host.admits_independent_mcp(name)
+                || !runtime.mcp_tool_state.publish_independent_catalog(catalog)
+            {
+                return Err(unavailable_provider());
+            }
+        }
+        announce_servers_changed(&host.config, session_id);
+        let tools = Arc::downgrade(&runtime.mcp_tool_state);
+        let config = Arc::downgrade(&host.config);
+        let session_id = session_id.to_owned();
+        tokio::spawn(async move {
+            lifetime.cancelled().await;
+            if tools
+                .upgrade()
+                .is_some_and(|tools| tools.remove_independent_catalog(id, None))
+                && let Some(config) = config.upgrade()
+            {
+                announce_servers_changed(&config, &session_id);
+            }
+        });
+        Ok(id.to_string())
+    }
+
+    #[doc(hidden)]
+    pub async fn detach_native_mcp_provider(
+        &self,
+        session_id: &str,
+        scope: &NativeMcpScope,
+        id: &str,
+    ) -> Result<(), Error> {
+        let id = uuid::Uuid::parse_str(id)
+            .map_err(|_| Error::invalid_params().data("Invalid MCP provider attachment"))?;
+        let hosted = self.native_provider_host(session_id).await;
+        let host = hosted.as_deref().unwrap_or(self);
+        let (actor, _guard) = host.lock_provider_target(session_id).await?;
+        let local = actor.local().ok_or_else(unavailable_provider)?;
+        let runtime = local.runtime().await.map_err(|_| unavailable_provider())?;
+        let _idle = runtime
+            .execution_permit
+            .try_acquire()
+            .map_err(|_| idle_only_error(session_id))?;
+        if !scope.is_live() || !local.is_alive() {
+            return Err(unavailable_provider());
+        }
+        if !runtime
+            .mcp_tool_state
+            .remove_independent_catalog(id, Some(scope))
+        {
+            return Err(Error::invalid_params().data("Invalid MCP provider attachment"));
+        }
+        announce_servers_changed(&host.config, session_id);
+        Ok(())
+    }
+
+    async fn native_provider_host(&self, session_id: &str) -> Option<Arc<AgentRuntime>> {
+        if self.registry.lock().await.get(session_id).is_none() {
+            for profile in [true, false] {
+                if let Some(host) = self.loaded_host(session_id, profile).await {
+                    return Some(host.runtime);
+                }
+            }
+        }
+        None
+    }
+
+    async fn lock_provider_target(
+        &self,
+        session_id: &str,
+    ) -> Result<
+        (
+            Arc<dyn SessionEndpoint>,
+            crate::agent::session_materializer::SessionSingleFlightGuard,
+        ),
+        Error,
+    > {
+        let target = self
+            .registry
+            .lock()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(unavailable_provider)?;
+        let guard = self.session_materializer.lock_session(session_id).await;
+        let registry = self.registry.lock().await;
+        if !registry
+            .get(session_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &target))
+            || !target.local().is_some_and(|actor| actor.is_alive())
+        {
+            return Err(unavailable_provider());
+        }
+        Ok((target, guard))
+    }
+
+    fn admits_independent_mcp(&self, name: &str) -> bool {
+        let config = self.config.tool_config_snapshot();
+        config.includes_provider()
+            && config
+                .allow
+                .as_ref()
+                .is_none_or(|allow| allow.servers().any(|server| server == name))
+            && !config
+                .deny
+                .covers(&crate::config::ToolSpec::McpAll(name.to_owned()))
+    }
+
     pub(super) async fn handle_initialize(
         &self,
         req: InitializeRequest,
@@ -347,6 +524,13 @@ impl AgentRuntime {
         let plan = plan_for_runtime(&runtime, &requested, scope);
         if plan.is_empty() {
             return Ok(());
+        }
+        if requested.iter().any(|server| {
+            runtime
+                .mcp_tool_state
+                .independent_name_conflict(get_mcp_server_name(server))
+        }) {
+            return Err(Error::invalid_params().data("Conflicting MCP server name"));
         }
         if runtime.managed_checkout.get() == Some(&true) {
             let effective = crate::agent::mcp_server_set::effective_servers(

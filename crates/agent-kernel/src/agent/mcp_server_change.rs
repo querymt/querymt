@@ -138,7 +138,7 @@ pub(crate) fn idle_only_error(session_id: &str) -> Error {
 /// session's clients: the ephemeral `AgentEventKind::ToolsChanged` (design D7,
 /// item 1), which reaches every client of the session as
 /// `querymt/session/toolsChanged`.
-fn announce_servers_changed(config: &KernelContext, session_id: &str) {
+pub(crate) fn announce_servers_changed(config: &KernelContext, session_id: &str) {
     log::debug!("session={session_id}: MCP servers changed");
     config.emit_event(
         session_id,

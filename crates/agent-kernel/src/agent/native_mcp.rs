@@ -184,6 +184,7 @@ pub(crate) struct NativeRoute {
     pub(crate) name: String,
     pub(crate) id: McpServerAcpId,
     pub(crate) lifetime: CancellationToken,
+    pub(crate) attachment: Option<uuid::Uuid>,
     pub(crate) refresh: tokio::sync::Mutex<()>,
 }
 
@@ -245,8 +246,17 @@ pub(crate) async fn discover_catalog(
     scope: &NativeMcpScope,
     server: &querymt_agent_core::protocol::McpServerAcp,
 ) -> Result<NativeCatalog, NativeMcpFailure> {
+    discover_catalog_for(scope, server, None).await
+}
+
+pub(crate) async fn discover_catalog_for(
+    scope: &NativeMcpScope,
+    server: &querymt_agent_core::protocol::McpServerAcp,
+    attachment: Option<uuid::Uuid>,
+) -> Result<NativeCatalog, NativeMcpFailure> {
     let route = Arc::new(NativeRoute {
         scope: scope.clone(),
+        attachment,
         name: server.name.clone(),
         id: server.server_id.clone(),
         lifetime: scope

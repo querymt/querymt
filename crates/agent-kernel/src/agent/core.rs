@@ -147,6 +147,7 @@ struct Connections {
     /// The generation published for each server.
     live: HashMap<String, u64>,
     native_catalogs: HashMap<String, crate::agent::native_mcp::NativeCatalog>,
+    independent_order: Vec<String>,
     native_cache_epoch: u64,
     native_closed: bool,
 }
@@ -620,10 +621,59 @@ impl McpToolState {
             })
     }
 
+    pub(crate) fn independent_name_conflict(&self, name: &str) -> bool {
+        self.connections
+            .lock()
+            .independent_order
+            .iter()
+            .any(|entry| entry == name)
+    }
+
+    pub(crate) fn publish_independent_catalog(
+        &self,
+        catalog: crate::agent::native_mcp::NativeCatalog,
+    ) -> bool {
+        let mut connections = self.connections.lock();
+        let name = &catalog.route.name;
+        if connections.native_closed
+            || catalog.route.lifetime.is_cancelled()
+            || !catalog.route.scope.is_live()
+            || connections.native_catalogs.contains_key(name)
+            || self.load().server_tools(name).is_some()
+        {
+            return false;
+        }
+        connections.independent_order.push(name.clone());
+        connections.native_catalogs.insert(name.clone(), catalog);
+        true
+    }
+
+    pub(crate) fn remove_independent_catalog(
+        &self,
+        attachment: uuid::Uuid,
+        owner: Option<&crate::agent::native_mcp::NativeMcpScope>,
+    ) -> bool {
+        let mut connections = self.connections.lock();
+        let index = connections.independent_order.iter().position(|name| {
+            connections
+                .native_catalogs
+                .get(name)
+                .is_some_and(|catalog| {
+                    catalog.route.attachment == Some(attachment)
+                        && owner.is_none_or(|owner| catalog.route.scope.same_connection(owner))
+                })
+        });
+        let Some(index) = index else { return false };
+        let name = connections.independent_order.remove(index);
+        connections.native_catalogs.remove(&name);
+        true
+    }
+
     pub(crate) fn retire_native_catalogs(&self) {
         let mut connections = self.connections.lock();
         connections.native_closed = true;
         connections.native_catalogs.clear();
+        connections.independent_order.clear();
     }
 
     pub(crate) fn invalidate_native_cache(&self) {
@@ -709,12 +759,21 @@ impl McpToolState {
             connections
                 .native_catalogs
                 .iter()
-                .filter(|(_, catalog)| catalog.route.is_active())
+                .filter(|(_, catalog)| {
+                    catalog.route.attachment.is_none() && catalog.route.is_active()
+                })
                 .map(|(name, catalog)| {
                     OrderedMcpServer::Native(name.clone(), catalog.tools.clone())
                 }),
         );
         servers.sort_by_key(|server| peers.rank(server.name()));
+        servers.extend(connections.independent_order.iter().filter_map(|name| {
+            let catalog = connections.native_catalogs.get(name)?;
+            catalog
+                .route
+                .is_active()
+                .then(|| OrderedMcpServer::Native(name.clone(), catalog.tools.clone()))
+        }));
         servers
     }
 

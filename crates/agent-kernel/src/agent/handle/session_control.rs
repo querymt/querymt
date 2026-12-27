@@ -255,7 +255,7 @@ impl AgentRuntime {
     }
 
     /// First host with the live session, by kind: only the profile host sets `profile_id`.
-    async fn loaded_host(
+    pub(super) async fn loaded_host(
         &self,
         session_id: &str,
         profile_bound: bool,

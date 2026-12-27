@@ -3852,8 +3852,11 @@ pub async fn handle_rpc_message_scoped<S: SendAgent>(
                                 AcpSessionLoadPreferences::from_client_capabilities(
                                     &params.client_capabilities,
                                 );
-                            let response = agent.initialize(params).await;
-                            if response.is_ok() {
+                            let mut response = agent.initialize(params).await;
+                            if let Ok(response) = &mut response {
+                                if scoped.is_some() {
+                                    crate::native_mcp::advertise_v1(response);
+                                }
                                 // Parse Preview capabilities once per connection
                                 // so gating stays isolated to this client.
                                 if let Some(translator) = context.translator.as_ref()
@@ -4261,6 +4264,14 @@ pub async fn handle_rpc_message_scoped<S: SendAgent>(
                         .await?;
                     }
                     Ok(response)
+                }
+
+                m if crate::extension::is_mcp_provider_method(m) => {
+                    let (scope, local) = scoped.filter(|_| req.id.is_some())
+                        .ok_or_else(Error::method_not_found)?;
+                    let params = serde_json::value::to_raw_value(&req.params)
+                        .map_err(Error::into_internal_error)?;
+                    crate::extension::call_mcp_provider_method(local, Some(scope), m, &params).await
                 }
 
                 // Forward QueryMT extension methods to the agent's ext_method handler.

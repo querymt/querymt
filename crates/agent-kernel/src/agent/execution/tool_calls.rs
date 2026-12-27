@@ -1410,7 +1410,7 @@ async fn run_native_mcp_tool(
             ("name".into(), tool.descriptor.function.name.clone().into()),
             ("arguments".into(), serde_json::Value::Object(arguments.clone())),
         ]),
-        attribution: Some(NativeMcpAttribution {
+        attribution: tool.route.attachment.is_none().then(|| NativeMcpAttribution {
             session_id: env.session_id.clone().into(),
             tool_call_id: Some(call.id.clone().into()),
         }),

@@ -1463,13 +1463,16 @@ async fn serve_stdio_with_io(
                         crate::shared::AcpSessionLoadPreferences::from_client_capabilities(
                             &req.client_capabilities,
                         );
-                    let result = agent.initialize(req).await;
-                    if result.is_ok() {
-                        native.get_or_init(|| {
+                    let mut result = agent.initialize(req).await;
+                    if let Ok(response) = &mut result {
+                        let (_, scope) = native.get_or_init(|| {
                             let driver = Arc::new(NativeMcpDriver::new(Arc::new(link.clone().bind(cx)), lifetime.clone()));
                             let scope = NativeMcpScope::new(driver.clone(), lifetime.clone());
                             (driver, scope)
                         });
+                        if scope.is_live() {
+                            crate::native_mcp::advertise_v1(response);
+                        }
                     }
                     if result.is_ok()
                         && let Ok(mut translator) = translator.lock()
@@ -1726,7 +1729,7 @@ async fn serve_stdio_with_io(
                 let bridge_sender = bridge_sender.clone();
                 let translator = translator.clone();
                 let native = native.clone();
-                async move |dispatch: acp::v1::Dispatch<ClientRequest, ClientNotification>, _cx| {
+                async move |dispatch: acp::v1::Dispatch<ClientRequest, ClientNotification>, cx| {
                     match dispatch {
                         acp::v1::Dispatch::Notification(ClientNotification::MessageMcpNotification(notif)) => {
                             if let Some((driver, _)) = native.get() {
@@ -1737,6 +1740,17 @@ async fn serve_stdio_with_io(
                         acp::v1::Dispatch::Request(ClientRequest::ExtMethodRequest(req), responder) => {
                             if req.method.as_ref() == crate::native_mcp::MESSAGE_METHOD {
                                 responder.respond_with_error(crate::native_mcp::reverse_request_error())?;
+                                return Ok(acp::Handled::Yes);
+                            }
+                            if crate::extension::is_mcp_provider_method(&req.method) {
+                                let agent = agent.clone();
+                                let scope = native.get().map(|(_, scope)| scope.clone());
+                                cx.spawn(async move {
+                                    let result = crate::extension::call_mcp_provider_method(
+                                        &agent, scope.as_ref(), &req.method, &req.params,
+                                    ).await;
+                                    responder.respond_with_result(result)
+                                })?;
                                 return Ok(acp::Handled::Yes);
                             }
                             let method = req.method.to_string();
@@ -1894,6 +1908,17 @@ mod stdio_tests {
             rig: &querymt_agent_kernel::test_utils::mcp_resume_rig::Rig,
             barrier: Option<super::ReplayBarrier>,
         ) -> Self {
+            let mut wire = Self::open(rig, barrier);
+            wire.request(1, "initialize", serde_json::json!({"protocolVersion": 1}))
+                .await;
+            assert!(wire.response(1).await["result"].is_object());
+            wire
+        }
+
+        fn open(
+            rig: &querymt_agent_kernel::test_utils::mcp_resume_rig::Rig,
+            barrier: Option<super::ReplayBarrier>,
+        ) -> Self {
             let (client, server) = tokio::io::duplex(16 * 1024);
             let (reader, writer) = split(server);
             let server = tokio::task::spawn_local(super::serve_stdio_with_io(
@@ -1903,16 +1928,12 @@ mod stdio_tests {
                 barrier,
             ));
             let (reader, write) = split(client);
-            let mut wire = Self {
+            Self {
                 read: BufReader::new(reader).lines(),
                 write,
                 server,
                 updates: Vec::new(),
-            };
-            wire.request(1, "initialize", serde_json::json!({"protocolVersion": 1}))
-                .await;
-            assert!(wire.response(1).await["result"].is_object());
-            wire
+            }
         }
 
         async fn send(&mut self, frame: serde_json::Value) {
@@ -2017,6 +2038,74 @@ mod stdio_tests {
                 .unwrap()
                 .unwrap();
         }
+    }
+
+    impl querymt_agent_kernel::test_utils::mcp_resume_rig::NativeMcpWire for SetupWire {
+        async fn send_frame(&mut self, frame: serde_json::Value) {
+            self.send(frame).await;
+        }
+
+        async fn read_frame(&mut self) -> serde_json::Value {
+            self.next_frame().await
+        }
+    }
+
+    #[tokio::test]
+    async fn no_implied_extension() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+        use serde_json::json;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new(&[]).await;
+                let mut wire = SetupWire::connect(&rig).await;
+                wire.request(3, "_querymt/capabilities", json!({})).await;
+                let report = wire.response(3).await;
+                let methods = report["result"]["methods"].as_array().unwrap();
+                assert!(!methods.iter().any(|name| {
+                    crate::extension::is_mcp_provider_method(name.as_str().unwrap())
+                }));
+                wire.request(4, "_querymt/session/attachMcpProvider", json!({}))
+                    .await;
+                assert_eq!(wire.response(4).await["error"]["code"], -32601);
+                assert!(wire.setup(rig.dir()).await.is_string());
+                wire.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn duplex_transports_agree_on_sdk_stdio() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, exercise_native_mcp_wire};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new(&[]).await;
+                let mut wire = SetupWire::open(&rig, None);
+                exercise_native_mcp_wire(&mut wire, &rig).await;
+                wire.stop().await;
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn existing_mcp_clients_coexist_on_sdk_stdio() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::{
+            Rig, exercise_existing_mcp_clients_coexist,
+        };
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::build(&[], |builder| {
+                    builder.with_denied_tools(["remote.structured".parse().unwrap()])
+                })
+                .await;
+                let mut wire = SetupWire::open(&rig, None);
+                exercise_existing_mcp_clients_coexist(&mut wire, &rig).await;
+                wire.stop().await;
+            })
+            .await;
     }
 
     fn hold_live_updates(count: usize) -> super::ReplayBarrier {

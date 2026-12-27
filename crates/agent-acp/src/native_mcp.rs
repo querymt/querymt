@@ -1,7 +1,8 @@
 //! Codec for the pinned stateless MCP-over-ACP v1 binding.
 
 use querymt_agent_kernel::acp::protocol::{
-    Error, McpRequestId, McpServerAcpId, MessageMcpRequest, MessageMcpResponse, Meta,
+    Error, InitializeResponse, McpRequestId, McpServerAcpId, MessageMcpRequest, MessageMcpResponse,
+    Meta, ProtocolVersion,
 };
 use querymt_agent_kernel::agent::native_mcp::{
     NativeMcpAttribution, NativeMcpBindingFailure, NativeMcpBindingKind, NativeMcpFailure,
@@ -14,6 +15,12 @@ pub mod stdio_transport;
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 pub const MESSAGE_METHOD: &str = "mcp/message";
+
+pub(crate) fn advertise_v1(response: &mut InitializeResponse) {
+    if response.protocol_version == ProtocolVersion::V1 {
+        response.agent_capabilities.mcp_capabilities.acp = true;
+    }
+}
 
 pub(crate) fn reverse_request_error() -> Error {
     Error::invalid_request().data("MCP-over-ACP requests must originate from the agent")

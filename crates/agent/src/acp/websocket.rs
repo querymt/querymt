@@ -710,6 +710,10 @@ impl NativeJsonConnection {
         let (scope, provisional) = if initialized && matches!(&setup, JsonSetup::Declare { .. }) {
             let (scope, provisional) = self.scope.begin_setup();
             (Some(scope), Some(provisional))
+        } else if matches!(&setup, JsonSetup::Initialize)
+            || (initialized && crate::acp::extension::is_mcp_provider_method(&request.method))
+        {
+            (Some(self.scope.clone()), None)
         } else {
             (None, None)
         };
