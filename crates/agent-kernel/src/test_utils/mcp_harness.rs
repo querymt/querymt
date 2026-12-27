@@ -1336,24 +1336,57 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn skills_are_listed_on_connect() {
+    async fn server_declares_skills() {
         let h = McpHarness::start(skills_on(vec![
             ScriptedSkill::new("release-notes", "Write notes"),
             ScriptedSkill::new("triage", "Triage"),
         ]))
         .await;
+        assert_eq!(h.log.skills_list_calls.load(Ordering::SeqCst), 1);
         assert_eq!(
             skill_names(&h.tool_state),
             ["harness.release-notes", "harness.triage"]
         );
-        assert_eq!(h.log.skills_list_calls.load(Ordering::SeqCst), 1);
+        assert!(h.tool_state.skill_server("harness").is_some());
     }
 
     #[tokio::test]
-    async fn server_without_the_extension_gets_no_skills_request() {
+    async fn server_without_the_extension() {
         let h = McpHarness::start(HarnessOptions::default()).await;
-        assert!(h.tool_state.load().skills.is_empty());
         assert_eq!(h.log.skills_list_calls.load(Ordering::SeqCst), 0);
+        assert!(h.tool_state.load().skills.is_empty());
+        assert!(h.tool_state.skill_server("harness").is_none());
+
+        let snapshot = h.tool_state.load();
+        let parts = snapshot.tools["echo"]
+            .call(json!({"text": "hello"}))
+            .await
+            .expect("the published tool still works without the skills extension");
+        assert_eq!(texts(&parts), ["hello"]);
+    }
+
+    #[tokio::test]
+    async fn client_supplied_server() {
+        use crate::acp::protocol::{McpServer, McpServerHttp};
+        use crate::test_utils::mcp_resume_rig::Rig;
+
+        let h = HttpHarness::start(vec![ScriptedSkill::new("triage", "Triage")]).await;
+        let rig = Rig::new(&[]).await;
+        let attached = rig
+            .new_session(vec![McpServer::Http(McpServerHttp::new(
+                "client-docs",
+                h.url.as_str(),
+            ))])
+            .await;
+        let unrelated = rig.new_session(Vec::new()).await;
+        let attached = &rig.runtime(&attached).await.mcp_tool_state;
+        let unrelated = &rig.runtime(&unrelated).await.mcp_tool_state;
+
+        assert_eq!(h.log.skills_list_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(skill_names(attached), ["client-docs.triage"]);
+        assert!(attached.skill_server("client-docs").is_some());
+        assert!(skill_names(unrelated).is_empty());
+        assert!(unrelated.skill_server("client-docs").is_none());
     }
 
     #[tokio::test]

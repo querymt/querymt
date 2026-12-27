@@ -93,7 +93,9 @@ Key components for MCP integration are found in the `crates/querymt/src/mcp/` di
 
 ## Skills
 
-When an MCP server declares the MCP Skills extension (`io.modelcontextprotocol/skills`), QueryMT lists its skills with `skills/list` when the server connects and again on `resources/list_changed`. They appear in the agent's `skill` tool as `<server>.<skill-name>`, scoped to the sessions that attach the server.
+Skill discovery is available only on connected MCP peers that declare the MCP Skills extension (`io.modelcontextprotocol/skills`). QueryMT sends `skills/list` on connection and again on `resources/list_changed`. Discovered skills appear in the agent's `skill` tool as `<server>.<skill-name>`, scoped to the sessions that attach the server. This includes HTTP and stdio MCP servers supplied by an ACP client.
+
+Native MCP-over-ACP is a separate, tools-only binding. It does not negotiate the Skills extension or send skills requests.
 
 *   Loading a skill fetches its entry with `skills/get`, reads `SKILL.md` through `resources/read`, and verifies the size and `sha256` digest from the manifest. Content over 256 KiB, or that does not match, is rejected.
 *   Server skills ask for approval by default; allow them with `"<server>.*" = "allow"` under `[agent.skills.permissions]`.
