@@ -939,6 +939,12 @@ A `source` is `{ "kind": "builtin" }`, `{ "kind": "provider" }` or `{ "kind": "m
 
 **`querymt/session/toolsChanged`.** A notification with params `{ "session_id": "…" }`, sent to every client of the session (the event behind it, `tools_changed`, is ephemeral). It is a hint to read the inventory again, and it may repeat for one change. It is sent when a `session/resume` changed the session's MCP servers, when one of its MCP servers announced a changed tool list and the new list was read (no prompt needed), and when a turn offers a different tool set than the session's previous turn (the first turn after the session was started or loaded has no previous set and sends none). It is not sent for a resume that changed no server or for a turn that offers the same tools as the previous one.
 
+### Native MCP session setup (draft)
+
+Native MCP-over-ACP is available only when an ACP v1 endpoint advertises `agentCapabilities.mcpCapabilities.acp: true`. On such a connection, declare a server with `type: "acp"`, a display `name`, and an opaque `serverId` in `mcpServers`. The agent obtains its catalog from that same connection using MCP `2026-07-28`, without launching a process or initiating a separate MCP session. The usual session tool policy and permissions still apply.
+
+Use `session/new`, a cold `session/load`, or `session/resume` to supply native offerings to a local session. A running load does not change installed servers. A changed resume requires an idle session and replaces the ordinary client list, not the agent's base configuration. Native references end when the actor or supplying connection ends. They are not restored from history, inherited by forks or delegates, or forwarded to another node. Remote resume reports `unsupported_remote` for these declarations; a fork cannot install a native offering.
+
 ## Remote/Mesh API
 
 ### Mesh Configuration

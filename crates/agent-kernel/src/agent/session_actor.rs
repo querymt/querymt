@@ -313,6 +313,7 @@ impl Actor for SessionActor {
         // itself is dropped) means it is free once `shutdown()` returns; an
         // unmatched `run_started` is then closed by reconciliation.
         self.run.cancel();
+        self.runtime.mcp_tool_state.retire_native_catalogs();
         // The stream receivers this session created for hosted provider
         // streams end with it. A stream still in progress ends from both
         // sides: the cancelled run drops it, and the host's next relay to the

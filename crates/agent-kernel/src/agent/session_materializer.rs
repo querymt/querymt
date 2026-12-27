@@ -294,7 +294,7 @@ impl SessionMaterializer {
     }
 
     // Preflight configured overrides before placement, then recheck with runtime attachments.
-    fn validate_native_policy<'a>(
+    pub(crate) fn validate_native_policy<'a>(
         &self,
         servers: &[McpServer],
         base: &(impl Iterator<Item = &'a str> + Clone),

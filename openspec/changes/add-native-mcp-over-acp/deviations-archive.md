@@ -1,5 +1,23 @@
 # Deviations archive
 
+## DEV-13: Account for native registration and actor lifetimes
+- Ref: tasks 3.3, 3.5–3.7, 7.2; design decisions 1–2
+- Planned: Revoke per-registration and per-actor work without widening the existing peer APIs or feature boundaries.
+- Implemented: Raised the measured kernel line allowance from 50,496 to 50,649. The API snapshot adds only the defaulted `NativeMcpPort::registration_lifetime` method; no existing implementation needs to define it. The ACP driver owns the parent token and exposes only a child cancellation signal. No dependency or test-support allowance changed.
+- Why: Catalog synchronization, atomic mixed replacement and actor teardown belong in the kernel; it cannot reach into the ACP registration registry.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. “Accept the measured 50,649-line kernel allowance and defaulted `NativeMcpPort::registration_lifetime` method. The additional code implements required registration and actor revocation, and the additive method preserves existing implementations and kernel-to-ACP dependency boundaries.”
+
+## DEV-14: Actor revocation verified ahead of cross-package setup boundaries
+- Ref: task 3.7
+- Planned: Verify actor revocation together with mesh remote/restored and fork/delegation scenarios.
+- Implemented: Verified actor-stop revocation with a retained runtime and reopening without declarations, and documented the setup boundary. The named mesh and delegation scenarios are still pending; task 3.7 remains unticked.
+- Why: The round reached the context stop marker during 3.7.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer. Only the order of verification changed.
+
 ## DEV-1: Split the no-return-route guard from the scoped port
 - Ref: `tasks.md`, 1.4
 - Planned: Add the scoped kernel port and dispatch route together with rejection on paths without return routing.

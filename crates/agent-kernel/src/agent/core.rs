@@ -148,6 +148,7 @@ struct Connections {
     live: HashMap<String, u64>,
     native_catalogs: HashMap<String, crate::agent::native_mcp::NativeCatalog>,
     native_cache_epoch: u64,
+    native_closed: bool,
 }
 
 struct PendingEntry {
@@ -292,6 +293,11 @@ pub struct CommitOutcome {
     pub superseded: Vec<String>,
 }
 
+pub(crate) enum ScopedServerCommitError {
+    Stale(Vec<String>),
+    Revoked,
+}
+
 pub use crate::control::notifications::SkippedMcpServer;
 
 impl McpToolState {
@@ -433,6 +439,19 @@ impl McpToolState {
     /// purpose; a connection that was replaced or removed loses the right to
     /// write (see [`Connections`]).
     pub fn commit_servers(&self, commit: ServerCommit<'_>) -> Result<CommitOutcome, Vec<String>> {
+        match self.commit_servers_scoped(commit, &mut Vec::new(), None) {
+            Ok(outcome) => Ok(outcome),
+            Err(ScopedServerCommitError::Stale(names)) => Err(names),
+            Err(ScopedServerCommitError::Revoked) => unreachable!("peer-only commit"),
+        }
+    }
+
+    pub(crate) fn commit_servers_scoped(
+        &self,
+        commit: ServerCommit<'_>,
+        native: &mut Vec<crate::agent::native_mcp::NativeCatalog>,
+        scope: Option<&crate::agent::native_mcp::NativeMcpScope>,
+    ) -> Result<CommitOutcome, ScopedServerCommitError> {
         let ServerCommit {
             order,
             remove,
@@ -461,8 +480,15 @@ impl McpToolState {
                 accepted.push((publication, Some(pending.generation)));
             }
         }
+        if scope.is_some_and(|scope| connections.native_closed || !scope.is_live())
+            || native
+                .iter()
+                .any(|catalog| catalog.route.lifetime.is_cancelled())
+        {
+            return Err(ScopedServerCommitError::Revoked);
+        }
         if !stale.is_empty() {
-            return Err(stale);
+            return Err(ScopedServerCommitError::Stale(stale));
         }
 
         // Servers whose published connection is replaced by another one.
@@ -473,6 +499,7 @@ impl McpToolState {
             connections.native_catalogs.remove(server);
         }
         for (publication, generation) in &accepted {
+            connections.native_catalogs.remove(&publication.server);
             connections.pending.remove(&publication.server);
             let previous = match generation {
                 Some(generation) => connections
@@ -537,6 +564,11 @@ impl McpToolState {
             next.derive();
             next
         });
+        for catalog in native.drain(..) {
+            connections
+                .native_catalogs
+                .insert(catalog.route.name.clone(), catalog);
+        }
         Ok(CommitOutcome { superseded })
     }
 
@@ -574,6 +606,26 @@ impl McpToolState {
         })
     }
 
+    pub(crate) fn has_native_route(
+        &self,
+        name: &str,
+        scope: &crate::agent::native_mcp::NativeMcpScope,
+    ) -> bool {
+        self.connections
+            .lock()
+            .native_catalogs
+            .get(name)
+            .is_some_and(|catalog| {
+                !catalog.route.lifetime.is_cancelled() && catalog.route.scope.same_connection(scope)
+            })
+    }
+
+    pub(crate) fn retire_native_catalogs(&self) {
+        let mut connections = self.connections.lock();
+        connections.native_closed = true;
+        connections.native_catalogs.clear();
+    }
+
     pub(crate) fn invalidate_native_cache(&self) {
         let mut connections = self.connections.lock();
         connections.native_cache_epoch = connections.native_cache_epoch.wrapping_add(1);
@@ -593,8 +645,11 @@ impl McpToolState {
             .collect();
         let mut changed = false;
         for route in routes {
-            let Ok(_refresh) = route.refresh.try_lock() else {
-                continue;
+            // Do not let an overlapping inventory or model read reuse expired pages.
+            let _refresh = tokio::select! {
+                biased;
+                _ = route.lifetime.cancelled() => continue,
+                guard = route.refresh.lock() => guard,
             };
             let epoch = {
                 let connections = self.connections.lock();
@@ -611,16 +666,19 @@ impl McpToolState {
             };
             let result = crate::agent::native_mcp::read_catalog(&route).await;
             let mut connections = self.connections.lock();
-            if connections.native_cache_epoch != epoch {
-                continue;
-            }
+            let valid = connections.native_cache_epoch == epoch;
             let Some(catalog) = connections.native_catalogs.get_mut(&route.name) else {
                 continue;
             };
             if !Arc::ptr_eq(&route, &catalog.route) || route.lifetime.is_cancelled() {
                 continue;
             }
-            let (tools, hints) = result.unwrap_or_default();
+            let (tools, hints) = if valid {
+                result.unwrap_or_default()
+            } else {
+                // Neither the old snapshot nor the in-flight response belongs to the new policy.
+                Default::default()
+            };
             catalog.page_hints = hints;
             if !catalog
                 .tools

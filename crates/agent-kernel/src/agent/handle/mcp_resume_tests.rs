@@ -130,7 +130,9 @@ async fn cold_setup_declares_a_ready_server() {
 
 mod native_catalog_tests {
     use super::*;
-    use crate::acp::protocol::{McpServerAcp, McpServerAcpId, NewSessionRequest};
+    use crate::acp::protocol::{
+        McpServerAcp, McpServerAcpId, NewSessionRequest, ResumeSessionRequest,
+    };
     use crate::agent::core::McpToolState;
     use crate::agent::native_mcp::{
         NativeMcpFailure, NativeMcpMethod, NativeMcpOperation, NativeMcpPort, NativeMcpScope,
@@ -176,10 +178,12 @@ mod native_catalog_tests {
                     } else {
                         "2026-07-28"
                     };
-                    let capabilities = if id == "no-tools" {
-                        json!({"resources": {}})
-                    } else {
-                        json!({"tools": {}})
+                    let capabilities = match id {
+                        "no-tools" => json!({"resources": {}}),
+                        "paged" => {
+                            json!({"tools": {}, "extensions": {"io.modelcontextprotocol/skills": {}}})
+                        }
+                        _ => json!({"tools": {}}),
                     };
                     json!({"supportedVersions": [version], "capabilities": capabilities})
                 }
@@ -291,20 +295,7 @@ mod native_catalog_tests {
 
     #[tokio::test]
     async fn paginated_tools_become_available_together() {
-        let rig = Rig::new(&[]).await;
-        let peer = Arc::new(CatalogPeer::default());
-        let scope = NativeMcpScope::new(peer.clone(), tokio_util::sync::CancellationToken::new());
-        let session = rig
-            .handle
-            .new_session_scoped(
-                NewSessionRequest::new(rig.dir())
-                    .mcp_servers(vec![McpServer::Acp(McpServerAcp::new("paged", "paged"))]),
-                Some(&scope),
-            )
-            .await
-            .unwrap()
-            .session_id
-            .to_string();
+        let (rig, peer, session) = start_paged_session().await;
         let state = rig.runtime(&session).await.mcp_tool_state.clone();
         let tools = state
             .native_catalog_tools("paged")
@@ -326,10 +317,41 @@ mod native_catalog_tests {
             has(&offered, "first") && has(&offered, "second"),
             "both pages must be offered: {offered:?}"
         );
+        call_page_two(&rig, &peer, &session).await;
+    }
+
+    #[tokio::test]
+    async fn native_skills_are_not_negotiated() {
+        let (rig, peer, session) = start_paged_session().await;
+        let snapshot = rig.runtime(&session).await.mcp_tool_state.load();
+        assert!(snapshot.skills.is_empty());
+        assert!(snapshot.skill_servers.is_empty());
+        call_page_two(&rig, &peer, &session).await;
+    }
+
+    async fn start_paged_session() -> (Rig, Arc<CatalogPeer>, String) {
+        let rig = Rig::new(&[]).await;
+        let peer = Arc::new(CatalogPeer::default());
+        let scope = NativeMcpScope::new(peer.clone(), tokio_util::sync::CancellationToken::new());
+        let session = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir())
+                    .mcp_servers(vec![McpServer::Acp(McpServerAcp::new("paged", "paged"))]),
+                Some(&scope),
+            )
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        (rig, peer, session)
+    }
+
+    async fn call_page_two(rig: &Rig, peer: &CatalogPeer, session: &str) {
         let mut events = rig.handle.subscribe_events();
         rig.provider
             .call_next("page-two", "second", json!({"child": {"label": "ok"}}));
-        rig.prompt(&session, "call the second tool").await;
+        rig.prompt(session, "call the second tool").await;
         assert_eq!(
             tool_end(&until_tool_end(&mut events, "page-two").await),
             (false, "ran on page two".to_owned())
@@ -396,11 +418,196 @@ mod native_catalog_tests {
             state.invalidate_native_cache();
             held.release.notify_one();
         });
-        assert!(has(&offered, "private_page"));
+        assert!(
+            !has(&offered, "private_page"),
+            "an invalidated snapshot must not be offered"
+        );
         assert!(!has(&offered, "late_page"));
         assert_eq!(*peer.0.lock(), ["discover", "list", "list"].repeat(7));
         assert!(has(&rig.offered(&a).await, "private_page"));
         assert_eq!(*peer.0.lock(), ["discover", "list", "list"].repeat(8));
+
+        for replace in [false, true] {
+            let held = Arc::new(PageBarrier::default());
+            *peer.1.lock() = Some(held.clone());
+            state.invalidate_native_cache();
+            let (offered, ()) = tokio::join!(rig.offered(&a), async {
+                tokio::time::timeout(Duration::from_secs(5), held.reached.notified())
+                    .await
+                    .unwrap();
+                let mut concurrent = std::pin::pin!(state.refresh_native_catalogs());
+                assert!(
+                    futures_util::poll!(&mut concurrent).is_pending(),
+                    "a concurrent read must not proceed with the expired catalog"
+                );
+                if replace {
+                    let catalog = crate::agent::native_mcp::discover_catalog(
+                        &other,
+                        &McpServerAcp::new("private", "healthy"),
+                    )
+                    .await
+                    .ok()
+                    .expect("valid replacement catalog");
+                    state.publish_native_catalog("private".into(), catalog);
+                }
+                held.release.notify_one();
+                assert!(
+                    !concurrent.await,
+                    "the first read or replacement publishes the snapshot"
+                );
+            });
+            assert!(!has(&offered, "private_page"));
+            assert_eq!(has(&offered, "late_page"), !replace);
+            assert_eq!(has(&offered, "healthy_tool"), replace);
+        }
+        assert_eq!(
+            peer.0.lock().len(),
+            32,
+            "no duplicate or superseded refresh"
+        );
+    }
+
+    #[tokio::test]
+    async fn identical_strings_on_different_connections() {
+        let base = tempfile::tempdir().unwrap();
+        let rig = Rig::new(&[stdio(base.path(), "project", "base_tool")]).await;
+        let (peer, scope) = catalog_scope();
+        let servers = || vec![McpServer::Acp(McpServerAcp::new("project", "private"))];
+        let session = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir()).mcp_servers(servers()),
+                Some(&scope),
+            )
+            .await
+            .unwrap()
+            .session_id;
+        let resume =
+            || ResumeSessionRequest::new(session.clone(), rig.dir()).mcp_servers(servers());
+        let (replacement, other) = catalog_scope();
+        rig.handle
+            .resume_session_scoped(resume(), Some(&other))
+            .await
+            .expect("another connection can replace the catalog");
+        let id = session.to_string();
+        assert_eq!(*replacement.0.lock(), ["discover", "list", "list"]);
+        assert_eq!(*peer.0.lock(), ["discover", "list", "list"]);
+        rig.handle
+            .resume_session_scoped(resume(), Some(&other))
+            .await
+            .unwrap();
+        assert_eq!(
+            replacement.0.lock().len(),
+            3,
+            "unchanged scope must reuse its live offering"
+        );
+        let offered = rig.offered(&id).await;
+        assert!(has(&offered, "private_page") && !has(&offered, "base_tool"));
+        rig.resume(&id, vec![]).await.unwrap();
+        let offered = rig.offered(&id).await;
+        assert!(has(&offered, "base_tool") && !has(&offered, "private_page"));
+    }
+
+    #[tokio::test]
+    async fn load_is_not_a_provider_update() {
+        use crate::acp::protocol::LoadSessionRequest;
+
+        let rig = Rig::new(&[]).await;
+        let (_, scope) = catalog_scope();
+        let session = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir()).mcp_servers(vec![McpServer::Acp(
+                    McpServerAcp::new("original", "healthy"),
+                )]),
+                Some(&scope),
+            )
+            .await
+            .unwrap()
+            .session_id;
+        let id = session.to_string();
+        let (peer, other) = catalog_scope();
+        let servers = || vec![McpServer::Acp(McpServerAcp::new("replacement", "private"))];
+        rig.handle
+            .load_session_scoped(
+                LoadSessionRequest::new(session.clone(), rig.dir()).mcp_servers(servers()),
+                Some(&other),
+            )
+            .await
+            .unwrap();
+        assert!(peer.0.lock().is_empty());
+        let resume =
+            || ResumeSessionRequest::new(session.clone(), rig.dir()).mcp_servers(servers());
+        let runtime = rig.runtime(&id).await;
+        let permit = runtime.execution_permit.try_acquire().unwrap();
+        let error = rig
+            .handle
+            .resume_session_scoped(resume(), Some(&other))
+            .await
+            .unwrap_err();
+        assert!(format!("{error:?}").contains("can only change while the session is idle"));
+        assert!(peer.0.lock().is_empty());
+        drop(permit);
+
+        let lifetime = tokio_util::sync::CancellationToken::new();
+        let staged = NativeMcpScope::new(peer.clone(), lifetime.clone());
+        let held = Arc::new(PageBarrier::default());
+        *peer.1.lock() = Some(held.clone());
+        let (result, ()) = tokio::join!(
+            rig.handle.resume_session_scoped(resume(), Some(&staged)),
+            async {
+                tokio::time::timeout(Duration::from_secs(5), held.reached.notified())
+                    .await
+                    .unwrap();
+                lifetime.cancel();
+            }
+        );
+        assert_eq!(result.unwrap_err().code, Error::new(-32002, "").code);
+        let offered = rig.offered(&id).await;
+        assert!(has(&offered, "healthy_tool") && !has(&offered, "private_page"));
+        assert_eq!(runtime.mcp_servers.client().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stopped_actor_retires_its_catalog_even_when_runtime_is_retained() {
+        let rig = Rig::new(&[]).await;
+        let (peer, scope) = catalog_scope();
+        let session = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir()).mcp_servers(vec![McpServer::Acp(
+                    McpServerAcp::new("project", "healthy"),
+                )]),
+                Some(&scope),
+            )
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        let retained = rig.runtime(&session).await;
+        assert!(
+            retained
+                .mcp_tool_state
+                .native_catalog_tools("project")
+                .is_some()
+        );
+        rig.handle.stop_session(&session).await.unwrap();
+        assert!(
+            retained
+                .mcp_tool_state
+                .native_catalog_tools("project")
+                .is_none(),
+            "stopping an actor must not leave a route usable through a retained runtime"
+        );
+        rig.resume(&session, vec![]).await.unwrap();
+        assert!(!has(&rig.offered(&session).await, "healthy_tool"));
+        assert_eq!(*peer.0.lock(), ["discover", "list"]);
+    }
+
+    fn catalog_scope() -> (Arc<CatalogPeer>, NativeMcpScope) {
+        let peer = Arc::new(CatalogPeer::default());
+        let scope = NativeMcpScope::new(peer.clone(), tokio_util::sync::CancellationToken::new());
+        (peer, scope)
     }
 
     #[tokio::test]

@@ -13,9 +13,10 @@
 
 use crate::acp::protocol::{Error, McpServer};
 use crate::agent::agent_config::KernelContext;
-use crate::agent::core::{ServerCommit, SessionRuntime, SkippedMcpServer};
+use crate::agent::core::{ScopedServerCommitError, ServerCommit, SessionRuntime, SkippedMcpServer};
 use crate::agent::mcp::get_mcp_server_name;
 use crate::agent::mcp_server_set::{McpConnection, client_names, effective_servers};
+use crate::agent::native_mcp::{NativeMcpScope, discover_catalog, no_native_mcp_route};
 use crate::agent::protocol::{ConnectedServer, ServerConnection, connect_server};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -48,6 +49,9 @@ impl ServerChangePlan {
 /// (their order does). Servers that do not parse never compare equal.
 fn same_settings(a: &McpServer, b: &McpServer) -> bool {
     use crate::config::McpServerConfig;
+    if let (McpServer::Acp(a), McpServer::Acp(b)) = (a, b) {
+        return a.server_id == b.server_id;
+    }
     match (McpServerConfig::from_acp(a), McpServerConfig::from_acp(b)) {
         (Ok(a), Ok(b)) => match (serde_json::to_value(&a), serde_json::to_value(&b)) {
             (Ok(a), Ok(b)) => a == b,
@@ -95,6 +99,7 @@ pub(crate) fn server_change_plan(
 pub(crate) fn plan_for_runtime(
     runtime: &SessionRuntime,
     requested_client: &[McpServer],
+    scope: Option<&NativeMcpScope>,
 ) -> ServerChangePlan {
     let current = runtime.mcp_servers.effective();
     let requested = effective_servers(&runtime.mcp_servers.base(), requested_client);
@@ -108,7 +113,16 @@ pub(crate) fn plan_for_runtime(
         &current,
         &requested,
         &client_names(requested_client),
-        |name| skipped.contains(name) || runtime.mcp_servers.is_closed(name) != Some(false),
+        |name| {
+            if requested_client
+                .iter()
+                .any(|server| matches!(server, McpServer::Acp(native) if native.name == name))
+            {
+                !scope.is_some_and(|scope| runtime.mcp_tool_state.has_native_route(name, scope))
+            } else {
+                skipped.contains(name) || runtime.mcp_servers.is_closed(name) != Some(false)
+            }
+        },
     )
 }
 
@@ -152,8 +166,14 @@ pub(crate) async fn apply_server_change(
     runtime: &SessionRuntime,
     requested_client: Vec<McpServer>,
     plan: ServerChangePlan,
+    scope: Option<&NativeMcpScope>,
 ) -> Result<(), Error> {
     let requested = effective_servers(&runtime.mcp_servers.base(), &requested_client);
+    let native_scope = scope.filter(|_| {
+        requested_client
+            .iter()
+            .any(|s| matches!(s, McpServer::Acp(_)))
+    });
     let order: Vec<String> = requested
         .iter()
         .map(|server| get_mcp_server_name(server).to_string())
@@ -174,7 +194,17 @@ pub(crate) async fn apply_server_change(
             .iter()
             .find(|server| get_mcp_server_name(server) == name)
     });
-    let results = futures_util::future::join_all(attempts.map(|server| {
+    let (native, peer): (Vec<_>, Vec<_>) =
+        attempts.partition(|server| matches!(server, McpServer::Acp(_)));
+    let stage_native =
+        futures_util::future::join_all(native.into_iter().map(|server| async move {
+            let McpServer::Acp(native) = server else {
+                unreachable!("native partition")
+            };
+            let scope = native_scope.ok_or_else(no_native_mcp_route)?;
+            Ok::<_, Error>((native.name.clone(), discover_catalog(scope, native).await))
+        }));
+    let stage_peer = futures_util::future::join_all(peer.into_iter().map(|server| {
         connect_server(
             server,
             &connect_ctx,
@@ -185,8 +215,8 @@ pub(crate) async fn apply_server_change(
             runtime.mcp_tool_state.clone(),
             cwd,
         )
-    }))
-    .await;
+    }));
+    let (native, results) = tokio::join!(stage_native, stage_peer);
     let mut connected: Vec<ConnectedServer> = Vec::new();
     let mut skipped: Vec<SkippedMcpServer> = Vec::new();
     for result in results {
@@ -200,8 +230,22 @@ pub(crate) async fn apply_server_change(
 
     // 2. Commit. A skipped server also loses what it had: its old settings
     // are no longer requested.
-    let mut remove = plan.remove.clone();
+    let mut remove = plan.remove;
     remove.extend(skipped.iter().map(|entry| entry.server_name.clone()));
+    let mut staged = Vec::new();
+    let mut native_skips = Vec::new();
+    for result in native {
+        let (name, catalog) = result?;
+        match catalog {
+            Ok(catalog) => staged.push(catalog),
+            Err(_) => native_skips.push(SkippedMcpServer::connect_failed(
+                &name,
+                "Native MCP catalog could not be loaded",
+            )),
+        }
+        remove.push(name);
+    }
+    skipped.extend(native_skips.iter().cloned());
     let mut relists: HashMap<String, usize> = HashMap::new();
     let outcome = loop {
         for server in &connected {
@@ -216,9 +260,15 @@ pub(crate) async fn apply_server_change(
                 .collect(),
             skipped: skipped.clone(),
         };
-        match runtime.mcp_tool_state.commit_servers(commit) {
+        match runtime
+            .mcp_tool_state
+            .commit_servers_scoped(commit, &mut staged, native_scope)
+        {
             Ok(outcome) => break outcome,
-            Err(stale) => {
+            Err(ScopedServerCommitError::Revoked) => {
+                return Err(Error::new(-32002, "Native MCP offering is unavailable"));
+            }
+            Err(ScopedServerCommitError::Stale(stale)) => {
                 for server in connected
                     .iter_mut()
                     .filter(|server| stale.iter().any(|name| name == server.name()))
@@ -252,6 +302,17 @@ pub(crate) async fn apply_server_change(
         );
     }
     runtime.mcp_servers.set_client(requested_client);
+    for entry in native_skips {
+        config.event_sink.emit_ephemeral(
+            session_id,
+            querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
+                server_name: entry.server_name,
+                provider_id: entry.provider_id,
+                error: entry.error,
+                kind: entry.kind,
+            },
+        );
+    }
     crate::agent::mcp::warn_unmatched_permissions(
         connect_ctx.permissions(),
         &runtime.mcp_tool_state.load(),

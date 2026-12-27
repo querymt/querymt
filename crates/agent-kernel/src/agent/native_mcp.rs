@@ -25,6 +25,11 @@ pub trait NativeMcpPort: Send + Sync {
         Err(no_native_mcp_route())
     }
 
+    /// A registration's revocation signal, scoped to this port's connection.
+    fn registration_lifetime(&self, _server: &McpServerAcpId) -> Option<CancellationToken> {
+        None
+    }
+
     async fn request(
         &self,
         server: &McpServerAcpId,
@@ -37,15 +42,24 @@ pub trait NativeMcpPort: Send + Sync {
 pub struct NativeMcpScope {
     port: Arc<dyn NativeMcpPort>,
     lifetime: CancellationToken,
+    incarnation: Arc<()>,
 }
 
 impl NativeMcpScope {
     pub fn new(port: Arc<dyn NativeMcpPort>, lifetime: CancellationToken) -> Self {
-        Self { port, lifetime }
+        Self {
+            port,
+            lifetime,
+            incarnation: Arc::new(()),
+        }
     }
 
     pub fn is_live(&self) -> bool {
         !self.lifetime.is_cancelled()
+    }
+
+    pub(crate) fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.incarnation, &other.incarnation)
     }
 
     pub async fn request(
@@ -178,7 +192,12 @@ pub(crate) async fn discover_catalog(
         scope: scope.clone(),
         name: server.name.clone(),
         id: server.server_id.clone(),
-        lifetime: scope.lifetime.child_token(),
+        lifetime: scope
+            .port
+            .registration_lifetime(&server.server_id)
+            .as_ref()
+            .unwrap_or(&scope.lifetime)
+            .child_token(),
         refresh: tokio::sync::Mutex::new(()),
     });
     let (tools, page_hints) = read_catalog(&route).await?;

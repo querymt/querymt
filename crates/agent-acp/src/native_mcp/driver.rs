@@ -88,7 +88,12 @@ pub struct NativeMcpDriver {
     next_id: AtomicU64,
     progress_namespace: u128,
     active: Arc<ActiveOperations>,
-    registrations: Mutex<HashMap<McpServerAcpId, String>>,
+    registrations: Mutex<HashMap<McpServerAcpId, Registration>>,
+}
+
+struct Registration {
+    name: String,
+    lifetime: CancellationToken,
 }
 
 impl NativeMcpDriver {
@@ -143,8 +148,11 @@ impl NativeMcpDriver {
                 return Err(Error::invalid_params().data("Duplicate native MCP registration"));
             }
             match history.get(id) {
-                Some(previous) if previous != name => {
+                Some(previous) if &previous.name != name => {
                     return Err(Error::invalid_params().data("Conflicting native MCP registration"));
+                }
+                Some(previous) if previous.lifetime.is_cancelled() => {
+                    return Err(Error::new(-32002, "Native MCP registration is unavailable"));
                 }
                 None => new_ids += 1,
                 _ => {}
@@ -156,7 +164,10 @@ impl NativeMcpDriver {
         if admit {
             for (id, name) in batch {
                 if let Entry::Vacant(slot) = history.entry(id.clone()) {
-                    slot.insert(name.clone());
+                    slot.insert(Registration {
+                        name: name.clone(),
+                        lifetime: self.lifetime.child_token(),
+                    });
                 }
             }
         }
@@ -184,6 +195,14 @@ impl NativeMcpDriver {
             self.active.workers.close();
         }
         self.active.workers.wait().await;
+    }
+
+    fn registration_token(&self, server: &McpServerAcpId) -> Option<CancellationToken> {
+        self.registrations
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get(server)
+            .map(|registration| registration.lifetime.clone())
     }
 
     fn next_id(&self) -> Result<McpRequestId, NativeMcpFailure> {
@@ -277,12 +296,16 @@ struct ProgressState {
     token: String,
     sender: ProgressSender,
     last: Option<f64>,
+}
+
+struct ActiveSlot {
+    progress: Option<ProgressState>,
     cancel: CancellationToken,
 }
 
 #[derive(Default)]
 struct ActiveOperations {
-    slots: Mutex<HashMap<OperationKey, Option<ProgressState>>>,
+    slots: Mutex<HashMap<OperationKey, ActiveSlot>>,
     workers: TaskTracker,
 }
 
@@ -291,20 +314,24 @@ impl ActiveOperations {
         self: &Arc<Self>,
         server: &McpServerAcpId,
         id: &McpRequestId,
-        progress: Option<ProgressState>,
+        slot: ActiveSlot,
         lifetime: &CancellationToken,
+        registration: &CancellationToken,
     ) -> Result<(ActiveOperation, TaskTrackerToken), NativeMcpFailure> {
         let key = (server.clone(), id.clone());
         let mut operations = self.slots.lock().unwrap_or_else(|err| err.into_inner());
         if lifetime.is_cancelled() {
             return Err(NativeMcpFailure::Disconnected);
         }
+        if registration.is_cancelled() {
+            return Err(registration_unavailable());
+        }
         let full = operations.len() >= MAX_ACTIVE_OPERATIONS;
         match operations.entry(key.clone()) {
             Entry::Occupied(_) => Err(NativeMcpFailure::DuplicateOperation),
             Entry::Vacant(_) if full => Err(NativeMcpFailure::Overloaded),
-            Entry::Vacant(slot) => {
-                slot.insert(progress);
+            Entry::Vacant(entry) => {
+                entry.insert(slot);
                 Ok((
                     ActiveOperation {
                         table: self.clone(),
@@ -342,11 +369,14 @@ impl ActiveOperations {
 
         let mut operations = self.slots.lock().unwrap_or_else(|err| err.into_inner());
         let key = (notification.server_id, notification.request_id);
-        let Some(Some(state)) = operations.get_mut(&key) else {
+        let Some(slot) = operations.get_mut(&key) else {
+            return;
+        };
+        let Some(state) = &mut slot.progress else {
             return;
         };
         if state.token != token
-            || state.cancel.is_cancelled()
+            || slot.cancel.is_cancelled()
             || state.last.is_some_and(|last| progress <= last)
         {
             return;
@@ -373,8 +403,23 @@ impl ActiveOperation {
             .slots
             .lock()
             .unwrap_or_else(|err| err.into_inner());
-        if let Some(state) = operations.get_mut(&self.key) {
-            *state = None;
+        if let Some(slot) = operations.get_mut(&self.key) {
+            slot.progress = None;
+        }
+    }
+
+    fn retire_registration(&self, registration: &CancellationToken) {
+        let operations = self
+            .table
+            .slots
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        registration.cancel();
+        for (key, slot) in operations.iter() {
+            if key.0 == self.key.0 && *key != self.key {
+                // Withdraw queued frames without waiting for their workers to run.
+                slot.cancel.cancel();
+            }
         }
     }
 }
@@ -399,6 +444,11 @@ impl NativeMcpPort for NativeMcpDriver {
         Self::admit_registrations(self, declarations)
     }
 
+    fn registration_lifetime(&self, server: &McpServerAcpId) -> Option<CancellationToken> {
+        self.registration_token(server)
+            .map(|token| token.child_token())
+    }
+
     async fn request(
         &self,
         server: &McpServerAcpId,
@@ -410,14 +460,9 @@ impl NativeMcpPort for NativeMcpDriver {
         if operation.cancel.is_cancelled() {
             return Err(NativeMcpFailure::Cancelled);
         }
-        if !self
-            .registrations
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .contains_key(server)
-        {
-            return Err(NativeMcpFailure::InvalidCarrier);
-        }
+        let registration = self
+            .registration_token(server)
+            .ok_or(NativeMcpFailure::InvalidCarrier)?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         let id = self.next_id()?;
         // The writer must observe cancellation and caller drop even if it
@@ -427,7 +472,6 @@ impl NativeMcpPort for NativeMcpDriver {
             token: format!("{:032x}:{}", self.progress_namespace, id.0),
             sender,
             last: None,
-            cancel: cancel.clone(),
         });
         if let Some(state) = &progress {
             if !operation.params.get("_meta").is_some_and(Value::is_object) {
@@ -439,7 +483,13 @@ impl NativeMcpPort for NativeMcpDriver {
         } else if let Some(Value::Object(meta)) = operation.params.get_mut("_meta") {
             meta.remove("progressToken");
         }
-        let (active, worker) = self.active.admit(server, &id, progress, &self.lifetime)?;
+        let slot = ActiveSlot {
+            progress,
+            cancel: cancel.clone(),
+        };
+        let (active, worker) =
+            self.active
+                .admit(server, &id, slot, &self.lifetime, &registration)?;
         let req = encode_request(
             server.clone(),
             id,
@@ -454,6 +504,7 @@ impl NativeMcpPort for NativeMcpDriver {
         let wait = OperationWait {
             active,
             lifetime: self.lifetime.clone(),
+            registration,
             cancel,
             deadline,
             terminal,
@@ -471,6 +522,7 @@ impl NativeMcpPort for NativeMcpDriver {
 struct OperationWait {
     active: ActiveOperation,
     lifetime: CancellationToken,
+    registration: CancellationToken,
     cancel: CancellationToken,
     deadline: Instant,
     terminal: oneshot::Sender<TerminalOutcome>,
@@ -481,17 +533,33 @@ struct TerminalOutcome {
     _unread: Option<ActiveOperation>,
 }
 
+fn registration_unavailable() -> NativeMcpFailure {
+    NativeMcpFailure::Binding(
+        querymt_agent_kernel::agent::native_mcp::NativeMcpBindingFailure {
+            code: -32002,
+            kind: querymt_agent_kernel::agent::native_mcp::NativeMcpBindingKind::Unavailable,
+        },
+    )
+}
+
+fn is_registration_unavailable(result: &Result<Value, NativeMcpFailure>) -> bool {
+    matches!(result, Err(NativeMcpFailure::Binding(error)) if error.code == -32002)
+}
+
 impl OperationWait {
     async fn run(self, link: Arc<dyn NativeMcpLink>, req: MessageMcpRequest) {
         let Self {
             active,
             lifetime,
+            registration,
             cancel,
             deadline,
             terminal,
         } = self;
         let before_start = if lifetime.is_cancelled() {
             Some(NativeMcpFailure::Disconnected)
+        } else if registration.is_cancelled() {
+            Some(registration_unavailable())
         } else if cancel.is_cancelled() {
             Some(NativeMcpFailure::Cancelled)
         } else if Instant::now() >= deadline {
@@ -513,11 +581,21 @@ impl OperationWait {
         tokio::pin!(pending);
         let error = tokio::select! {
             biased;
+            _ = registration.cancelled() => {
+                if lifetime.is_cancelled() {
+                    NativeMcpFailure::Disconnected
+                } else {
+                    registration_unavailable()
+                }
+            }
             reply = &mut pending => {
+                active.stop_progress();
+                if is_registration_unavailable(&reply) {
+                    active.retire_registration(&registration);
+                }
                 if matches!(reply, Err(NativeMcpFailure::Disconnected)) {
                     lifetime.cancel();
                 }
-                active.stop_progress();
                 let result = reply.and_then(|result| {
                     if call_tool {
                         check_decoded_media_size(&result)?;
@@ -538,13 +616,15 @@ impl OperationWait {
             result: Err(error),
             _unread: None,
         });
-        if tokio::time::timeout(CLEANUP_TIMEOUT, &mut pending)
-            .await
-            .is_err()
-        {
-            // The SDK retains its pending entry until settlement or EOF. If
-            // it cannot settle, retire this connection before admitting more.
-            lifetime.cancel();
+        match tokio::time::timeout(CLEANUP_TIMEOUT, &mut pending).await {
+            Ok(reply) if is_registration_unavailable(&reply) => {
+                active.retire_registration(&registration);
+            }
+            Ok(_) => {}
+            Err(_) => {
+                // The SDK retains its pending entry until settlement or EOF.
+                lifetime.cancel();
+            }
         }
     }
 }
@@ -686,11 +766,19 @@ mod tests {
             &self,
             progress: Option<ProgressSender>,
         ) -> tokio::task::JoinHandle<Result<Value, NativeMcpFailure>> {
+            self.call_for("p7", progress)
+        }
+
+        fn call_for(
+            &self,
+            server: &'static str,
+            progress: Option<ProgressSender>,
+        ) -> tokio::task::JoinHandle<Result<Value, NativeMcpFailure>> {
             let driver = self.driver.clone();
             tokio::spawn(async move {
                 driver
                     .request(
-                        &McpServerAcpId::new("p7"),
+                        &McpServerAcpId::new(server),
                         NativeMcpOperation {
                             method: NativeMcpMethod::CallTool,
                             params: json!({"name":"read", "arguments": {}})
@@ -800,6 +888,208 @@ mod tests {
         assert_eq!(rx_a.borrow().as_ref().map(|p| p.progress), Some(2.0));
         assert_eq!(rx_b.borrow().as_ref().map(|p| p.progress), Some(3.0));
         tokio::join!(a.stop(), b.stop());
+    }
+
+    async fn list_project(wire: &mut Wire, tool: &str) {
+        let discover = read_frame(&mut wire.frames).await;
+        assert_eq!(discover["params"]["method"], "server/discover");
+        wire.reply(
+            &discover,
+            json!({
+                "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
+                "cacheScope": "private", "ttlMs": 60_000,
+            }),
+        )
+        .await;
+        let page = read_frame(&mut wire.frames).await;
+        assert_eq!(page["params"]["method"], "tools/list");
+        wire.reply(
+            &page,
+            json!({
+                "tools": [{"name": tool, "inputSchema": {"type": "object"}}],
+                "cacheScope": "private", "ttlMs": 60_000,
+            }),
+        )
+        .await;
+    }
+
+    async fn setup_project(
+        rig: &querymt_agent_kernel::test_utils::mcp_resume_rig::Rig,
+        wire: &mut Wire,
+        tool: &str,
+    ) -> String {
+        use querymt_agent_kernel::acp::protocol::{McpServer, NewSessionRequest};
+        use querymt_agent_kernel::agent::native_mcp::NativeMcpScope;
+
+        let scope = NativeMcpScope::new(wire.driver.clone(), wire.driver.lifetime.clone());
+        let (setup, ()) = tokio::join!(
+            rig.handle.new_session_scoped(
+                NewSessionRequest::new(rig.dir())
+                    .mcp_servers(vec![McpServer::Acp(McpServerAcp::new("project", "p7"))]),
+                Some(&scope),
+            ),
+            list_project(wire, tool),
+        );
+        setup.unwrap().session_id.to_string()
+    }
+
+    #[tokio::test]
+    async fn unsolicited_refresh_is_ignored() {
+        let rig = querymt_agent_kernel::test_utils::mcp_resume_rig::Rig::new(&[]).await;
+        let mut wire = Wire::connect().await;
+        let id = setup_project(&rig, &mut wire, "original").await;
+        rig.provider
+            .call_next("original-call", "original", json!({}));
+        tokio::join!(rig.prompt(&id, "call the tool"), async {
+            let call = read_frame(&mut wire.frames).await;
+            assert_eq!(call["params"]["method"], "tools/call");
+            assert_eq!(call["params"]["params"]["name"], "original");
+            wire.send(
+                json!({"jsonrpc": "2.0", "method": "mcp/message", "params": {
+                    "serverId": "p7", "requestId": call["params"]["requestId"],
+                    "method": "notifications/tools/list_changed", "params": {},
+                }}),
+            )
+            .await;
+            wire.barrier().await;
+            wire.reply(
+                &call,
+                json!({"content": [{"type": "text", "text": "original result"}]}),
+            )
+            .await;
+            wire.barrier().await;
+        });
+        let offered = rig.offered(&id).await;
+        assert!(offered.iter().any(|name| name == "original"));
+
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        let (offered, ()) = tokio::join!(rig.offered(&id), list_project(&mut wire, "replacement"));
+        assert!(offered.iter().any(|name| name == "replacement"));
+        assert!(!offered.iter().any(|name| name == "original"));
+        wire.stop().await;
+    }
+
+    #[tokio::test]
+    async fn shared_registration_survives_one_omission() {
+        use querymt_agent_kernel::acp::protocol::{
+            McpServer, NewSessionRequest, ResumeSessionRequest,
+        };
+        use querymt_agent_kernel::agent::native_mcp::NativeMcpScope;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+
+        let rig = Rig::new(&[]).await;
+        let mut wire = Wire::connect().await;
+        let a = setup_project(&rig, &mut wire, "shared_tool").await;
+        let b = setup_project(&rig, &mut wire, "shared_tool").await;
+        let scope = NativeMcpScope::new(wire.driver.clone(), wire.driver.lifetime.clone());
+        for (omitted, surviving) in [(&a, Some(&b)), (&b, None)] {
+            rig.handle
+                .resume_session_scoped(
+                    ResumeSessionRequest::new(omitted.clone(), rig.dir()),
+                    Some(&scope),
+                )
+                .await
+                .unwrap();
+            assert!(
+                !rig.offered(omitted)
+                    .await
+                    .iter()
+                    .any(|name| name == "shared_tool")
+            );
+            if let Some(surviving) = surviving {
+                rig.provider.call_next("survived", "shared_tool", json!({}));
+                tokio::join!(
+                    rig.prompt(surviving, "call the remaining provider"),
+                    async {
+                        let call = read_frame(&mut wire.frames).await;
+                        assert_eq!(call["params"]["params"]["name"], "shared_tool");
+                        wire.reply(&call, json!({"content": []})).await;
+                    }
+                );
+            }
+        }
+        let error = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir())
+                    .mcp_servers(vec![McpServer::Acp(McpServerAcp::new("rebound", "p7"))]),
+                Some(&scope),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        wire.barrier().await;
+        wire.stop().await;
+    }
+
+    #[tokio::test]
+    async fn registration_becomes_unavailable() {
+        let rig = querymt_agent_kernel::test_utils::mcp_resume_rig::Rig::new(&[]).await;
+        let mut wire = Wire::connect().await;
+        let a = setup_project(&rig, &mut wire, "shared_tool").await;
+        let b = setup_project(&rig, &mut wire, "shared_tool").await;
+        wire.driver
+            .admit_registrations(&[McpServerAcp::new("other", "p8")])
+            .unwrap();
+        let sibling = wire.call(None);
+        let sibling_frame = read_frame(&mut wire.frames).await;
+        let same_channel = wire.call_for("p8", None);
+        let other_frame = read_frame(&mut wire.frames).await;
+
+        rig.provider.call_next("retire", "shared_tool", json!({}));
+        tokio::join!(rig.prompt(&a, "retire the provider"), async {
+            let call = read_frame(&mut wire.frames).await;
+            assert_eq!(call["params"]["params"]["name"], "shared_tool");
+            wire.send(json!({"jsonrpc": "2.0", "id": call["id"],
+                "error": {"code": -32002, "message": "registration released"},
+            }))
+            .await;
+        });
+        assert!(
+            !rig.offered(&b)
+                .await
+                .iter()
+                .any(|name| name == "shared_tool"),
+            "a release must revoke the second actor's live catalog without a refresh"
+        );
+        let cancel = read_frame(&mut wire.frames).await;
+        assert_eq!(cancel["method"], "$/cancel_request");
+        assert_eq!(cancel["params"]["requestId"], sibling_frame["id"]);
+        wire.send(json!({"jsonrpc": "2.0", "id": sibling_frame["id"],
+            "error": {"code": -32800, "message": "cancelled"},
+        }))
+        .await;
+        assert!(
+            matches!(call_result(sibling).await, Err(NativeMcpFailure::Binding(error)) if error.code == -32002)
+        );
+        assert!(
+            matches!(call_result(wire.call(None)).await, Err(NativeMcpFailure::Binding(error)) if error.code == -32002)
+        );
+        assert!(
+            wire.driver
+                .admit_registrations(&[McpServerAcp::new("project", "p7")])
+                .is_err()
+        );
+        assert!(
+            wire.driver
+                .admit_registrations(&[McpServerAcp::new("rebound", "p7")])
+                .is_err()
+        );
+        wire.reply(&other_frame, json!({"other": true})).await;
+        assert!(matches!(call_result(same_channel).await, Ok(value) if value["other"] == true));
+        wire.barrier().await;
+
+        let mut reconnected = Wire::connect().await;
+        let c = setup_project(&rig, &mut reconnected, "shared_tool").await;
+        assert!(
+            rig.offered(&c)
+                .await
+                .iter()
+                .any(|name| name == "shared_tool")
+        );
+        tokio::join!(wire.stop(), reconnected.stop());
     }
 
     #[tokio::test]
