@@ -1166,8 +1166,8 @@ impl AgentRuntime {
             let existing_session_ref =
                 crate::agent::session_registry::live_session(&profile_handle.registry, &session_id)
                     .await;
-            let session_ref = if let Some(session_ref) = existing_session_ref {
-                session_ref
+            let (session_ref, prepared) = if let Some(session_ref) = existing_session_ref {
+                (session_ref, None)
             } else {
                 match profile_handle
                     .session_materializer
@@ -1185,9 +1185,9 @@ impl AgentRuntime {
                             .session_materializer
                             .finalize_session(&prepared)
                             .await?;
-                        session_ref
+                        (session_ref, Some(prepared))
                     }
-                    PreparedSessionResult::AlreadyRegistered(session_ref) => session_ref,
+                    PreparedSessionResult::AlreadyRegistered(session_ref) => (session_ref, None),
                 }
             };
             let current_mode = session_ref.get_mode().await.map_err(Error::from)?;
@@ -1222,10 +1222,13 @@ impl AgentRuntime {
             let mut response = LoadSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(current_mode))
                 .config_options(config_options);
-            if let Some(meta) = profile_handle
+            let mut meta = profile_handle
                 .session_load_snapshot_meta(&session_id, load_window)
-                .await?
-            {
+                .await?;
+            if let Some(prepared) = prepared {
+                meta = with_skipped_mcp_servers(meta, &prepared.runtime.mcp_tool_state);
+            }
+            if let Some(meta) = meta {
                 response = response.meta(meta);
             }
             return Ok(response);

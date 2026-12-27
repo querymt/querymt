@@ -55,6 +55,20 @@ pub struct ServerTools {
     pub tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
 }
 
+pub(crate) enum OrderedMcpServer {
+    Peer(ServerTools),
+    Native(String, Vec<Arc<crate::agent::native_mcp::NativeTool>>),
+}
+
+impl OrderedMcpServer {
+    fn name(&self) -> &str {
+        match self {
+            Self::Peer(peer) => &peer.name,
+            Self::Native(name, _) => name,
+        }
+    }
+}
+
 impl McpToolSnapshot {
     /// Position of `server` in the session order; unknown servers sort last.
     fn rank(&self, server: &str) -> usize {
@@ -133,6 +147,7 @@ struct Connections {
     /// The generation published for each server.
     live: HashMap<String, u64>,
     native_catalogs: HashMap<String, crate::agent::native_mcp::NativeCatalog>,
+    native_cache_epoch: u64,
 }
 
 struct PendingEntry {
@@ -455,6 +470,7 @@ impl McpToolState {
         for server in &remove {
             connections.live.remove(server);
             connections.pending.remove(server);
+            connections.native_catalogs.remove(server);
         }
         for (publication, generation) in &accepted {
             connections.pending.remove(&publication.server);
@@ -546,10 +562,112 @@ impl McpToolState {
     }
 
     #[cfg(test)]
-    pub(crate) fn native_catalog_tools(&self, name: &str) -> Option<Arc<[rmcp::model::Tool]>> {
+    pub(crate) fn native_catalog_tools(&self, name: &str) -> Option<Vec<querymt::chat::Tool>> {
         let connections = self.connections.lock();
         let catalog = connections.native_catalogs.get(name)?;
-        catalog.scope.is_live().then(|| catalog.tools.clone())
+        (!catalog.route.lifetime.is_cancelled()).then(|| {
+            catalog
+                .tools
+                .iter()
+                .map(|tool| tool.descriptor.clone())
+                .collect()
+        })
+    }
+
+    pub(crate) fn invalidate_native_cache(&self) {
+        let mut connections = self.connections.lock();
+        connections.native_cache_epoch = connections.native_cache_epoch.wrapping_add(1);
+        for catalog in connections.native_catalogs.values_mut() {
+            catalog.page_hints.clear();
+        }
+    }
+
+    pub(crate) async fn refresh_native_catalogs(&self) -> bool {
+        let routes: Vec<_> = self
+            .connections
+            .lock()
+            .native_catalogs
+            .values()
+            .filter(|catalog| !catalog.is_fresh() && !catalog.route.lifetime.is_cancelled())
+            .map(|catalog| catalog.route.clone())
+            .collect();
+        let mut changed = false;
+        for route in routes {
+            let Ok(_refresh) = route.refresh.try_lock() else {
+                continue;
+            };
+            let epoch = {
+                let connections = self.connections.lock();
+                if connections
+                    .native_catalogs
+                    .get(&route.name)
+                    .is_none_or(|catalog| {
+                        !Arc::ptr_eq(&route, &catalog.route) || catalog.is_fresh()
+                    })
+                {
+                    continue;
+                }
+                connections.native_cache_epoch
+            };
+            let result = crate::agent::native_mcp::read_catalog(&route).await;
+            let mut connections = self.connections.lock();
+            if connections.native_cache_epoch != epoch {
+                continue;
+            }
+            let Some(catalog) = connections.native_catalogs.get_mut(&route.name) else {
+                continue;
+            };
+            if !Arc::ptr_eq(&route, &catalog.route) || route.lifetime.is_cancelled() {
+                continue;
+            }
+            let (tools, hints) = result.unwrap_or_default();
+            catalog.page_hints = hints;
+            if !catalog
+                .tools
+                .iter()
+                .map(|tool| &tool.descriptor)
+                .eq(tools.iter().map(|tool| &tool.descriptor))
+            {
+                catalog.tools = tools;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn ordered_servers(&self) -> Vec<OrderedMcpServer> {
+        let connections = self.connections.lock();
+        let peers = self.load();
+        let mut servers: Vec<_> = peers
+            .servers
+            .iter()
+            .cloned()
+            .map(OrderedMcpServer::Peer)
+            .collect();
+        servers.extend(
+            connections
+                .native_catalogs
+                .iter()
+                .filter(|(_, catalog)| !catalog.route.lifetime.is_cancelled())
+                .map(|(name, catalog)| {
+                    OrderedMcpServer::Native(name.clone(), catalog.tools.clone())
+                }),
+        );
+        servers.sort_by_key(|server| peers.rank(server.name()));
+        servers
+    }
+
+    pub(crate) fn native_tool_is_current(
+        &self,
+        tool: &Arc<crate::agent::native_mcp::NativeTool>,
+    ) -> bool {
+        !tool.route.lifetime.is_cancelled()
+            && self
+                .connections
+                .lock()
+                .native_catalogs
+                .get(&tool.route.name)
+                .is_some_and(|catalog| catalog.tools.iter().any(|entry| Arc::ptr_eq(tool, entry)))
     }
 
     /// Set the session server order and order the published servers by it.

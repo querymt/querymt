@@ -1720,6 +1720,7 @@ impl Message<SetToolPolicy> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.policy = msg.policy;
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1732,6 +1733,7 @@ impl Message<SetAllowedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.allow = Some(msg.tools.into_iter().collect());
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1744,6 +1746,7 @@ impl Message<ClearAllowedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.allow = None;
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1756,6 +1759,7 @@ impl Message<SetDeniedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.deny = msg.tools.into_iter().collect();
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1768,6 +1772,7 @@ impl Message<ClearDeniedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.deny = Default::default();
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -2195,6 +2200,9 @@ impl Message<GetToolInventory> for SessionActor {
                 Ok(handle) => handle.resolve_model().await.ok(),
                 Err(_) => None,
             };
+            if runtime.mcp_tool_state.refresh_native_catalogs().await {
+                config.emit_event(&session_id, AgentEventKind::ToolsChanged);
+            }
             ToolInventoryReply(
                 crate::agent::session_tool_inventory::session_tool_inventory(
                     &config,

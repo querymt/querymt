@@ -38,6 +38,7 @@ pub struct OfferedTool {
 #[derive(Clone)]
 pub(crate) enum OfferedBinding {
     Mcp(Arc<querymt::mcp::adapter::McpToolAdapter>),
+    Native(Arc<crate::agent::native_mcp::NativeTool>),
     Other,
 }
 
@@ -635,20 +636,33 @@ impl KernelContext {
         // the same generation. The policy was already chosen with MCP in mind
         // in builder_from_config.
         if let Some(runtime) = runtime {
-            let snapshot = runtime.mcp_tool_state.load();
-            for server in &snapshot.servers {
-                for adapter in &server.tools {
-                    let tool = adapter.descriptor();
-                    let allowed = config.allows(ToolRef::mcp(&server.name, &tool.function.name));
-                    // An attached server is offered under any policy (D14).
-                    let included = config.includes_mcp_server(&server.name);
-                    visit(
-                        tool,
-                        ToolSource::mcp(&server.name),
-                        OfferedBinding::Mcp(Arc::clone(adapter)),
-                        included,
-                        allowed,
-                    );
+            use crate::agent::core::OrderedMcpServer;
+            let mut visit_mcp = |server: &str, tool: querymt::chat::Tool, binding| {
+                let allowed = config.allows(ToolRef::mcp(server, &tool.function.name));
+                visit(
+                    tool,
+                    ToolSource::mcp(server),
+                    binding,
+                    config.includes_mcp_server(server),
+                    allowed,
+                );
+            };
+            for server in runtime.mcp_tool_state.ordered_servers() {
+                match server {
+                    OrderedMcpServer::Peer(peer) => {
+                        for adapter in peer.tools {
+                            visit_mcp(
+                                &peer.name,
+                                adapter.descriptor(),
+                                OfferedBinding::Mcp(adapter),
+                            );
+                        }
+                    }
+                    OrderedMcpServer::Native(name, tools) => {
+                        for tool in tools {
+                            visit_mcp(&name, tool.descriptor.clone(), OfferedBinding::Native(tool));
+                        }
+                    }
                 }
             }
         }

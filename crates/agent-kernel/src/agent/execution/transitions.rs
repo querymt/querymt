@@ -157,6 +157,17 @@ pub(super) async fn transition_before_llm_call(
         .prompt_cache
         .default_hint_ttl(config.execution_policy.prompt_cache.ttl_secs)
         .map(u64::from);
+    if matches!(
+        env.turn_authority(),
+        crate::agent::session_actor::TurnAuthority::Local
+    ) && !env.policy().restricted
+    {
+        tokio::select! {
+            biased;
+            _ = env.cancellation_token.cancelled() => return Ok(Step::Break(CycleOutcome::Cancelled)),
+            _ = env.runtime.mcp_tool_state.refresh_native_catalogs() => {}
+        }
+    }
     let (tools, tools_json, new_hash) = {
         // Synchronous block: the guard never crosses an await.
         let _guard = collect_span.enter();

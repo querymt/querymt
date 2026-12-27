@@ -116,33 +116,91 @@ pub enum NativeMcpBindingKind {
     Unknown,
 }
 
-pub(crate) struct NativeCatalog {
-    // These are consumed by the private ordered tool view, not peer snapshots.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the ordered native tool view is wired separately")
-    )]
+pub(crate) struct NativeRoute {
     pub(crate) scope: NativeMcpScope,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the ordered native tool view is wired separately")
-    )]
-    pub(crate) tools: Arc<[rmcp::model::Tool]>,
+    pub(crate) name: String,
+    pub(crate) id: McpServerAcpId,
+    pub(crate) lifetime: CancellationToken,
+    pub(crate) refresh: tokio::sync::Mutex<()>,
+}
+
+pub(crate) struct NativeCatalog {
+    pub(crate) route: Arc<NativeRoute>,
+    pub(crate) page_hints: Vec<Option<PageHint>>,
+    pub(crate) tools: Vec<Arc<NativeTool>>,
+}
+
+pub(crate) struct PageHint {
+    expires: tokio::time::Instant,
+    scope: rmcp::model::CacheScope,
+}
+
+impl PageHint {
+    fn parse(value: &Value) -> Option<Self> {
+        let ttl = value.get("ttlMs")?.as_u64().filter(|ttl| *ttl > 0)?;
+        let scope = serde_json::from_value(value.get("cacheScope")?.clone()).ok()?;
+        let expires =
+            tokio::time::Instant::now().checked_add(std::time::Duration::from_millis(ttl))?;
+        Some(Self { expires, scope })
+    }
+}
+
+impl NativeCatalog {
+    pub(crate) fn is_fresh(&self) -> bool {
+        let Some(Some(first)) = self.page_hints.first() else {
+            return false;
+        };
+        let now = tokio::time::Instant::now();
+        self.page_hints.iter().all(|page| {
+            page.as_ref()
+                .is_some_and(|page| page.scope == first.scope && now < page.expires)
+        })
+    }
+}
+
+impl Drop for NativeCatalog {
+    fn drop(&mut self) {
+        self.route.lifetime.cancel();
+    }
+}
+
+pub(crate) struct NativeTool {
+    pub(crate) route: Arc<NativeRoute>,
+    pub(crate) descriptor: querymt::chat::Tool,
+    pub(crate) output_schema: Option<jsonschema::Validator>,
 }
 
 pub(crate) async fn discover_catalog(
     scope: &NativeMcpScope,
     server: &querymt_agent_core::protocol::McpServerAcp,
 ) -> Result<NativeCatalog, NativeMcpFailure> {
-    let cancel = scope.lifetime.child_token();
+    let route = Arc::new(NativeRoute {
+        scope: scope.clone(),
+        name: server.name.clone(),
+        id: server.server_id.clone(),
+        lifetime: scope.lifetime.child_token(),
+        refresh: tokio::sync::Mutex::new(()),
+    });
+    let (tools, page_hints) = read_catalog(&route).await?;
+    Ok(NativeCatalog {
+        route,
+        tools,
+        page_hints,
+    })
+}
+
+pub(crate) async fn read_catalog(
+    route: &Arc<NativeRoute>,
+) -> Result<(Vec<Arc<NativeTool>>, Vec<Option<PageHint>>), NativeMcpFailure> {
+    let cancel = route.lifetime.child_token();
     let _cancel_on_drop = cancel.clone().drop_guard();
     let request = |method, cursor: Option<String>| {
         let params = cursor
             .into_iter()
             .map(|cursor| ("cursor".into(), cursor.into()))
             .collect();
-        scope.request(
-            &server.server_id,
+        route.scope.request(
+            &route.id,
             NativeMcpOperation {
                 method,
                 params,
@@ -152,10 +210,12 @@ pub(crate) async fn discover_catalog(
             },
         )
     };
+    let mut hints = Vec::new();
     let attempt = async {
         let mut bytes_remaining = 1024 * 1024;
         let discovery = request(NativeMcpMethod::Discover, None).await?;
         check_catalog_page(&discovery, &mut bytes_remaining)?;
+        hints.push(PageHint::parse(&discovery));
         let versions = discovery["supportedVersions"]
             .as_array()
             .ok_or(NativeMcpFailure::InvalidResult)?;
@@ -181,6 +241,7 @@ pub(crate) async fn discover_catalog(
         for _ in 0..32 {
             let mut page = request(NativeMcpMethod::ListTools, cursor).await?;
             check_catalog_page(&page, &mut bytes_remaining)?;
+            hints.push(PageHint::parse(&page));
             cursor = match page.get("nextCursor") {
                 None | Some(Value::Null) => None,
                 Some(Value::String(next)) if cursors.insert(next.clone()) => Some(next.clone()),
@@ -196,12 +257,20 @@ pub(crate) async fn discover_catalog(
                 if tool.name.trim().is_empty() || !names.insert(tool.name.clone()) {
                     return Err(NativeMcpFailure::InvalidResult);
                 }
-                validate_catalog_schema(&tool.input_schema)?;
-                if let Some(schema) = &tool.output_schema {
-                    validate_catalog_schema(schema)?;
-                }
+                build_catalog_validator(&tool.input_schema)?;
+                let output_schema = tool
+                    .output_schema
+                    .as_deref()
+                    .map(build_catalog_validator)
+                    .transpose()?;
                 tool.meta = None;
-                tools.push(tool);
+                let descriptor = querymt::chat::Tool::try_from(tool)
+                    .map_err(|_| NativeMcpFailure::InvalidResult)?;
+                tools.push(Arc::new(NativeTool {
+                    route: route.clone(),
+                    descriptor,
+                    output_schema,
+                }));
             }
             if cursor.is_none() {
                 return Ok(tools);
@@ -216,10 +285,7 @@ pub(crate) async fn discover_catalog(
             result.map_err(|_| NativeMcpFailure::TimedOut)??
         }
     };
-    Ok(NativeCatalog {
-        scope: scope.clone(),
-        tools: tools.into(),
-    })
+    Ok((tools, hints))
 }
 
 fn check_catalog_page(value: &Value, bytes_remaining: &mut usize) -> Result<(), NativeMcpFailure> {
@@ -250,7 +316,9 @@ fn check_catalog_page(value: &Value, bytes_remaining: &mut usize) -> Result<(), 
     Ok(())
 }
 
-fn validate_catalog_schema(schema: &Map<String, Value>) -> Result<(), NativeMcpFailure> {
+pub(crate) fn build_catalog_validator(
+    schema: &Map<String, Value>,
+) -> Result<jsonschema::Validator, NativeMcpFailure> {
     struct Offline;
     impl jsonschema::Retrieve for Offline {
         fn retrieve(
@@ -278,7 +346,6 @@ fn validate_catalog_schema(schema: &Map<String, Value>) -> Result<(), NativeMcpF
     jsonschema::draft202012::options()
         .with_retriever(Offline)
         .build(&value)
-        .map(|_| ())
         .map_err(|_| NativeMcpFailure::InvalidResult)
 }
 

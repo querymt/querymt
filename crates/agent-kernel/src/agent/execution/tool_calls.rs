@@ -725,6 +725,7 @@ async fn resolve_tool_schema(
     match target {
         ToolTarget::Builtin(tool) => Ok(Some(tool.definition().function.parameters)),
         ToolTarget::Mcp(adapter) => Ok(Some(adapter.descriptor().function.parameters)),
+        ToolTarget::Native(tool) => Ok(Some(tool.descriptor.function.parameters.clone())),
         ToolTarget::Provider => {
             let Ok(provider) = env.session_handle.provider().await else {
                 return Ok(None);
@@ -863,6 +864,7 @@ async fn truncate_model_tool_output(
 pub(super) enum ToolTarget {
     Builtin(Arc<dyn Tool>),
     Mcp(Arc<McpToolAdapter>),
+    Native(Arc<crate::agent::native_mcp::NativeTool>),
     Provider,
 }
 
@@ -889,7 +891,7 @@ impl ToolTarget {
     pub(super) fn builtin(&self) -> Option<&Arc<dyn Tool>> {
         match self {
             Self::Builtin(tool) => Some(tool),
-            Self::Mcp(_) | Self::Provider => None,
+            Self::Mcp(_) | Self::Native(_) | Self::Provider => None,
         }
     }
 
@@ -939,6 +941,11 @@ impl ToolTarget {
                     })
                     .map(|adapter| Self::Mcp(Arc::clone(adapter)));
             }
+            Some(OfferedBinding::Native(tool)) => {
+                return (config.includes_mcp_server(&tool.route.name)
+                    && env.runtime.mcp_tool_state.native_tool_is_current(tool))
+                    .then(|| Self::Native(tool.clone()));
+            }
             // Offered as a built-in (gone since) or provider tool: an MCP
             // server that now provides the name does not take the call.
             Some(OfferedBinding::Other) => {
@@ -979,6 +986,7 @@ impl ToolTarget {
     fn server(&self) -> Option<&str> {
         match self {
             Self::Mcp(adapter) => Some(adapter.server_name()),
+            Self::Native(tool) => Some(&tool.route.name),
             _ => None,
         }
     }
@@ -1006,6 +1014,7 @@ impl ToolTarget {
         match self {
             Self::Builtin(tool) => tool.is_read_only(),
             Self::Mcp(adapter) => adapter.is_read_only(),
+            Self::Native(_) => false,
             Self::Provider => true,
         }
     }
@@ -1021,14 +1030,14 @@ impl ToolTarget {
                         .required_capabilities()
                         .contains(&querymt_agent_services::tools::CapabilityRequirement::Filesystem)
             }
-            Self::Mcp(_) | Self::Provider => false,
+            Self::Mcp(_) | Self::Native(_) | Self::Provider => false,
         }
     }
 
     fn source(&self) -> ToolSource {
         match self {
             Self::Builtin(_) => ToolSource::Builtin,
-            Self::Mcp(_) => ToolSource::Mcp,
+            Self::Mcp(_) | Self::Native(_) => ToolSource::Mcp,
             Self::Provider => ToolSource::Provider,
         }
     }
@@ -1139,6 +1148,13 @@ async fn dispatch(
         ));
     }
 
+    // A name-scoped peer grant must not authorize a native provider. Until
+    // native grants have their own identity, require a fresh decision.
+    let approval = if matches!(target, ToolTarget::Native(_)) && matches!(approval, ApprovalNeed::Session) {
+        ApprovalNeed::EveryCall { reason: None }
+    } else {
+        approval
+    };
     if !matches!(approval, ApprovalNeed::None) {
         let approved = request_approval(config, env, turn, &call.id, tool, args, approval)
             .instrument(info_span!(
@@ -1319,6 +1335,7 @@ async fn run_tool(
             }
         }
         ToolTarget::Mcp(adapter) => run_mcp_tool(config, env, call, args, adapter).await,
+        ToolTarget::Native(tool) => run_native_mcp_tool(env, call, args, tool).await,
         ToolTarget::Provider => {
             let result = env
                 .session_handle
@@ -1337,6 +1354,57 @@ async fn run_tool(
                 }
             }
         }
+    }
+}
+
+async fn run_native_mcp_tool(
+    env: &TurnEnv,
+    call: &MiddlewareToolCall,
+    args: &serde_json::Value,
+    tool: &Arc<crate::agent::native_mcp::NativeTool>,
+) -> ToolOutcome {
+    use crate::agent::native_mcp::{NativeMcpAttribution, NativeMcpFailure, NativeMcpMethod, NativeMcpOperation};
+    use querymt::mcp::adapter::{NativeToolResultError, map_native_call_result};
+    let error = |message: &str| ToolOutcome::error_text(message.into(), ToolSource::Mcp, Execution::Executed);
+    if !env.runtime.mcp_tool_state.native_tool_is_current(tool)
+        || !env.allows_tool(&call.function.name)
+        || !env.tool_config.includes_mcp_server(&tool.route.name)
+        || !env.tool_config.allows(ToolRef::mcp(&tool.route.name, &tool.descriptor.function.name))
+    {
+        return error("Error: Native MCP tool is no longer available");
+    }
+    let Some(arguments) = args.as_object() else {
+        return error("Error: Native MCP arguments must be an object");
+    };
+    let cancel = env.cancellation_token.child_token();
+    let _cancel_on_drop = cancel.clone().drop_guard();
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return error("Cancelled by user"),
+        _ = tool.route.lifetime.cancelled() => return error("Error: Native MCP tool is no longer available"),
+        result = tool.route.scope.request(&tool.route.id, NativeMcpOperation {
+            method: NativeMcpMethod::CallTool,
+            params: serde_json::Map::from_iter([
+                ("name".into(), tool.descriptor.function.name.clone().into()),
+                ("arguments".into(), serde_json::Value::Object(arguments.clone())),
+            ]),
+            attribution: Some(NativeMcpAttribution {
+                session_id: env.session_id.clone().into(),
+                tool_call_id: Some(call.id.clone().into()),
+            }),
+            cancel: cancel.clone(),
+            progress: None,
+        }) => result,
+    };
+    let value = match result {
+        Ok(value) => value,
+        Err(NativeMcpFailure::Cancelled) if env.cancellation_token.is_cancelled() => return error("Cancelled by user"),
+        Err(_) => return error("Error: Native MCP request failed"),
+    };
+    match map_native_call_result(value, tool.output_schema.as_ref()) {
+        Ok(parts) => ToolOutcome::new(parts, false, ToolSource::Mcp, Execution::Executed),
+        Err(NativeToolResultError::Reported { parts }) => ToolOutcome::new(parts, true, ToolSource::Mcp, Execution::Executed),
+        Err(failure) => error(&format!("Error: {failure}")),
     }
 }
 

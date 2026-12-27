@@ -96,7 +96,7 @@ async fn cold_setup_declares_a_ready_server() {
             .native_catalog_tools("project")
             .expect("ready catalog");
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name, "inspect_project");
+        assert_eq!(tools[0].function.name, "inspect_project");
         assert!(runtime.mcp_servers.connection_names().is_empty());
     }
     assert_ready(&rig, session.0.as_ref()).await;
@@ -137,7 +137,14 @@ mod native_catalog_tests {
     };
     use serde_json::{Value, json};
 
-    struct CatalogPeer;
+    #[derive(Default)]
+    pub(super) struct CatalogPeer(Mutex<Vec<&'static str>>, Mutex<Option<Arc<PageBarrier>>>);
+
+    #[derive(Default)]
+    struct PageBarrier {
+        reached: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
 
     #[async_trait]
     impl NativeMcpPort for CatalogPeer {
@@ -150,12 +157,19 @@ mod native_catalog_tests {
             server: &McpServerAcpId,
             op: NativeMcpOperation,
         ) -> Result<Value, NativeMcpFailure> {
-            assert!(op.attribution.is_none());
+            self.0.lock().push(match op.method {
+                NativeMcpMethod::Discover => "discover",
+                NativeMcpMethod::ListTools => "list",
+                NativeMcpMethod::CallTool => "call",
+            });
             let id = server.0.as_ref();
+            if !matches!(op.method, NativeMcpMethod::CallTool) {
+                assert!(op.attribution.is_none());
+            }
             let cursor = op.params.get("cursor").and_then(Value::as_str);
             let tool = |name, schema| json!({"name": name, "inputSchema": schema});
             let object = json!({"type": "object"});
-            Ok(match op.method {
+            let mut result = match op.method {
                 NativeMcpMethod::Discover => {
                     let version = if id == "version" {
                         "2025-11-25"
@@ -174,6 +188,17 @@ mod native_catalog_tests {
                     futures_util::future::pending().await
                 }
                 NativeMcpMethod::ListTools => match (id, cursor) {
+                    ("private" | "malformed-hint", Some("next")) => {
+                        let held = self.1.lock().take();
+                        let name = if let Some(held) = held {
+                            held.reached.notify_one();
+                            held.release.notified().await;
+                            "late_page"
+                        } else {
+                            "private_page"
+                        };
+                        json!({"tools": [tool(name, object)]})
+                    }
                     ("healthy", None) => json!({"tools": [tool("healthy_tool", object)]}),
                     ("external", None) => {
                         json!({"tools": [tool("secret", json!({"$ref": "https://example.invalid/private"}))]})
@@ -193,8 +218,22 @@ mod native_catalog_tests {
                     ("failed-page", Some("next")) => return Err(NativeMcpFailure::InvalidCarrier),
                     _ => panic!("unexpected tools/list"),
                 },
-                NativeMcpMethod::CallTool => panic!("setup must not call a tool"),
-            })
+                NativeMcpMethod::CallTool => {
+                    assert_eq!(id, "paged");
+                    assert_eq!(op.params["name"], "second");
+                    assert_eq!(op.params["arguments"], json!({"child": {"label": "ok"}}));
+                    json!({"content": [{"type": "text", "text": "ran on page two"}]})
+                }
+            };
+            if !matches!(op.method, NativeMcpMethod::CallTool) {
+                result["cacheScope"] = json!("private");
+                result["ttlMs"] = match (id, cursor) {
+                    ("malformed-hint", Some(_)) => json!("invalid"),
+                    ("private", Some(_)) => json!(1_000),
+                    _ => json!(600_000),
+                };
+            }
+            Ok(result)
         }
     }
 
@@ -205,7 +244,7 @@ mod native_catalog_tests {
         })
         .await;
         let scope = NativeMcpScope::new(
-            Arc::new(CatalogPeer),
+            Arc::new(CatalogPeer::default()),
             tokio_util::sync::CancellationToken::new(),
         );
         let servers = [
@@ -222,7 +261,7 @@ mod native_catalog_tests {
 
     async fn setup_catalogs(rig: &Rig, names: &[&str]) -> (Arc<McpToolState>, Value) {
         let scope = NativeMcpScope::new(
-            Arc::new(CatalogPeer),
+            Arc::new(CatalogPeer::default()),
             tokio_util::sync::CancellationToken::new(),
         );
         let servers = names
@@ -253,22 +292,115 @@ mod native_catalog_tests {
     #[tokio::test]
     async fn paginated_tools_become_available_together() {
         let rig = Rig::new(&[]).await;
-        let (state, _) = setup_catalogs(&rig, &["paged"]).await;
+        let peer = Arc::new(CatalogPeer::default());
+        let scope = NativeMcpScope::new(peer.clone(), tokio_util::sync::CancellationToken::new());
+        let session = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir())
+                    .mcp_servers(vec![McpServer::Acp(McpServerAcp::new("paged", "paged"))]),
+                Some(&scope),
+            )
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        let state = rig.runtime(&session).await.mcp_tool_state.clone();
         let tools = state
             .native_catalog_tools("paged")
             .expect("both pages must publish together");
         assert_eq!(
             tools
                 .iter()
-                .map(|tool| tool.name.as_ref())
+                .map(|tool| tool.function.name.as_str())
                 .collect::<Vec<_>>(),
             ["first", "second"]
         );
-        assert_eq!(tools[1].description.as_deref(), Some("nested inputs"));
+        assert_eq!(tools[1].function.description, "nested inputs");
         assert_eq!(
-            tools[1].input_schema["properties"]["child"]["properties"]["label"]["type"],
+            tools[1].function.parameters["properties"]["child"]["properties"]["label"]["type"],
             "string"
         );
+        let offered = rig.offered(&session).await;
+        assert!(
+            has(&offered, "first") && has(&offered, "second"),
+            "both pages must be offered: {offered:?}"
+        );
+        let mut events = rig.handle.subscribe_events();
+        rig.provider
+            .call_next("page-two", "second", json!({"child": {"label": "ok"}}));
+        rig.prompt(&session, "call the second tool").await;
+        assert_eq!(
+            tool_end(&until_tool_end(&mut events, "page-two").await),
+            (false, "ran on page two".to_owned())
+        );
+        assert_eq!(*peer.0.lock(), ["discover", "list", "list", "call"]);
+    }
+
+    #[tokio::test]
+    async fn private_pages_never_cross_callers() {
+        let rig = Rig::new(&[]).await;
+        let peer = Arc::new(CatalogPeer::default());
+        let scope =
+            || NativeMcpScope::new(peer.clone(), tokio_util::sync::CancellationToken::new());
+        let declare = |id: &str| {
+            NewSessionRequest::new(rig.dir()).mcp_servers(vec![McpServer::Acp(McpServerAcp::new(
+                "private",
+                id.to_owned(),
+            ))])
+        };
+        let first = scope();
+        let start = |id, scope| rig.handle.new_session_scoped(declare(id), Some(scope));
+        let a = start("private", &first)
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        let b = start("private", &first)
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        let other = scope();
+        let c = start("private", &other)
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        assert_eq!(*peer.0.lock(), ["discover", "list", "list"].repeat(3));
+        for session in [a.as_str(), &b, &c] {
+            assert!(has(&rig.offered(session).await, "private_page"));
+        }
+        assert_eq!(peer.0.lock().len(), 9);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert!(has(&rig.offered(&a).await, "private_page"));
+        assert_eq!(*peer.0.lock(), ["discover", "list", "list"].repeat(4));
+        tokio::time::resume();
+        let malformed = start("malformed-hint", &first)
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        assert!(has(&rig.offered(&malformed).await, "private_page"));
+        assert_eq!(*peer.0.lock(), ["discover", "list", "list"].repeat(6));
+
+        let state = rig.runtime(&a).await.mcp_tool_state.clone();
+        let held = Arc::new(PageBarrier::default());
+        *peer.1.lock() = Some(held.clone());
+        state.invalidate_native_cache();
+        let (offered, ()) = tokio::join!(rig.offered(&a), async {
+            tokio::time::timeout(Duration::from_secs(5), held.reached.notified())
+                .await
+                .unwrap();
+            state.invalidate_native_cache();
+            held.release.notify_one();
+        });
+        assert!(has(&offered, "private_page"));
+        assert!(!has(&offered, "late_page"));
+        assert_eq!(*peer.0.lock(), ["discover", "list", "list"].repeat(7));
+        assert!(has(&rig.offered(&a).await, "private_page"));
+        assert_eq!(*peer.0.lock(), ["discover", "list", "list"].repeat(8));
     }
 
     #[tokio::test]
@@ -1410,11 +1542,7 @@ mod access {
     /// Session of a profile: the session runs in the profile's runtime, not in
     /// the connection's own registry. The lookup only observes built runtimes
     /// and never asks the host for one (which would build it).
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn session_of_a_profile() {
-        let connection = Rig::new(&[]).await;
-        let profile = Rig::new(&[]).await;
+    fn route_to_profile(connection: &Rig, profile: &Rig) -> Arc<std::sync::atomic::AtomicUsize> {
         let view = Arc::new(ProfileRuntimeView {
             metadata: ProfileMetadata {
                 id: "alpha".into(),
@@ -1436,6 +1564,68 @@ mod access {
             builds: builds.clone(),
         });
         connection.handle.profiles.store(Arc::new(Some(host)));
+        builds
+    }
+
+    #[tokio::test]
+    async fn unusable_catalog_is_isolated_on_profile_load() {
+        use super::native_catalog_tests::CatalogPeer;
+        use crate::acp::protocol::McpServerAcp;
+        use crate::agent::native_mcp::NativeMcpScope;
+
+        let connection = Rig::new(&[]).await;
+        let profile = Rig::new(&[]).await;
+        route_to_profile(&connection, &profile);
+        let session = profile.new_session(vec![]).await;
+        profile
+            .handle
+            .close_session(CloseSessionRequest::new(session.clone()))
+            .await
+            .unwrap();
+        let mut events = profile.handle.subscribe_events();
+        let scope = NativeMcpScope::new(
+            Arc::new(CatalogPeer::default()),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let request = LoadSessionRequest::new(session.clone(), profile.dir()).mcp_servers(vec![
+            McpServer::Acp(McpServerAcp::new("broken", "version")),
+            McpServer::Acp(McpServerAcp::new("healthy", "healthy")),
+        ]);
+        let response = connection
+            .handle
+            .load_session_scoped(request, Some(&scope))
+            .await
+            .unwrap();
+        let meta = serde_json::to_value(response.meta).unwrap();
+        let skipped = &meta[querymt_agent_core::meta::QUERYMT_META_NAMESPACE]["skippedMcpServers"];
+        assert_eq!(skipped[0]["server_name"], "broken");
+        assert_eq!(skipped[0]["kind"], "connect_failed");
+        assert!(std::iter::from_fn(|| events.try_recv().ok()).any(
+            |event| matches!(event.kind(), AgentEventKind::McpServerAuthRequired {
+            server_name, kind: querymt_agent_core::events::SkippedMcpKind::ConnectFailed, ..
+        } if server_name == "broken")
+        ));
+        let runtime = profile.runtime(&session).await;
+        assert!(
+            runtime
+                .mcp_tool_state
+                .native_catalog_tools("broken")
+                .is_none()
+        );
+        assert!(
+            runtime
+                .mcp_tool_state
+                .native_catalog_tools("healthy")
+                .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn session_of_a_profile() {
+        let connection = Rig::new(&[]).await;
+        let profile = Rig::new(&[]).await;
+        let builds = route_to_profile(&connection, &profile);
         let session = profile
             .new_session(vec![stdio(profile.dir(), "docs", "docs_tool")])
             .await;

@@ -81,3 +81,30 @@
 - Decision: arbiter
 - Status: accepted
 - Decided by: arbiter. "(Accept staged verification) Keep task 3.2 unchecked. The controlled tests establish catalog materialization, not normal invocation, and profile-routed cold load still lacks skip metadata; retaining both requirements permits staging without weakening the specification."
+
+## DEV-10: Native catalog bindings and refresh exceed the kernel allowance
+- Ref: tasks 3.2–3.3, 7.2; `scripts/agent-kernel-allowance.json`
+- Planned: Bind and refresh native tools privately without changing public peer contracts or dependency edges.
+- Implemented: Raised only `production_lines` to the measured 50,496 across 147 files. The API snapshot, test-support allowance and package boundaries are unchanged.
+- Why: Review traced the added code to session-owned catalog lifetimes, refresh, policy invalidation, ordered offers, dispatch and profile skip reporting.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. "(measured increase) Raise only `production_lines` in `scripts/agent-kernel-allowance.json:3` from 50,198 to 50,496. The 298 additional lines implement design-required kernel responsibilities, and review confirmed no dead or misplaced code."
+
+## DEV-11: Verify freshness and invalidation before unsolicited notifications
+- Ref: task 3.3; `mcp-server-connection / Unsolicited refresh is ignored`
+- Planned: Verify isolated TTL reuse, generation-checked refresh and unsolicited notification rejection together.
+- Implemented: Model and explicit inventory reads refresh stale native catalogs from the beginning. A controlled model fixture proves private-page isolation, malformed hints, expiry, and that policy invalidation after a refresh starts prevents publication. A concurrent read does not wait behind an already in-flight refresh. The wire-notification fixture and explicit same-actor replacement-generation fixture remain unverified; 3.3 stays unticked.
+- Why: This round reached the context stop marker during 3.3; the controlled kernel port does not receive unsolicited wire notifications.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer
+
+## DEV-12: Fail closed on remembered native tool approvals until identity-scoped grants
+- Ref: tasks 3.2, 4.2; design decision 4
+- Planned: Run normal offered-tool dispatch and remember native permissions for the exact actor and provider generation.
+- Implemented: Native session-scoped approval requires a fresh decision for each call without reading or writing peer session grants. Dispatch rechecks the offered binding before invocation.
+- Why: Name-based grants must not authorize same-name replacements. Identity-scoped grants and approval-race tests remain under 4.2.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. "(retain temporary fail-closed behavior) Keep fresh per-call approval for native tools requiring session approval until task 4.2 implements identity-scoped grants. `crates/agent-kernel/src/agent/execution/tool_calls.rs:1153` prevents reuse of name-scoped peer grants without weakening the final design requirement."
