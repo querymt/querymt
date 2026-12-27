@@ -65,7 +65,7 @@ impl AgentRuntime {
         let catalog = crate::agent::native_mcp::discover_catalog_for(scope, native, Some(id))
             .await
             .map_err(|_| unavailable_provider())?;
-        let lifetime = catalog.route.lifetime.clone();
+        let route = catalog.route.clone();
         {
             let registry = host.registry.lock().await;
             if !registry
@@ -79,19 +79,9 @@ impl AgentRuntime {
             }
         }
         announce_servers_changed(&host.config, session_id);
-        let tools = Arc::downgrade(&runtime.mcp_tool_state);
-        let config = Arc::downgrade(&host.config);
-        let session_id = session_id.to_owned();
-        tokio::spawn(async move {
-            lifetime.cancelled().await;
-            if tools
-                .upgrade()
-                .is_some_and(|tools| tools.remove_independent_catalog(id, None))
-                && let Some(config) = config.upgrade()
-            {
-                announce_servers_changed(&config, &session_id);
-            }
-        });
+        runtime
+            .mcp_tool_state
+            .watch_native_route(route, &host.config.event_sink, session_id);
         Ok(id.to_string())
     }
 
@@ -116,10 +106,9 @@ impl AgentRuntime {
         if !scope.is_live() || !local.is_alive() {
             return Err(unavailable_provider());
         }
-        if !runtime
-            .mcp_tool_state
-            .remove_independent_catalog(id, Some(scope))
-        {
+        if !runtime.mcp_tool_state.remove_native_catalog(|route| {
+            route.attachment == Some(id) && route.scope.same_connection(scope)
+        }) {
             return Err(Error::invalid_params().data("Invalid MCP provider attachment"));
         }
         announce_servers_changed(&host.config, session_id);

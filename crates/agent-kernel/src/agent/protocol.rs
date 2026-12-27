@@ -311,16 +311,26 @@ pub(crate) async fn connect_server(
             }
         }
     };
-    event_sink.emit_ephemeral(
-        &session_id,
-        querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
-            server_name: skipped.server_name.clone(),
-            provider_id: skipped.provider_id.clone(),
-            error: skipped.error.clone(),
-            kind: skipped.kind,
-        },
-    );
+    skipped.announce(&event_sink, &session_id);
     Ok(ServerConnection::Skipped(skipped))
+}
+
+impl SkippedMcpServer {
+    pub(crate) fn announce(
+        &self,
+        sink: &querymt_agent_services::event_sink::EventSink,
+        session: &str,
+    ) {
+        sink.emit_ephemeral(
+            session,
+            querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
+                server_name: self.server_name.clone(),
+                provider_id: self.provider_id.clone(),
+                error: self.error.clone(),
+                kind: self.kind,
+            },
+        );
+    }
 }
 
 /// Builds MCP state by connecting to configured servers.
@@ -391,21 +401,17 @@ pub(crate) async fn build_mcp_state_scoped(
         if let McpServer::Acp(native) = server {
             let scope = scope.ok_or_else(crate::agent::native_mcp::no_native_mcp_route)?;
             match crate::agent::native_mcp::discover_catalog(scope, native).await {
-                Ok(catalog) => tool_state.publish_native_catalog(native.name.clone(), catalog),
+                Ok(catalog) => {
+                    let route = catalog.route.clone();
+                    tool_state.publish_native_catalog(native.name.clone(), catalog);
+                    tool_state.watch_native_route(route, &event_sink, &session_id);
+                }
                 Err(_) => {
                     let skipped = SkippedMcpServer::connect_failed(
                         &native.name,
                         "Native MCP catalog could not be loaded",
                     );
-                    event_sink.emit_ephemeral(
-                        &session_id,
-                        querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
-                            server_name: skipped.server_name.clone(),
-                            provider_id: skipped.provider_id.clone(),
-                            error: skipped.error.clone(),
-                            kind: skipped.kind,
-                        },
-                    );
+                    skipped.announce(&event_sink, &session_id);
                     tool_state.set_skipped_server(skipped);
                 }
             }

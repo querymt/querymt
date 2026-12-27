@@ -1,5 +1,15 @@
 # Deviations archive
 
+## DEV-31: Notify idle sessions on ordinary native route loss
+
+- Ref: `session-tool-inventory / Revoke native tools promptly and privately`, tasks 3.5 and 6.4.
+- Planned: Notify affected clients on registration loss and disconnect within the 51,061-line kernel allowance.
+- Implemented: A shared generation-checked watcher removes revoked catalogs and emits `ToolsChanged` for cold setup, replacement and independent attachment. The allowance matches the measured 51,071 production lines (+10).
+- Why: An idle session sharing a released registration lost its tools silently. The regression test failed before and passed after the fix. Route identity and inventory mutation belong in the kernel.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. "RULING DEV-31: (Accept measured increase) Raise the kernel allowance from 51,061 to 51,071 production lines. The shared generation-checked watcher at `crates/agent-kernel/src/agent/core.rs:651` fulfills required revocation notifications across all three publication paths without dead or misplaced code."
+
 ## DEV-30: Use devShell equivalents for selected Linux CI
 - Ref: task 7.3; `.github/workflows/test-python-packages.yml:65`; `.github/workflows/test-gpui.yml:254`
 - Planned: Mirror the selected Linux CI jobs, including the Python Rust suite and dashboard browser smoke.

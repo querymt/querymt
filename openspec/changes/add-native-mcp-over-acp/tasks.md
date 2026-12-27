@@ -257,6 +257,16 @@ Tree `55c28038ed3916d74c295a48c1d9327bfd0901c4` excludes `openspec/changes`. The
 
 **Final validation:** `openspec validate add-native-mcp-over-acp --strict` and `git diff --check` passed. Final code tree `55c28038ed3916d74c295a48c1d9327bfd0901c4`; no production files changed in this round. The only selected CI failure, `cargo hakari generate --diff`, reproduced identically on the baseline. Verification was Linux-only; no archive or hosted upload/deployment was performed.
 
+### Whole-change review
+
+The review started from a clean checkout and covered every commit of this change since `08c3ac100`, from the specification to the integration checks. The pre-review tree matched Group 7: 6,168 suite passes, 34 skips and 7,753 instrumented agent passes. The baseline-equivalent Hakari diff remains recorded above. These full results apply to the pre-fix tree, not the review edits; no repeat of suites, CI or SCIP.
+
+Checked 34 completed tasks and matched all 52 scenario names to the Group 7 mapping and source tests (15/9/8/15/5). Reviewed v1 and separate provider method gates, Rust compatibility, mesh isolation, admission, attribution, interaction ownership, cancellation and revocation. Both catalog discovery helpers have production callers without dead-code exemptions. DEV-1 through DEV-30 are archived, including the DEV-8 and DEV-27 rulings and DEV-26 nextest outcome. Session-specific disables are absent here and remain with `turn-session-tools-off` per DEV-29.
+
+`registration_becomes_unavailable` failed on the missing idle-session hint before the fix. Cold setup, replacement and independent attachment now share generation-checked revocation. On review tree `9e9bf89c67fa5586852066ad760112ba84c11d6c` excluding change records, `cargo nextest run --locked -p querymt-agent-acp -p querymt-agent-kernel --lib --tests -E 'test(/registration_becomes_unavailable|shared_registration|native_mcp|mcp_resume_tests|skipped_servers|unusable_catalog|client_supplied_server|stock_clients_discover/)'` passed 91/91 selected tests. Both packages passed formatting and all-target Clippy with warnings denied. Strict change validation and whitespace checks passed. `scripts/check-agent-kernel.py` initially measured 51,071 production lines against 51,061. DEV-31 aligns the allowance with that measurement.
+
+- 3.5, 6.4 allowance (DEV-31): Raise the measured kernel production-line allowance from 51,061 to 51,071 for shared generation-checked native route revocation and idle-session inventory notifications. Preserve the public-item snapshot, test-support allowance and package boundaries.
+
 ### Round verification (through 2.1)
 
 Tree `3857c98647c35f1f471c95b865466e56dabc38b1` (excludes change records). Cargo commands ran from the worktree root under `nix develop -c` with scratch home/config and no session DBus.

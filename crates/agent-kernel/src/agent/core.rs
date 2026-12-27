@@ -648,24 +648,41 @@ impl McpToolState {
         true
     }
 
-    pub(crate) fn remove_independent_catalog(
+    pub(crate) fn watch_native_route(
+        self: &Arc<Self>,
+        route: Arc<crate::agent::native_mcp::NativeRoute>,
+        sink: &Arc<querymt_agent_services::event_sink::EventSink>,
+        session: &str,
+    ) {
+        let tools = Arc::downgrade(self);
+        let sink = Arc::downgrade(sink);
+        let session = session.to_owned();
+        tokio::spawn(async move {
+            route.lifetime.cancelled().await;
+            // Replacement and teardown also cancel the old route. Only a
+            // still-published generation needs removal and a change hint.
+            if let Some(tools) = tools.upgrade()
+                && tools.remove_native_catalog(|current| Arc::ptr_eq(current, &route))
+                && let Some(sink) = sink.upgrade()
+            {
+                sink.session_stream(&session)
+                    .emit(querymt_agent_core::events::AgentEventKind::ToolsChanged);
+            }
+        });
+    }
+
+    pub(crate) fn remove_native_catalog(
         &self,
-        attachment: uuid::Uuid,
-        owner: Option<&crate::agent::native_mcp::NativeMcpScope>,
+        matches: impl Fn(&Arc<crate::agent::native_mcp::NativeRoute>) -> bool,
     ) -> bool {
         let mut connections = self.connections.lock();
-        let index = connections.independent_order.iter().position(|name| {
-            connections
-                .native_catalogs
-                .get(name)
-                .is_some_and(|catalog| {
-                    catalog.route.attachment == Some(attachment)
-                        && owner.is_none_or(|owner| catalog.route.scope.same_connection(owner))
-                })
-        });
-        let Some(index) = index else { return false };
-        let name = connections.independent_order.remove(index);
-        connections.native_catalogs.remove(&name);
+        let catalogs = &mut connections.native_catalogs;
+        let Some(catalog) = catalogs.values().find(|catalog| matches(&catalog.route)) else {
+            return false;
+        };
+        let name = catalog.route.name.clone();
+        catalogs.remove(&name);
+        connections.independent_order.retain(|entry| entry != &name);
         true
     }
 

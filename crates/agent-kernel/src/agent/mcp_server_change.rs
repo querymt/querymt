@@ -246,6 +246,7 @@ pub(crate) async fn apply_server_change(
         remove.push(name);
     }
     skipped.extend(native_skips.iter().cloned());
+    let routes: Vec<_> = staged.iter().map(|catalog| catalog.route.clone()).collect();
     let mut relists: HashMap<String, usize> = HashMap::new();
     let outcome = loop {
         for server in &connected {
@@ -302,16 +303,13 @@ pub(crate) async fn apply_server_change(
         );
     }
     runtime.mcp_servers.set_client(requested_client);
+    for route in routes {
+        runtime
+            .mcp_tool_state
+            .watch_native_route(route, &config.event_sink, session_id);
+    }
     for entry in native_skips {
-        config.event_sink.emit_ephemeral(
-            session_id,
-            querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
-                server_name: entry.server_name,
-                provider_id: entry.provider_id,
-                error: entry.error,
-                kind: entry.kind,
-            },
-        );
+        entry.announce(&config.event_sink, session_id);
     }
     crate::agent::mcp::warn_unmatched_permissions(
         connect_ctx.permissions(),

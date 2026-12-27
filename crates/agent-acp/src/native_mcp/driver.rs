@@ -1441,6 +1441,7 @@ mod tests {
         let same_channel = wire.call_for("p8", None);
         let other_frame = read_frame(&mut wire.frames).await;
 
+        let mut events = rig.config.subscribe_events();
         rig.provider.call_next("retire", "shared_tool", json!({}));
         tokio::join!(rig.prompt(&a, "retire the provider"), async {
             let call = read_frame(&mut wire.frames).await;
@@ -1457,6 +1458,21 @@ mod tests {
                 .any(|name| name == "shared_tool"),
             "a release must revoke the second actor's live catalog without a refresh"
         );
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event.session_id() == b
+                    && matches!(
+                        event.kind(),
+                        querymt_agent_core::events::AgentEventKind::ToolsChanged
+                    )
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("registration loss must notify the idle session");
         let cancel = read_frame(&mut wire.frames).await;
         assert_eq!(cancel["method"], "$/cancel_request");
         assert_eq!(cancel["params"]["requestId"], sibling_frame["id"]);
