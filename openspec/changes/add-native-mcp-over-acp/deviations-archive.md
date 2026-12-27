@@ -1,5 +1,14 @@
 # Deviations archive
 
+## DEV-30: Use devShell equivalents for selected Linux CI
+- Ref: task 7.3; `.github/workflows/test-python-packages.yml:65`; `.github/workflows/test-gpui.yml:254`
+- Planned: Mirror the selected Linux CI jobs, including the Python Rust suite and dashboard browser smoke.
+- Implemented: Used nextest for the Python Rust tests, Nix maturin with a scratch CPython 3.11 virtualenv, and Nix headless Chromium on a free loopback port for the dashboard. The matching-encoding probe satisfied the workflow's 304 assertion; the probe without gzip was diagnostic only.
+- Why: Honor test isolation, the nextest-only suite requirement, and the prohibition on global installs and fixed live ports. No product, workflow or test assertion changed.
+- Decision: reviewer
+- Status: accepted
+- Decided by: reviewer
+
 ## DEV-29: Combine stock ownership scenarios and stage the remaining checks
 - Ref: tasks 4.1 and 6.1-6.4; verification convention
 - Planned: Verify each scenario with production-path red/green evidence per behavior task.
