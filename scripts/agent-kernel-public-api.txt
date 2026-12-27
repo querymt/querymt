@@ -720,9 +720,11 @@ agent/native_mcp.rs: field struct NativeMcpOperation::progress
 agent/native_mcp.rs: field struct NativeMcpProgress::message
 agent/native_mcp.rs: field struct NativeMcpProgress::progress
 agent/native_mcp.rs: field struct NativeMcpProgress::total
+agent/native_mcp.rs: fn impl NativeMcpScope::begin_setup
 agent/native_mcp.rs: fn impl NativeMcpScope::is_live
 agent/native_mcp.rs: fn impl NativeMcpScope::new
 agent/native_mcp.rs: fn impl NativeMcpScope::request
+agent/native_mcp.rs: fn impl NativeMcpSetup::commit
 agent/native_mcp.rs: fn no_native_mcp_route
 agent/native_mcp.rs: fn trait NativeMcpPort::admit_registrations
 agent/native_mcp.rs: fn trait NativeMcpPort::check_registrations
@@ -733,6 +735,7 @@ agent/native_mcp.rs: struct NativeMcpBindingFailure
 agent/native_mcp.rs: struct NativeMcpOperation
 agent/native_mcp.rs: struct NativeMcpProgress
 agent/native_mcp.rs: struct NativeMcpScope
+agent/native_mcp.rs: struct NativeMcpSetup
 agent/native_mcp.rs: trait NativeMcpPort
 agent/objective.rs: enum CompletionDisposition
 agent/objective.rs: enum ObjectiveSource

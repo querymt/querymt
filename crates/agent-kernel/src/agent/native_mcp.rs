@@ -5,6 +5,7 @@ use querymt_agent_core::protocol::{
 };
 use serde_json::{Map, Value};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio_util::sync::CancellationToken;
 
 #[async_trait::async_trait]
@@ -43,6 +44,29 @@ pub struct NativeMcpScope {
     port: Arc<dyn NativeMcpPort>,
     lifetime: CancellationToken,
     incarnation: Arc<()>,
+    committed: Option<Arc<AtomicBool>>,
+}
+
+/// The edge commits this guard when it queues a successful setup response.
+/// Dropping it earlier invalidates only the routes created by that setup.
+#[must_use]
+pub struct NativeMcpSetup {
+    committed: Arc<AtomicBool>,
+    lifetime: CancellationToken,
+}
+
+impl NativeMcpSetup {
+    pub fn commit(self) {
+        self.committed.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for NativeMcpSetup {
+    fn drop(&mut self) {
+        if !self.committed.load(Ordering::Acquire) {
+            self.lifetime.cancel();
+        }
+    }
 }
 
 impl NativeMcpScope {
@@ -51,11 +75,36 @@ impl NativeMcpScope {
             port,
             lifetime,
             incarnation: Arc::new(()),
+            committed: None,
         }
+    }
+
+    pub fn begin_setup(&self) -> (Self, NativeMcpSetup) {
+        let lifetime = self.lifetime.child_token();
+        let committed = Arc::new(AtomicBool::new(false));
+        (
+            Self {
+                lifetime: lifetime.clone(),
+                committed: Some(committed.clone()),
+                ..self.clone()
+            },
+            NativeMcpSetup {
+                committed,
+                lifetime,
+            },
+        )
     }
 
     pub fn is_live(&self) -> bool {
         !self.lifetime.is_cancelled()
+    }
+
+    fn is_active(&self) -> bool {
+        self.is_live()
+            && self
+                .committed
+                .as_ref()
+                .is_none_or(|flag| flag.load(Ordering::Acquire))
     }
 
     pub(crate) fn same_connection(&self, other: &Self) -> bool {
@@ -136,6 +185,12 @@ pub(crate) struct NativeRoute {
     pub(crate) id: McpServerAcpId,
     pub(crate) lifetime: CancellationToken,
     pub(crate) refresh: tokio::sync::Mutex<()>,
+}
+
+impl NativeRoute {
+    pub(crate) fn is_active(&self) -> bool {
+        self.scope.is_active() && !self.lifetime.is_cancelled()
+    }
 }
 
 pub(crate) struct NativeCatalog {

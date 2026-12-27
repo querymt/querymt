@@ -371,7 +371,22 @@ pub async fn dispatch_rpc_message_scoped<S: SendAgent>(
         native_mcp,
     )
     .await;
+    queue_rpc_output(agent.as_ref(), &tx, output, |permit, json| {
+        permit.send(json);
+        true
+    })
+    .await;
+}
 
+/// The transport may commit scoped state atomically with enqueueing the response.
+#[doc(hidden)]
+pub async fn queue_rpc_output<S: SendAgent>(
+    agent: &S,
+    tx: &mpsc::Sender<String>,
+    output: RpcDispatchOutput,
+    commit: impl FnOnce(mpsc::Permit<'_, String>, String) -> bool,
+) {
+    let mut commit = Some(commit);
     let response_precedes_notifications = output.response_precedes_notifications();
     let RpcDispatchOutput {
         notifications,
@@ -385,15 +400,11 @@ pub async fn dispatch_rpc_message_scoped<S: SendAgent>(
     // replay has to be delivered first. Other methods keep the original
     // respond-then-notify ordering so the client can bind the session before
     // catalog updates arrive.
-    if response_precedes_notifications && let Some(response) = response.take() {
-        match serde_json::to_string(&response) {
-            Ok(json) => {
-                if tx.send(json).await.is_err() {
-                    return;
-                }
-            }
-            Err(err) => log::warn!("Failed to serialize JSON-RPC response: {}", err),
-        }
+    if response_precedes_notifications
+        && let Some(response) = response.take()
+        && !queue_rpc_response(tx, response, commit.take().unwrap()).await
+    {
+        return;
     }
 
     for notification in notifications {
@@ -409,13 +420,10 @@ pub async fn dispatch_rpc_message_scoped<S: SendAgent>(
         }
     }
 
-    if let Some(response) = response {
-        match serde_json::to_string(&response) {
-            Ok(json) => {
-                let _ = tx.send(json).await;
-            }
-            Err(err) => log::warn!("Failed to serialize JSON-RPC response: {}", err),
-        }
+    if let Some(response) = response
+        && !queue_rpc_response(tx, response, commit.take().unwrap()).await
+    {
+        return;
     }
 
     // The response is queued: the held live events follow it.
@@ -424,6 +432,24 @@ pub async fn dispatch_rpc_message_scoped<S: SendAgent>(
             Some(local) => hold.release_with(cut, local.config.event_sink.fanout()),
             None => hold.release(cut.unwrap_or_default(), None),
         }
+    }
+}
+
+async fn queue_rpc_response(
+    tx: &mpsc::Sender<String>,
+    response: RpcResponse,
+    commit: impl FnOnce(mpsc::Permit<'_, String>, String) -> bool,
+) -> bool {
+    let json = match serde_json::to_string(&response) {
+        Ok(json) => json,
+        Err(err) => {
+            log::warn!("Failed to serialize JSON-RPC response: {}", err);
+            return false;
+        }
+    };
+    match tx.reserve().await {
+        Ok(permit) => commit(permit, json),
+        Err(_) => false,
     }
 }
 

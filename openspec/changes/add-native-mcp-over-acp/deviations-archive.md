@@ -1,5 +1,35 @@
 # Deviations archive
 
+## DEV-23: Stage JSON duplex verification
+- Ref: task 5.2; design decisions 1 and 5
+- Planned: Verify both JSON drivers through close, drop, stalled writers and concurrent permission traffic, including withdrawal before physical write and reserved control delivery.
+- Implemented: Shared dispatch commits after response enqueue and releases replay holds after admission. Both drivers reuse reply correlation and ID allocation, reserve cancellation capacity and exercise explicit close during discovery. WebSocket pre-write withdrawal, control priority, saturation, implicit drop and concurrent permission coverage remain outstanding.
+- Why: Staged at the context budget without changing completion gates.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter
+- RULING DEV-23: (Accept staged verification) Both JSON fixtures exercise pending discovery during explicit close, but reserved cancellation capacity does not establish writer priority or pre-write withdrawal. Keep 5.2 unchecked and both capabilities unadvertised until all outstanding implementation and verification requirements pass.
+
+## DEV-22: Add a scoped setup guard to the kernel boundary
+- Ref: task 5.1; design decision 1
+- Planned: Roll back provisional native routes unless the connection queues a successful setup response.
+- Implemented: Add `NativeMcpSetup`, `NativeMcpScope::begin_setup` and `NativeMcpSetup::commit` to the boundary snapshot; raise the production allowance from 50,753 to 50,808 lines. Existing scoped callers retain their immediate-activation behavior. Use serial libtest in place of nextest, which is not installed in the devShell.
+- Why: The edge must confirm response ordering, while the kernel must keep uncommitted routes out of tool selection. The additive guard avoids changing existing dispatch and peer snapshot contracts.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter
+- RULING DEV-22: (Accept) The additive setup guard enforces provisional-route rollback and response ordering without changing baseline public contracts. Accept the measured kernel allowance increase from 50,753 to 50,808 and serial libtest substitution for the same focused tests, preserving all completion gates.
+
+## DEV-21: Stage stdio setup verification before the duplex group
+- Ref: task 5.1; design decision 1, setup response commitment
+- Planned: Verify actual duplex setup, held live delivery and rollback of provisional routes on setup failure.
+- Implemented: SDK duplex tests now verify held live delivery after the response, replay before it and rollback after replay overflow. The setup guard prevents provisional tool selection. Both capabilities remain unadvertised.
+- Why: Staged verification stopped at the context budget; the follow-up completed the missing checks.
+- Decision: arbiter
+- Status: resolved
+- Decided by: arbiter
+- RULING DEV-21: (Accept staged verification) Keep 5.1 unchecked and both capabilities unadvertised until held-live delivery is verified on the duplex fixture and provisional-route rollback is implemented and verified on setup failure. The writer orders attribution correctly but does not roll back kernel routes; staging preserves design decision 1 without weakening any test or completion gate.
+
 ## DEV-20: Verify preserved behavior with temporary faults
 - Ref: tasks 4.6 and 4.7, verification convention
 - Planned: Demonstrate a failing production-path THEN before passing each behavior fixture.

@@ -597,7 +597,7 @@ impl McpToolState {
     pub(crate) fn native_catalog_tools(&self, name: &str) -> Option<Vec<querymt::chat::Tool>> {
         let connections = self.connections.lock();
         let catalog = connections.native_catalogs.get(name)?;
-        (!catalog.route.lifetime.is_cancelled()).then(|| {
+        catalog.route.is_active().then(|| {
             catalog
                 .tools
                 .iter()
@@ -616,7 +616,7 @@ impl McpToolState {
             .native_catalogs
             .get(name)
             .is_some_and(|catalog| {
-                !catalog.route.lifetime.is_cancelled() && catalog.route.scope.same_connection(scope)
+                catalog.route.is_active() && catalog.route.scope.same_connection(scope)
             })
     }
 
@@ -641,7 +641,7 @@ impl McpToolState {
             .lock()
             .native_catalogs
             .values()
-            .filter(|catalog| !catalog.is_fresh() && !catalog.route.lifetime.is_cancelled())
+            .filter(|catalog| !catalog.is_fresh() && catalog.route.is_active())
             .map(|catalog| catalog.route.clone())
             .collect();
         let mut changed = false;
@@ -709,7 +709,7 @@ impl McpToolState {
             connections
                 .native_catalogs
                 .iter()
-                .filter(|(_, catalog)| !catalog.route.lifetime.is_cancelled())
+                .filter(|(_, catalog)| catalog.route.is_active())
                 .map(|(name, catalog)| {
                     OrderedMcpServer::Native(name.clone(), catalog.tools.clone())
                 }),
@@ -722,7 +722,7 @@ impl McpToolState {
         &self,
         tool: &Arc<crate::agent::native_mcp::NativeTool>,
     ) -> bool {
-        !tool.route.lifetime.is_cancelled()
+        tool.route.is_active()
             && self
                 .connections
                 .lock()

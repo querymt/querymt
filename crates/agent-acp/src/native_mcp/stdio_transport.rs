@@ -3,15 +3,17 @@
 use super::driver::{NativeMcpLink, decode_sdk_reply};
 use agent_client_protocol::{
     Channel, Client, JsonRpcMessage, RawJsonRpcError, RawJsonRpcId, RawJsonRpcMessage,
-    RawJsonRpcResponse, TransportFrame, v1::ConnectionTo,
+    RawJsonRpcParams, RawJsonRpcRequest, RawJsonRpcResponse, TransportFrame, v1::ConnectionTo,
 };
 use futures_util::{Stream, StreamExt};
 use querymt_agent_kernel::acp::protocol::MessageMcpRequest;
-use querymt_agent_kernel::agent::native_mcp::NativeMcpFailure;
+use querymt_agent_kernel::agent::local_session::WeakLocalSession;
+use querymt_agent_kernel::agent::native_mcp::{NativeMcpFailure, NativeMcpSetup};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, hash_map::Entry};
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -37,19 +39,72 @@ struct Dispatches(Arc<Mutex<HashMap<RawJsonRpcId, Dispatch>>>);
 // as requests whose responder is retained by a deferred handler.
 #[derive(Default)]
 struct InboundRequests {
-    pending: Mutex<HashMap<RawJsonRpcId, Instant>>,
+    pending: Mutex<HashMap<RawJsonRpcId, (Instant, Option<SetupResponse>)>>,
     changed: Notify,
 }
 
+enum SetupResponse {
+    Initialize,
+    Declare {
+        session: Option<String>,
+        servers: Vec<String>,
+        actor: Option<Box<WeakLocalSession>>,
+        provisional: Option<NativeMcpSetup>,
+    },
+    Remove(String),
+}
+
+impl SetupResponse {
+    fn for_request(request: &RawJsonRpcRequest) -> Option<Self> {
+        if request.method.as_ref() == "initialize" {
+            return Some(Self::Initialize);
+        }
+        let Some(RawJsonRpcParams::Object(params)) = &request.params else {
+            return None;
+        };
+        let session = params.get("sessionId").and_then(Value::as_str);
+        match request.method.as_ref() {
+            "session/close" | "session/delete" => Some(Self::Remove(session?.into())),
+            "session/new" | "session/load" | "session/resume" => {
+                // The typed handler validates the request. Only retain bounded
+                // native declarations, never the setup payload or peer config.
+                let servers = params
+                    .get("mcpServers")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|server| server["type"] == "acp")
+                    .filter_map(|server| server["serverId"].as_str())
+                    .filter(|id| id.len() <= 1024)
+                    .take(128)
+                    .map(str::to_owned)
+                    .collect();
+                Some(Self::Declare {
+                    session: session
+                        .filter(|id| request.method.as_ref() != "session/new" && id.len() <= 1024)
+                        .map(str::to_owned),
+                    servers,
+                    actor: None,
+                    provisional: None,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 impl InboundRequests {
-    fn admit(&self, id: &RawJsonRpcId) -> io::Result<()> {
+    fn admit(&self, request: &RawJsonRpcRequest) -> io::Result<()> {
         let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
         if pending.len() >= INCOMING_QUEUE {
             return Err(io::Error::other("ACP inbound request limit exceeded"));
         }
-        match pending.entry(id.clone()) {
+        match pending.entry(request.id.clone()) {
             Entry::Occupied(_) => return Err(io::Error::other("ACP inbound request ID is active")),
-            Entry::Vacant(slot) => slot.insert(Instant::now() + RESPONSE_TIMEOUT),
+            Entry::Vacant(slot) => slot.insert((
+                Instant::now() + RESPONSE_TIMEOUT,
+                SetupResponse::for_request(request),
+            )),
         };
         self.changed.notify_one();
         Ok(())
@@ -63,6 +118,15 @@ impl InboundRequests {
         self.changed.notify_one();
     }
 
+    fn setup_response(&self, id: &RawJsonRpcId) -> Option<SetupResponse> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get_mut(id)?
+            .1
+            .take()
+    }
+
     async fn expire(&self) -> io::Result<()> {
         loop {
             let oldest = self
@@ -70,8 +134,8 @@ impl InboundRequests {
                 .lock()
                 .unwrap_or_else(|err| err.into_inner())
                 .values()
-                .min()
-                .copied();
+                .map(|(deadline, _)| *deadline)
+                .min();
             if let Some(deadline) = oldest {
                 if Instant::now() >= deadline {
                     return Err(io::Error::new(
@@ -109,6 +173,8 @@ pub struct NativeStdioTransport {
     channel: Channel,
     dispatches: Dispatches,
     lifetime: CancellationToken,
+    initialized: Arc<AtomicBool>,
+    inbound: Arc<InboundRequests>,
 }
 
 /// Cloneable handle for binding the SDK's allocator and pending response table
@@ -117,21 +183,45 @@ pub struct NativeStdioTransport {
 pub struct NativeStdioLink {
     dispatches: Dispatches,
     lifetime: CancellationToken,
+    initialized: Arc<AtomicBool>,
+    inbound: Arc<InboundRequests>,
+}
+
+#[tokio::test]
+async fn sdk_output_close_drains_without_input_eof() {
+    let lifetime = CancellationToken::new();
+    let (transport, sdk, _link) = NativeStdioTransport::new(lifetime.clone());
+    let (reader, _peer) = tokio::io::duplex(128);
+    drop(sdk);
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        transport.run(reader, tokio::io::sink()),
+    )
+    .await
+    .expect("writer must finish when SDK output closes")
+    .unwrap();
+    assert!(lifetime.is_cancelled());
 }
 
 impl NativeStdioTransport {
     pub fn new(lifetime: CancellationToken) -> (Self, Channel, NativeStdioLink) {
         let (sdk, channel) = Channel::duplex();
         let dispatches = Dispatches::default();
+        let initialized = Arc::new(AtomicBool::new(false));
+        let inbound = Arc::new(InboundRequests::default());
         let link = NativeStdioLink {
             dispatches: dispatches.clone(),
             lifetime: lifetime.clone(),
+            initialized: initialized.clone(),
+            inbound: inbound.clone(),
         };
         (
             Self {
                 channel,
                 dispatches,
                 lifetime,
+                initialized,
+                inbound,
             },
             sdk,
             link,
@@ -147,10 +237,15 @@ impl NativeStdioTransport {
             channel,
             dispatches,
             lifetime,
+            initialized,
+            inbound,
         } = self;
         let _revoke = lifetime.clone().drop_guard();
         let (rx, tx) = channel.into_parts();
-        let inbound = InboundRequests::default();
+        let (data_tx, data_rx) = mpsc::channel::<WriteFrame>(DATA_QUEUE);
+        let (control_tx, control_rx) = mpsc::channel(CONTROL_QUEUE);
+        // Only SDK capture owns the data lane; reverse replies must not prevent drain.
+        let replies = data_tx.downgrade();
         let deliver = |frame| {
             let limit = INCOMING_QUEUE
                 + if is_control(&frame) {
@@ -162,25 +257,102 @@ impl NativeStdioTransport {
                 return Err(io::Error::other("ACP input backlog exceeded"));
             }
             if let TransportFrame::Single(RawJsonRpcMessage::Request(request)) = &frame {
-                inbound.admit(&request.id)?;
+                inbound.admit(request)?;
+                if request.method.as_ref() == super::MESSAGE_METHOD {
+                    // The SDK handles this method in the other direction only.
+                    let id = request.id.clone();
+                    let reply = RawJsonRpcResponse::new(
+                        id.clone(),
+                        Err(Box::new(RawJsonRpcError::new(
+                            -32600,
+                            "MCP-over-ACP requests must originate from the agent",
+                        ))),
+                    );
+                    return replies
+                        .upgrade()
+                        .ok_or(io::ErrorKind::BrokenPipe)?
+                        .try_send(WriteFrame {
+                            bytes: serialize_frame(TransportFrame::Single(reply.into()))?,
+                            native: None,
+                            response_id: Some(id),
+                        })
+                        .map_err(|_| io::Error::other("ACP output backlog exceeded"));
+                }
             }
             tx.unbounded_send(frame)
                 .map_err(|_| io::ErrorKind::BrokenPipe.into())
         };
-        let (data_tx, data_rx) = mpsc::channel(DATA_QUEUE);
-        let (control_tx, control_rx) = mpsc::channel(CONTROL_QUEUE);
         tokio::select! {
             biased;
             _ = lifetime.cancelled() => Ok(()),
             result = read_frames(reader, &dispatches, &deliver) => { lifetime.cancel(); result },
             result = inbound.expire() => { lifetime.cancel(); result },
             result = write_frames(writer, data_rx, control_rx, &inbound, &deliver) => { lifetime.cancel(); result },
-            result = capture_frames(rx, &dispatches, data_tx, control_tx) => { lifetime.cancel(); result },
+            result = capture_frames(rx, &dispatches, data_tx, control_tx, &inbound, &initialized) => { lifetime.cancel(); result },
         }
     }
 }
 
 impl NativeStdioLink {
+    pub(crate) fn is_initialized(&self) -> bool {
+        self.initialized.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn respond_setup<T>(
+        &self,
+        agent: &querymt_agent_kernel::agent::AgentRuntime,
+        session: Option<&str>,
+        responder: agent_client_protocol::v1::Responder<T>,
+        result: Result<T, agent_client_protocol::Error>,
+        mut provisional: Option<NativeMcpSetup>,
+    ) -> Result<(), agent_client_protocol::Error>
+    where
+        T: agent_client_protocol::JsonRpcResponse,
+    {
+        let responder = responder.into_raw();
+        if let Some(session) = session.filter(|_| result.is_ok()) {
+            let needs_actor = {
+                let pending = self
+                    .inbound
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner());
+                matches!(pending.get(responder.id()), Some((_, Some(SetupResponse::Declare { servers, .. }))) if !servers.is_empty())
+            };
+            if needs_actor {
+                let actor = agent
+                    .local_session_ref(session)
+                    .await
+                    .ok()
+                    .and_then(|endpoint| endpoint.local().map(|local| local.downgrade()));
+                let mut pending = self
+                    .inbound
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner());
+                if let Some((
+                    _,
+                    Some(SetupResponse::Declare {
+                        actor: staged,
+                        provisional: setup,
+                        ..
+                    }),
+                )) = pending.get_mut(responder.id())
+                {
+                    *staged = actor.map(Box::new);
+                    *setup = provisional.take();
+                }
+            }
+        }
+        drop(provisional);
+        let id = responder.id().clone();
+        let sent = responder.respond_with_result(result);
+        if sent.is_err() {
+            self.inbound.setup_response(&id);
+        }
+        sent
+    }
+
     pub fn bind(self, sdk: ConnectionTo<Client>) -> impl NativeMcpLink {
         StdioLink {
             sdk,
@@ -344,8 +516,11 @@ async fn capture_frames(
     dispatches: &Dispatches,
     data: mpsc::Sender<WriteFrame>,
     control: mpsc::Sender<WriteFrame>,
+    inbound: &InboundRequests,
+    initialized: &AtomicBool,
 ) -> io::Result<()> {
-    while let Some(frame) = rx.next().await {
+    let mut declarations = HashMap::<String, (Box<WeakLocalSession>, Vec<String>)>::new();
+    while let Some(mut frame) = rx.next().await {
         let lane = if is_hop_cancel(&frame) {
             &control
         } else {
@@ -354,10 +529,24 @@ async fn capture_frames(
         let permit = lane
             .try_reserve()
             .map_err(|_| io::Error::other("ACP output backlog exceeded"))?;
-        let native = match &frame {
+        let native = match &mut frame {
             TransportFrame::Single(RawJsonRpcMessage::Request(request))
                 if request.method.as_ref() == super::MESSAGE_METHOD =>
             {
+                if let Some(RawJsonRpcParams::Object(params)) = &mut request.params {
+                    let allowed = params
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .and_then(|session| declarations.get(session))
+                        .zip(params.get("serverId").and_then(Value::as_str))
+                        .is_some_and(|((actor, servers), server)| {
+                            live_actor(actor) && servers.iter().any(|id| id == server)
+                        });
+                    if !allowed {
+                        params.remove("sessionId");
+                        params.remove("toolCallId");
+                    }
+                }
                 let dispatch = dispatches
                     .0
                     .lock()
@@ -373,16 +562,83 @@ async fn capture_frames(
             TransportFrame::Single(RawJsonRpcMessage::Response(reply)) => Some(reply.id().clone()),
             _ => None,
         };
+        let setup = match &frame {
+            TransportFrame::Single(RawJsonRpcMessage::Response(RawJsonRpcResponse::Result {
+                id,
+                result,
+            })) => inbound.setup_response(id).map(|setup| match setup {
+                SetupResponse::Declare {
+                    session: None,
+                    servers,
+                    actor,
+                    provisional,
+                } => SetupResponse::Declare {
+                    session: result
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    servers,
+                    actor,
+                    provisional,
+                },
+                setup => setup,
+            }),
+            _ => None,
+        };
+        if let Some(SetupResponse::Declare {
+            session: Some(session),
+            servers,
+            actor: Some(actor),
+            ..
+        }) = &setup
+            && !servers.is_empty()
+            && live_actor(actor)
+        {
+            declarations.retain(|_, (actor, _)| live_actor(actor));
+            if declarations.len() >= 256 && !declarations.contains_key(session) {
+                return Err(io::Error::other("ACP session declaration limit exceeded"));
+            }
+        }
         permit.send(WriteFrame {
             bytes: serialize_frame(frame)?,
             native,
             response_id,
         });
+        // Both successful setup responses and native calls use this FIFO.
+        // No attributed request can overtake the response that enables it.
+        match setup {
+            Some(SetupResponse::Initialize) => initialized.store(true, Ordering::Release),
+            Some(SetupResponse::Declare {
+                session: Some(session),
+                servers,
+                actor: Some(actor),
+                provisional,
+            }) if !servers.is_empty() && live_actor(&actor) => {
+                declarations.insert(session, (actor, servers));
+                if let Some(provisional) = provisional {
+                    provisional.commit();
+                }
+            }
+            Some(
+                SetupResponse::Declare {
+                    session: Some(session),
+                    ..
+                }
+                | SetupResponse::Remove(session),
+            ) => {
+                declarations.remove(&session);
+            }
+            _ => {}
+        }
         tokio::task::consume_budget().await;
     }
     // Dropping the lane senders lets the writer drain accepted frames.
     drop((data, control));
     std::future::pending().await
+}
+
+fn live_actor(actor: &WeakLocalSession) -> bool {
+    actor.upgrade().is_some_and(|actor| actor.is_alive())
 }
 
 fn serialize_frame(frame: TransportFrame) -> io::Result<Vec<u8>> {

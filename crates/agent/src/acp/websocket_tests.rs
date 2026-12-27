@@ -3717,6 +3717,129 @@ async fn load_embedded_session(
 }
 
 #[tokio::test]
+async fn disconnect_interrupts_pending_work_on_embedded_json() {
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+    use serde_json::json;
+
+    let rig = Rig::new(&[]).await;
+    let (mut connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None).await;
+    connection
+        .receive_json(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": 1}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    let initialized = embedded_messages_until(&mut rx, |m| m["id"] == 1).await;
+    assert!(initialized.last().unwrap()["result"].is_object());
+
+    connection
+        .receive_json(
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+            "params": {"cwd": rig.dir(), "mcpServers": [
+                {"type": "acp", "name": "project", "serverId": "p7"}
+            ]}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    let frames =
+        embedded_messages_until(&mut rx, |m| m["method"] == "mcp/message" || m["id"] == 2).await;
+    let discover = frames.last().unwrap();
+    assert_eq!(
+        discover["params"]["method"], "server/discover",
+        "{discover}"
+    );
+    assert!(discover["params"].get("sessionId").is_none());
+    connection.close().await;
+    drop(connection);
+    let tail = timeout(Duration::from_secs(5), async {
+        let mut tail = Vec::new();
+        while let Some(frame) = rx.recv().await {
+            tail.push(serde_json::from_str::<serde_json::Value>(&frame).unwrap());
+        }
+        tail
+    })
+    .await
+    .expect("disconnect stops dispatch and releases the output producer");
+    assert!(!tail.iter().any(|frame| frame["method"] == "mcp/message"));
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_pending_work_on_websocket() {
+    use futures_util::{SinkExt, StreamExt};
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, has};
+    use serde_json::{Value, json};
+    use std::net::SocketAddr;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    use tokio_util::task::AbortOnDropHandle;
+
+    let rig = Rig::new(&[]).await;
+    let session = rig.new_session(vec![]).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+    let app = router(rig.handle.clone());
+    let _server = AbortOnDropHandle::new(tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    }));
+    let (mut socket, _) = timeout(Duration::from_secs(5), connect_async(&url))
+        .await
+        .unwrap()
+        .unwrap();
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": 1}});
+    socket
+        .send(Message::Text(init.to_string().into()))
+        .await
+        .unwrap();
+    let initialized: Value = timeout(Duration::from_secs(5), async {
+        let msg = socket.next().await.unwrap().unwrap();
+        serde_json::from_str(msg.to_text().unwrap()).unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(initialized["result"].is_object(), "{initialized}");
+    let resume = json!({"jsonrpc": "2.0", "id": 2, "method": "session/resume",
+    "params": {"sessionId": session, "cwd": rig.dir(), "mcpServers": [
+        {"type": "acp", "name": "project", "serverId": "p7"}
+    ]}});
+    socket
+        .send(Message::Text(resume.to_string().into()))
+        .await
+        .unwrap();
+    let discover: Value = timeout(Duration::from_secs(5), async {
+        loop {
+            let msg = socket.next().await.unwrap().unwrap();
+            let frame: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if frame["method"] == "mcp/message" || frame["id"] == 2 {
+                return frame;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        discover["params"]["method"], "server/discover",
+        "{discover}"
+    );
+    assert!(discover["params"].get("sessionId").is_none());
+    socket.close(None).await.unwrap();
+    drop(socket);
+    let tools = timeout(Duration::from_secs(5), rig.offered(&session))
+        .await
+        .expect("disconnect releases the resume mutation permit");
+    assert!(!has(&tools, "native_probe"));
+}
+
+#[tokio::test]
 async fn embedded_connections_restore_surviving_bridge_after_close() {
     let fixture = crate::test_utils::TestAgent::new().await;
     let session_id = fixture

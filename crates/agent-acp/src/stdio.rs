@@ -21,13 +21,15 @@
 //!                                        └───────────────────────────┘
 //! ```
 
+use crate::native_mcp::driver::NativeMcpDriver;
+use crate::native_mcp::stdio_transport::NativeStdioTransport;
 use crate::shared::{
     AcpLiveEventTranslator, QMT_NOTIFICATION_DELEGATION_UPDATE, QMT_NOTIFICATION_INPUT_STATE,
     convert_elicitation_response, create_elicitation_request, input_state_from_event,
 };
 use crate::shutdown;
+use agent_client_protocol as acp;
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{self as acp, ByteStreams};
 use querymt_agent_kernel::acp::client_bridge::{
     ClientBridgeMessage, ClientBridgeSender, NotificationForwardingState,
 };
@@ -38,12 +40,13 @@ use querymt_agent_kernel::acp::protocol::{
     ResumeSessionRequest, SessionId, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionModeRequest, SetSessionModelRequest,
 };
+use querymt_agent_kernel::agent::native_mcp::NativeMcpScope;
 use querymt_agent_kernel::send_agent::SendAgent;
 use querymt_agent_services::event_fanout::EventFanout;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::mpsc;
-use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -278,15 +281,11 @@ pub async fn replay_loaded_session_with_cut(
 
 async fn prepare_session_load(
     agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
-    req: LoadSessionRequest,
+    session_id: &str,
+    mut response: LoadSessionResponse,
     capabilities: &crate::shared::AcpSessionUpdateCapabilities,
     preferences: &crate::shared::AcpSessionLoadPreferences,
 ) -> Result<AcpSessionLoadOutcome, acp::Error> {
-    let session_id = req.session_id.to_string();
-    let mut response = agent
-        .load_session(req)
-        .instrument(info_span!("agent.session_load", session.id = %session_id))
-        .await?;
     // The snapshot carries the session's cursors only for a client that
     // advertised them.
     crate::shared::scope_load_cursor_updates(response.meta.as_mut(), *capabilities);
@@ -296,7 +295,7 @@ async fn prepare_session_load(
     // reads that only exist to produce historical notifications.
     let (notifications, event_count, cut) = if preferences.replays_history() {
         let (notifications, event_count, cut) =
-            replay_loaded_session_with_cut(agent.as_ref(), &session_id, capabilities).await?;
+            replay_loaded_session_with_cut(agent.as_ref(), session_id, capabilities).await?;
         (notifications, event_count, Some(cut))
     } else {
         (
@@ -325,12 +324,18 @@ pub async fn load_session_with_replay(
     req: LoadSessionRequest,
 ) -> Result<AcpSessionLoadOutcome, acp::Error> {
     let span = session_load_span(&req);
-    prepare_session_load(
-        agent,
-        req,
-        &crate::shared::AcpSessionUpdateCapabilities::default(),
-        &crate::shared::AcpSessionLoadPreferences::default(),
-    )
+    async {
+        let session_id = req.session_id.to_string();
+        let response = agent.load_session(req).await?;
+        prepare_session_load(
+            agent,
+            &session_id,
+            response,
+            &crate::shared::AcpSessionUpdateCapabilities::default(),
+            &crate::shared::AcpSessionLoadPreferences::default(),
+        )
+        .await
+    }
     .instrument(span)
     .await
 }
@@ -348,13 +353,23 @@ async fn advertise_available_commands(
     }
 }
 
+#[cfg(test)]
+type ReplayBarrier = Arc<dyn Fn(&str, &crate::delivery::ConnectionDelivery) + Send + Sync>;
+
+struct StdioLoadContext<'a> {
+    delivery: &'a Arc<crate::delivery::ConnectionDelivery>,
+    translator: &'a Arc<Mutex<AcpLiveEventTranslator>>,
+    session_load: &'a Mutex<crate::shared::AcpSessionLoadPreferences>,
+    #[cfg(test)]
+    replay_barrier: Option<&'a ReplayBarrier>,
+}
+
 async fn load_session_and_enqueue_replay(
     agent: &Arc<querymt_agent_kernel::agent::AgentRuntime>,
     bridge_sender: &ClientBridgeSender,
     req: LoadSessionRequest,
-    translator: &std::sync::Arc<std::sync::Mutex<crate::shared::AcpLiveEventTranslator>>,
-    session_load: &std::sync::Arc<std::sync::Mutex<crate::shared::AcpSessionLoadPreferences>>,
-    delivery: &Arc<crate::delivery::ConnectionDelivery>,
+    context: StdioLoadContext<'_>,
+    scope: Option<&NativeMcpScope>,
 ) -> Result<
     (
         LoadSessionResponse,
@@ -363,6 +378,13 @@ async fn load_session_and_enqueue_replay(
     ),
     acp::Error,
 > {
+    let StdioLoadContext {
+        delivery,
+        translator,
+        session_load,
+        #[cfg(test)]
+        replay_barrier,
+    } = context;
     let span = session_load_span(&req);
     async {
         let capabilities = {
@@ -377,11 +399,24 @@ async fn load_session_and_enqueue_replay(
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
         };
         let session_id = req.session_id.to_string();
-        // Live events of the session wait from here until the response is
-        // out: none is delivered before it, none is lost between the read
-        // and the answer. The caller releases the hold after responding.
-        let hold = delivery.begin_load(&session_id);
-        let outcome = prepare_session_load(agent, req, &capabilities, &preferences).await?;
+        // Hold a running session's updates across its load cut. A cold native
+        // setup can wait on discovery before it has an actor or replay to hold.
+        let cold_native = scope.is_some()
+            && req.mcp_servers.iter().any(|server| {
+                matches!(
+                    server,
+                    querymt_agent_kernel::acp::protocol::McpServer::Acp(_)
+                )
+            })
+            && !agent.session_has_actor(&session_id).await;
+        let hold = (!cold_native).then(|| delivery.begin_load(&session_id));
+        let response = agent
+            .load_session_scoped(req, scope)
+            .instrument(info_span!("agent.session_load", session.id = %session_id))
+            .await?;
+        let hold = hold.unwrap_or_else(|| delivery.begin_load(&session_id));
+        let outcome =
+            prepare_session_load(agent, &session_id, response, &capabilities, &preferences).await?;
         let recovered = crate::shared::seed_translator_from_load(
             Some(agent.as_ref()),
             &session_id,
@@ -408,6 +443,10 @@ async fn load_session_and_enqueue_replay(
         }
         .instrument(enqueue_span)
         .await?;
+        #[cfg(test)]
+        if let Some(barrier) = replay_barrier {
+            barrier(&session_id, delivery);
+        }
         // More live events than the connection can buffer arrived: answering
         // would leave a gap, so the load fails and can be retried.
         hold.check().map_err(|_| {
@@ -1299,9 +1338,25 @@ async fn forward_mesh_access_updates(
 ///
 /// The server handles SIGTERM and SIGINT (Ctrl+C) for graceful shutdown.
 /// Current operations are allowed to complete before exit.
-#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
 pub async fn serve_stdio(
     agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
+) -> anyhow::Result<()> {
+    serve_stdio_with_io(
+        agent,
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        #[cfg(test)]
+        None,
+    )
+    .await
+}
+
+#[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
+async fn serve_stdio_with_io(
+    agent: Arc<querymt_agent_kernel::agent::AgentRuntime>,
+    reader: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+    writer: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
+    #[cfg(test)] replay_barrier: Option<ReplayBarrier>,
 ) -> anyhow::Result<()> {
     log::info!("Starting ACP stdio server for QueryMTAgent");
 
@@ -1372,9 +1427,22 @@ pub async fn serve_stdio(
         },
     ));
 
-    // 6. Set up stdio streams and connect ACP agent role.
-    let stdin = tokio::io::stdin().compat();
-    let stdout = tokio::io::stdout().compat_write();
+    // The SDK handles duplex dispatch; the transport owns physical frame
+    // admission, setup response ordering, and withdrawal before write.
+    let lifetime = CancellationToken::new();
+    let (transport, channel, link) = NativeStdioTransport::new(lifetime.clone());
+    let native = Arc::new(OnceLock::<(Arc<NativeMcpDriver>, NativeMcpScope)>::new());
+    let native_scope = {
+        let native = native.clone();
+        let link = link.clone();
+        move || {
+            if link.is_initialized() {
+                native.get().map(|(_, scope)| scope.begin_setup()).unzip()
+            } else {
+                (None, None)
+            }
+        }
+    };
 
     let serve_fut = acp::Agent
         .v1()
@@ -1383,7 +1451,10 @@ pub async fn serve_stdio(
                 let agent = agent.clone();
                 let translator = translator.clone();
                 let session_load = session_load.clone();
-                async move |req: InitializeRequest, responder, _cx| {
+                let native = native.clone();
+                let lifetime = lifetime.clone();
+                let link = link.clone();
+                async move |req: InitializeRequest, responder, cx| {
                     let capabilities =
                         crate::shared::AcpSessionUpdateCapabilities::from_client_capabilities(
                             &req.client_capabilities,
@@ -1393,6 +1464,13 @@ pub async fn serve_stdio(
                             &req.client_capabilities,
                         );
                     let result = agent.initialize(req).await;
+                    if result.is_ok() {
+                        native.get_or_init(|| {
+                            let driver = Arc::new(NativeMcpDriver::new(Arc::new(link.clone().bind(cx)), lifetime.clone()));
+                            let scope = NativeMcpScope::new(driver.clone(), lifetime.clone());
+                            (driver, scope)
+                        });
+                    }
                     if result.is_ok()
                         && let Ok(mut translator) = translator.lock()
                     {
@@ -1422,18 +1500,27 @@ pub async fn serve_stdio(
                 let agent = agent.clone();
                 let bridge_sender = bridge_sender.clone();
                 let translator = translator.clone();
-                async move |req: NewSessionRequest, responder, _cx| {
-                    let result = agent.new_session(req).await;
+                let native_scope = native_scope.clone();
+                let link = link.clone();
+                async move |req: NewSessionRequest, responder, cx| {
+                    let agent = agent.clone();
+                    let bridge_sender = bridge_sender.clone();
+                    let translator = translator.clone();
+                    let (scope, provisional) = native_scope();
+                    let link = link.clone();
+                    cx.spawn(async move {
+                    let result = agent.new_session_scoped(req, scope.as_ref()).await;
                     if let Ok(response) = &result
                         && let Some(options) = response.config_options.as_ref() {
                         translator.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).seed_config_options(&response.session_id.to_string(), options);
                     }
                     let session_id = result.as_ref().ok().map(|r| r.session_id.to_string());
-                    let send_result = responder.respond_with_result(result);
+                    let send_result = link.respond_setup(&agent, session_id.as_deref(), responder, result, provisional).await;
                     if let Some(session_id) = session_id {
                         advertise_available_commands(&agent, &bridge_sender, &session_id).await;
                     }
                     send_result
+                    })
                 }
             },
             acp::on_receive_request!(),
@@ -1492,15 +1579,32 @@ pub async fn serve_stdio(
                 let translator = translator.clone();
                 let session_load = session_load_forwarders.clone();
                 let delivery = delivery.clone();
-                async move |req: LoadSessionRequest, responder, _cx| {
+                let native_scope = native_scope.clone();
+                let link = link.clone();
+                async move |req: LoadSessionRequest, responder, cx| {
+                    let agent = agent.clone();
+                    let bridge_sender = bridge_sender.clone();
+                    let translator = translator.clone();
+                    let session_load = session_load.clone();
+                    let delivery = delivery.clone();
+                    #[cfg(test)]
+                    let replay_barrier = replay_barrier.clone();
+                    let (scope, provisional) = native_scope();
+                    let link = link.clone();
+                    cx.spawn(async move {
                     let session_id = req.session_id.to_string();
                     let result = load_session_and_enqueue_replay(
                         &agent,
                         &bridge_sender,
                         req,
-                        &translator,
-                        &session_load,
-                        &delivery,
+                        StdioLoadContext {
+                            delivery: &delivery,
+                            translator: &translator,
+                            session_load: &session_load,
+                            #[cfg(test)]
+                            replay_barrier: replay_barrier.as_ref(),
+                        },
+                        scope.as_ref(),
                     )
                     .await;
                     let (result, release) = match result {
@@ -1508,15 +1612,16 @@ pub async fn serve_stdio(
                         Err(error) => (Err(error), None),
                     };
                     let ok = result.is_ok();
-                    let send_result = responder.respond_with_result(result);
+                    let send_result = link.respond_setup(&agent, Some(&session_id), responder, result, provisional).await;
                     // The response is queued: the held live events follow it.
-                    if let Some((hold, cut)) = release {
+                    if send_result.is_ok() && let Some((hold, cut)) = release {
                         hold.release_with(cut, agent.config.event_sink.fanout());
                     }
                     if ok {
                         advertise_available_commands(&agent, &bridge_sender, &session_id).await;
                     }
                     send_result
+                    })
                 }
             },
             acp::on_receive_request!(),
@@ -1550,15 +1655,22 @@ pub async fn serve_stdio(
             {
                 let agent = agent.clone();
                 let bridge_sender = bridge_sender.clone();
-                async move |req: ResumeSessionRequest, responder, _cx| {
+                let link = link.clone();
+                async move |req: ResumeSessionRequest, responder, cx| {
+                    let agent = agent.clone();
+                    let bridge_sender = bridge_sender.clone();
+                    let (scope, provisional) = native_scope();
+                    let link = link.clone();
+                    cx.spawn(async move {
                     let session_id = req.session_id.to_string();
-                    let result = agent.resume_session(req).await;
+                    let result = agent.resume_session_scoped(req, scope.as_ref()).await;
                     let ok = result.is_ok();
-                    let send_result = responder.respond_with_result(result);
+                    let send_result = link.respond_setup(&agent, Some(&session_id), responder, result, provisional).await;
                     if ok {
                         advertise_available_commands(&agent, &bridge_sender, &session_id).await;
                     }
                     send_result
+                    })
                 }
             },
             acp::on_receive_request!(),
@@ -1613,9 +1725,20 @@ pub async fn serve_stdio(
                 let agent = agent.clone();
                 let bridge_sender = bridge_sender.clone();
                 let translator = translator.clone();
+                let native = native.clone();
                 async move |dispatch: acp::v1::Dispatch<ClientRequest, ClientNotification>, _cx| {
                     match dispatch {
+                        acp::v1::Dispatch::Notification(ClientNotification::MessageMcpNotification(notif)) => {
+                            if let Some((driver, _)) = native.get() {
+                                driver.notification(notif);
+                            }
+                            Ok(acp::Handled::Yes)
+                        }
                         acp::v1::Dispatch::Request(ClientRequest::ExtMethodRequest(req), responder) => {
+                            if req.method.as_ref() == crate::native_mcp::MESSAGE_METHOD {
+                                responder.respond_with_error(crate::native_mcp::reverse_request_error())?;
+                                return Ok(acp::Handled::Yes);
+                            }
                             let method = req.method.to_string();
                             let params: serde_json::Value =
                                 serde_json::from_str(req.params.get()).unwrap_or_default();
@@ -1669,7 +1792,7 @@ pub async fn serve_stdio(
             },
             acp::on_receive_dispatch!(),
         )
-        .connect_with(ByteStreams::new(stdout, stdin), async move |cx| {
+        .connect_with(channel, async move |cx| {
             run_bridge_task(rx, cx).await;
             Ok(())
         });
@@ -1684,12 +1807,22 @@ pub async fn serve_stdio(
             }
             true
         }
+        result = transport.run(reader, writer) => {
+            if let Err(error) = result {
+                log::debug!("ACP stdio transport closed: {error}");
+            }
+            true
+        }
         _ = shutdown::signal() => {
             log::info!("Shutdown signal received, stopping server...");
             true
         }
     };
 
+    lifetime.cancel();
+    if let Some((driver, _)) = native.get() {
+        driver.shutdown().await;
+    }
     mesh_access_forwarder.abort();
     plans_announcer.abort();
     if shutdown_triggered {
@@ -1744,6 +1877,290 @@ mod stdio_tests {
     use tokio::sync::{Mutex, Notify, mpsc};
     use tokio::time::{Duration, timeout};
     use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+
+    struct SetupWire {
+        read: tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
+        write: tokio::io::WriteHalf<tokio::io::DuplexStream>,
+        server: tokio::task::JoinHandle<anyhow::Result<()>>,
+        updates: Vec<serde_json::Value>,
+    }
+
+    impl SetupWire {
+        async fn connect(rig: &querymt_agent_kernel::test_utils::mcp_resume_rig::Rig) -> Self {
+            Self::connect_at_replay(rig, None).await
+        }
+
+        async fn connect_at_replay(
+            rig: &querymt_agent_kernel::test_utils::mcp_resume_rig::Rig,
+            barrier: Option<super::ReplayBarrier>,
+        ) -> Self {
+            let (client, server) = tokio::io::duplex(16 * 1024);
+            let (reader, writer) = split(server);
+            let server = tokio::task::spawn_local(super::serve_stdio_with_io(
+                rig.handle.clone(),
+                reader,
+                writer,
+                barrier,
+            ));
+            let (reader, write) = split(client);
+            let mut wire = Self {
+                read: BufReader::new(reader).lines(),
+                write,
+                server,
+                updates: Vec::new(),
+            };
+            wire.request(1, "initialize", serde_json::json!({"protocolVersion": 1}))
+                .await;
+            assert!(wire.response(1).await["result"].is_object());
+            wire
+        }
+
+        async fn send(&mut self, frame: serde_json::Value) {
+            self.write
+                .write_all(format!("{frame}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+
+        async fn request(&mut self, id: u32, method: &str, params: serde_json::Value) {
+            self.send(
+                serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            )
+            .await;
+        }
+
+        async fn next_frame(&mut self) -> serde_json::Value {
+            let line = timeout(Duration::from_secs(5), self.read.next_line())
+                .await
+                .expect("ACP frame timed out")
+                .unwrap()
+                .expect("ACP stream closed");
+            serde_json::from_str(&line).unwrap()
+        }
+
+        async fn next_request_or_response(&mut self) -> serde_json::Value {
+            loop {
+                let frame = self.next_frame().await;
+                if frame.get("id").is_some() {
+                    return frame;
+                }
+                if frame["method"] == "session/update" {
+                    self.updates.push(frame["params"]["update"].clone());
+                }
+            }
+        }
+
+        async fn response(&mut self, id: u32) -> serde_json::Value {
+            let frame = self.next_request_or_response().await;
+            assert_eq!(frame["id"], id);
+            assert!(frame.get("method").is_none());
+            frame
+        }
+
+        async fn mcp(&mut self, method: &str) -> serde_json::Value {
+            let frame = self.next_request_or_response().await;
+            assert_eq!(
+                frame["method"], "mcp/message",
+                "expected native {method}, got {frame}"
+            );
+            assert_eq!(frame["params"]["method"], method);
+            frame
+        }
+
+        async fn complete(&mut self, frame: &serde_json::Value, result: serde_json::Value) {
+            self.send(serde_json::json!({"jsonrpc": "2.0", "id": frame["id"], "result": {"result": result}})).await;
+        }
+
+        async fn setup(&mut self, cwd: &std::path::Path) -> serde_json::Value {
+            self.request(
+                2,
+                "session/new",
+                // Only the new-session response can identify the created session.
+                serde_json::json!({"cwd": cwd, "sessionId": "unrelated", "mcpServers": [
+                    {"type": "acp", "name": "project", "serverId": "p7"}
+                ]}),
+            )
+            .await;
+            let discover = self.mcp("server/discover").await;
+            assert!(discover["params"].get("sessionId").is_none());
+            assert!(discover["params"].get("toolCallId").is_none());
+            self.request(
+                20,
+                "mcp/message",
+                serde_json::json!({"serverId": "p7",
+                "requestId": "reverse", "method": "tools/list"}),
+            )
+            .await;
+            assert_eq!(self.response(20).await["error"]["code"], -32600);
+            self.complete(
+                &discover,
+                serde_json::json!({"supportedVersions": ["2026-07-28"],
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"},
+                "ttlMs": 60000, "cacheScope": "private"}),
+            )
+            .await;
+            let list = self.mcp("tools/list").await;
+            assert!(list["params"].get("sessionId").is_none());
+            assert!(list["params"].get("toolCallId").is_none());
+            self.complete(&list, serde_json::json!({"tools": [{"name": "native_probe", "inputSchema": {"type": "object"}}],
+                "ttlMs": 60000, "cacheScope": "private"})).await;
+            let setup = self.response(2).await;
+            assert!(setup["result"]["sessionId"].is_string(), "{setup}");
+            setup["result"]["sessionId"].clone()
+        }
+
+        async fn stop(self) {
+            drop((self.read, self.write));
+            timeout(Duration::from_secs(10), self.server)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    fn hold_live_updates(count: usize) -> super::ReplayBarrier {
+        use querymt_agent_core::events::{
+            AgentEventKind, EphemeralEvent, EventEnvelope, EventOrigin,
+        };
+
+        Arc::new(move |session, delivery| {
+            for i in 0..count {
+                let event = Arc::new(EventEnvelope::Ephemeral(EphemeralEvent {
+                    session_id: session.into(),
+                    session_seq: i64::MAX - i as i64,
+                    timestamp: 0,
+                    origin: EventOrigin::Local,
+                    source_node: None,
+                    kind: AgentEventKind::AssistantContentDelta {
+                        content: "held live".into(),
+                        message_id: "live-message".into(),
+                    },
+                }));
+                assert!(
+                    delivery
+                        .intercept(crate::delivery::Admitted { event, guard: None })
+                        .is_none()
+                );
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn activation_orders_attribution_rolls_back_after_replay_overflow() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, has};
+        use querymt_agent_services::event_fanout::LIVE_EVENT_CAPACITY;
+        use serde_json::json;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new(&[]).await;
+                let session = rig.new_session(vec![]).await;
+                rig.handle.stop_session(&session).await.unwrap();
+                let mut wire = SetupWire::connect_at_replay(
+                    &rig,
+                    Some(hold_live_updates(LIVE_EVENT_CAPACITY + 1)),
+                )
+                .await;
+                wire.request(
+                    3,
+                    "session/load",
+                    json!({"sessionId": session, "cwd": rig.dir(),
+                "mcpServers": [{"type": "acp", "name": "project", "serverId": "p7"}]}),
+                )
+                .await;
+                let discover = wire.mcp("server/discover").await;
+                wire.complete(
+                    &discover,
+                    json!({"supportedVersions": ["2026-07-28"],
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"},
+                "ttlMs": 60000, "cacheScope": "private"}),
+                )
+                .await;
+                let list = wire.mcp("tools/list").await;
+                wire.complete(
+                    &list,
+                    json!({"tools": [{"name": "native_probe", "inputSchema": {"type": "object"}}],
+                "ttlMs": 60000, "cacheScope": "private"}),
+                )
+                .await;
+                let failed = wire.response(3).await;
+                assert_eq!(failed["error"]["code"], -32603, "{failed}");
+                assert_eq!(failed["error"]["data"]["sessionId"], session, "{failed}");
+                assert!(
+                    !has(&rig.offered(&session).await, "native_probe"),
+                    "failed setup left its native route in the model inventory"
+                );
+                assert!(
+                    rig.handle.session_has_actor(&session).await,
+                    "rollback must not close the session"
+                );
+                wire.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn activation_orders_attribution() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+        use serde_json::json;
+
+        tokio::task::LocalSet::new().run_until(async {
+        let rig = Rig::new(&[]).await;
+        let mut wire = SetupWire::connect(&rig).await;
+        let session = wire.setup(rig.dir()).await;
+        // A failed setup must leave the preceding declaration intact.
+        wire.request(3, "session/resume", json!({"sessionId": session, "cwd": rig.dir(),
+            "mcpServers": [{"type": "acp", "name": "", "serverId": "p7"}]})).await;
+        assert_eq!(wire.response(3).await["error"]["code"], -32602);
+
+        rig.provider.call_next("reported-call", "native_probe", json!({}));
+        wire.request(4, "session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": "Run the probe"}]})).await;
+        let call = wire.mcp("tools/call").await;
+        assert_eq!(call["params"]["sessionId"], session);
+        assert_eq!(call["params"]["toolCallId"], "reported-call");
+        wire.complete(&call, json!({"content": []})).await;
+        assert_eq!(wire.response(4).await["result"]["stopReason"], "end_turn");
+        wire.stop().await;
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn most_recent_setup_omits_the_registration() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+        use serde_json::json;
+
+        tokio::task::LocalSet::new().run_until(async {
+        let rig = Rig::new(&[]).await;
+        let mut wire = SetupWire::connect_at_replay(&rig, Some(hold_live_updates(1))).await;
+        let session = wire.setup(rig.dir()).await;
+        wire.request(5, "session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": "Replay this prompt"}]})).await;
+        assert_eq!(wire.response(5).await["result"]["stopReason"], "end_turn");
+        wire.updates.clear();
+        wire.request(3, "session/load", json!({"sessionId": session, "cwd": rig.dir(), "mcpServers": []})).await;
+        assert!(wire.response(3).await["result"].is_object());
+        assert!(wire.updates.iter().any(|update| update["sessionUpdate"] == "user_message_chunk"
+            && update["content"]["text"] == "Replay this prompt"));
+        assert!(!wire.updates.iter().any(|update| update["content"]["text"] == "held live"));
+        loop {
+            let frame = wire.next_frame().await;
+            assert!(frame.get("id").is_none(), "unexpected frame before held delivery: {frame}");
+            if frame["params"]["update"]["content"]["text"] == "held live" {
+                assert_eq!(frame["method"], "session/update");
+                assert_eq!(frame["params"]["sessionId"], session);
+                break;
+            }
+        }
+        rig.provider.call_next("reported-call", "native_probe", json!({}));
+        wire.request(4, "session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": "Run the probe"}]})).await;
+        let call = wire.mcp("tools/call").await;
+        assert!(call["params"].get("sessionId").is_none());
+        assert!(call["params"].get("toolCallId").is_none());
+        wire.send(json!({"jsonrpc": "2.0", "id": call["id"], "error": {"code": -32602, "message": "attribution required"}})).await;
+        assert_eq!(wire.response(4).await["result"]["stopReason"], "end_turn");
+        wire.stop().await;
+        }).await;
+    }
 
     #[tokio::test]
     async fn stdio_forwards_mesh_invalidation_after_lag_without_forwarding_unrelated_updates() {
@@ -2287,9 +2704,13 @@ mod stdio_tests {
                     self.session_id.clone(),
                     std::path::PathBuf::new(),
                 ),
-                &self.translator,
-                &self.session_load,
-                &self.delivery,
+                super::StdioLoadContext {
+                    delivery: &self.delivery,
+                    translator: &self.translator,
+                    session_load: &self.session_load,
+                    replay_barrier: None,
+                },
+                None,
             );
             tokio::pin!(load);
             // The load flushes the bridge before answering: serve the barrier.
