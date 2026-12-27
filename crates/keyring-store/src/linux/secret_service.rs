@@ -48,6 +48,16 @@ impl Store {
                 .build()
                 .await
                 .map_err(|error| Error::PlatformFailure(Box::new(error)))?;
+            // Let gnome-keyring register this caller before OpenSession; the alias need not exist.
+            let _ = connection
+                .call_method(
+                    Some("org.freedesktop.secrets"),
+                    "/org/freedesktop/secrets",
+                    Some("org.freedesktop.Secret.Service"),
+                    "ReadAlias",
+                    &("default",),
+                )
+                .await;
             let service = SecretService::connect_with_existing(EncryptionType::Dh, connection)
                 .await
                 .map_err(service_error)?;
