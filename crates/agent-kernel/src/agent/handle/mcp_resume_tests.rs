@@ -329,6 +329,140 @@ mod native_catalog_tests {
         call_page_two(&rig, &peer, &session).await;
     }
 
+    async fn wait_for_permission(
+        pending: &crate::elicitation::PendingElicitationMap,
+    ) -> (String, String) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some((id, request)) = pending.lock().await.iter().next() {
+                    break (id.clone(), request.session_id.clone());
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("a fresh approval must be requested")
+    }
+
+    #[tokio::test]
+    async fn route_changes_after_approval() {
+        let permissions: crate::config::PermissionsConfig =
+            serde_json::from_value(json!({"ask": ["paged.second"], "timeout_sec": 5})).unwrap();
+        let rig = Rig::build(&[], |builder| {
+            builder.with_permissions(permissions.to_permissions())
+        })
+        .await;
+        let (original, scope) = catalog_scope();
+        let server = McpServerAcp::new("paged", "paged");
+        let start = || {
+            rig.handle.new_session_scoped(
+                NewSessionRequest::new(rig.dir()).mcp_servers(vec![McpServer::Acp(server.clone())]),
+                Some(&scope),
+            )
+        };
+        let session = start().await.unwrap().session_id.to_string();
+        let sibling = start().await.unwrap().session_id.to_string();
+        let state = rig.runtime(&session).await.mcp_tool_state.clone();
+        let (substitute, substitute_scope) = catalog_scope();
+        let mut events = rig.handle.subscribe_events();
+        let script = |id| {
+            rig.provider
+                .call_next(id, "second", json!({"child": {"label": "ok"}}));
+        };
+        let answer = |session: &str, replace: bool, option: &'static str| {
+            let state = state.clone();
+            let server = server.clone();
+            let substitute_scope = substitute_scope.clone();
+            let session = session.to_owned();
+            let pending = &rig.config.pending_elicitations;
+            async move {
+                let (id, owner_session) = wait_for_permission(pending).await;
+                assert_eq!(owner_session, session);
+                if replace {
+                    // Resume cannot replace a live turn. Inject publication here, as with
+                    // route invalidation during a wait, to test the dispatch boundary.
+                    let catalog =
+                        crate::agent::native_mcp::discover_catalog(&substitute_scope, &server)
+                            .await
+                            .ok()
+                            .expect("valid replacement catalog");
+                    state.publish_native_catalog("paged".into(), catalog);
+                }
+                crate::elicitation::resolve_in_map(
+                    pending,
+                    Some(&session),
+                    &id,
+                    "controller",
+                    None,
+                    crate::elicitation::ElicitationResponse::permission_selected(option),
+                )
+                .await
+                .unwrap();
+            }
+        };
+
+        script("first-grant");
+        tokio::join!(
+            rig.prompt(&session, "call it"),
+            answer(&session, false, "allow_session")
+        );
+        let first = until_tool_end(&mut events, "first-grant").await;
+        assert_eq!(permission_requests(&first), 1);
+        assert!(!tool_end(&first).0);
+
+        script("reused-grant");
+        rig.prompt(&session, "call it again").await;
+        let second = until_tool_end(&mut events, "reused-grant").await;
+        assert_eq!(permission_requests(&second), 0);
+        assert!(!tool_end(&second).0);
+
+        script("other-actor");
+        tokio::join!(
+            rig.prompt(&sibling, "call it here"),
+            answer(&sibling, false, "reject")
+        );
+        let rejected = until_tool_end(&mut events, "other-actor").await;
+        assert_eq!(permission_requests(&rejected), 1);
+        assert!(tool_end(&rejected).0);
+
+        let (waiting, waiting_scope) = catalog_scope();
+        rig.handle
+            .resume_session_scoped(
+                ResumeSessionRequest::new(session.clone(), rig.dir())
+                    .mcp_servers(vec![McpServer::Acp(server.clone())]),
+                Some(&waiting_scope),
+            )
+            .await
+            .unwrap();
+        script("lost-route");
+        tokio::join!(
+            rig.prompt(&session, "call the new provider"),
+            answer(&session, true, "allow_session")
+        );
+        let lost = until_tool_end(&mut events, "lost-route").await;
+        assert_eq!(permission_requests(&lost), 1);
+        let (failed, text) = tool_end(&lost);
+        assert!(failed && text.contains("no longer available"), "{text}");
+        assert!(!waiting.0.lock().contains(&"call"));
+        assert!(!substitute.0.lock().contains(&"call"));
+
+        script("approved-substitute");
+        tokio::join!(
+            rig.prompt(&session, "call the substitute"),
+            answer(&session, false, "allow_once")
+        );
+        let fresh = until_tool_end(&mut events, "approved-substitute").await;
+        assert_eq!(permission_requests(&fresh), 1);
+        assert!(!tool_end(&fresh).0);
+        assert_eq!(
+            *original.0.lock(),
+            [
+                "discover", "list", "list", "discover", "list", "list", "call", "call"
+            ]
+        );
+        assert_eq!(*substitute.0.lock(), ["discover", "list", "list", "call"]);
+    }
+
     async fn start_paged_session() -> (Rig, Arc<CatalogPeer>, String) {
         let rig = Rig::new(&[]).await;
         let peer = Arc::new(CatalogPeer::default());

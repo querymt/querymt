@@ -1,5 +1,23 @@
 # Deviations archive
 
+## DEV-17: Account for bound native approvals
+- Ref: tasks.md 4.2; design decision 4
+- Planned: Recheck the bound native route, definition and policy after hooks and approval, without changing peer grants.
+- Implemented: Raise the measured kernel production-line allowance from 50,660 to 50,711 for actor-local weak grant identities, offline argument validation and dispatch checks. The public-item snapshot and test-support allowance are unchanged.
+- Why: The checks and native grant storage belong at the existing kernel execution boundary.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. “(Accept) Approve the measured kernel allowance increase from 50,660 to 50,711 production lines. Actor-local grant identities, offline argument validation and dispatch revalidation implement design decision 4 at the correct execution boundary.”
+
+## DEV-18: Account for the native progress relay
+- Ref: tasks.md 4.3; design decisions 4 and 5
+- Planned: Reuse the normal transient, throttled MCP progress sink for native calls.
+- Implemented: Raise the measured kernel production-line allowance from 50,711 to 50,735 for the native request-scoped progress relay and shared sink construction. The public-item snapshot and test-support allowance are unchanged.
+- Why: Route watch updates into the existing execution path without spawning a separate relay task.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter. “(Accept) Approve the measured kernel allowance increase from 50,711 to 50,735 production lines. The request-scoped progress relay and shared transient throttled sink implement design decisions 4 and 5 without a separate relay task.”
+
 ## DEV-15: Account for the public fork preparation guard
 - Ref: task 3.7; `scripts/agent-kernel-allowance.json`
 - Planned: Reject explicit native declarations on unmaterialized forks before allocating work.

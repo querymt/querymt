@@ -631,6 +631,7 @@ impl McpToolState {
         connections.native_cache_epoch = connections.native_cache_epoch.wrapping_add(1);
         for catalog in connections.native_catalogs.values_mut() {
             catalog.page_hints.clear();
+            catalog.tools.clear();
         }
     }
 
@@ -683,8 +684,10 @@ impl McpToolState {
             if !catalog
                 .tools
                 .iter()
-                .map(|tool| &tool.descriptor)
-                .eq(tools.iter().map(|tool| &tool.descriptor))
+                .map(|tool| (&tool.descriptor, &tool.output_definition))
+                .eq(tools
+                    .iter()
+                    .map(|tool| (&tool.descriptor, &tool.output_definition)))
             {
                 catalog.tools = tools;
                 changed = true;
@@ -895,6 +898,9 @@ pub struct SessionRuntime {
     /// Tools the user allowed for the rest of this session (`allow_session`).
     /// Never held across `.await`.
     pub session_grants: ParkingMutex<crate::config::ToolSet>,
+    // Weak identities do not keep retired definitions or routes alive.
+    pub(crate) native_grants:
+        ParkingMutex<Vec<std::sync::Weak<crate::agent::native_mcp::NativeTool>>>,
     /// What extensions keep for this session (design D7): skill grants, the
     /// announced skill problems, the slash registry and its watch. Dropped
     /// with the runtime.
@@ -986,6 +992,7 @@ impl SessionRuntime {
             mcp_servers: crate::agent::mcp_server_set::McpServerSet::new(mcp_services),
             mcp_tool_state,
             session_grants: ParkingMutex::new(crate::config::ToolSet::new()),
+            native_grants: ParkingMutex::default(),
             ext: Default::default(),
             last_offered_tools: ParkingMutex::new(None),
             offered_bindings: ParkingMutex::new(None),

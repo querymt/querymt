@@ -9,6 +9,7 @@ use crate::agent::execution::Stage;
 use crate::agent::execution::TurnError;
 use crate::agent::execution::after_call::TurnAfterCall;
 use crate::agent::execution::turn::{Turn, TurnEnv};
+use crate::agent::native_mcp::NativeTool;
 use crate::agent::snapshots::{SnapshotState, snapshot_metadata};
 use crate::agent::utils::genai;
 use crate::config::{ApprovalNeed, ToolRef};
@@ -412,7 +413,7 @@ async fn prepare_tool_call_inner(
         ));
     }
 
-    if let Err(error) = validate_tool_arguments(env, schema.as_ref(), &args).await {
+    if let Err(error) = validate_tool_arguments(env, &target, schema.as_ref(), &args).await {
         Span::current().set_attribute("querymt.tool.execution", "validation_rejected");
         genai::error("invalid_tool_arguments");
         return Ok(reject(
@@ -745,12 +746,17 @@ async fn resolve_tool_schema(
 /// Validate effective arguments against an already-resolved schema.
 async fn validate_tool_arguments(
     env: &TurnEnv,
+    target: &ToolTarget,
     schema: Option<&serde_json::Value>,
     arguments: &serde_json::Value,
 ) -> anyhow::Result<()> {
     let Some(schema) = schema else {
         return Ok(());
     };
+    if let ToolTarget::Native(tool) = target {
+        return crate::tools::validation::report(&tool.input_schema, schema, arguments)
+            .map_or(Ok(()), |report| Err(anyhow::anyhow!(report)));
+    }
     let schema_key = serde_json::to_string(schema)?;
     let validator = {
         let cache = env.runtime.tool_validator_cache.lock();
@@ -864,7 +870,7 @@ async fn truncate_model_tool_output(
 pub(super) enum ToolTarget {
     Builtin(Arc<dyn Tool>),
     Mcp(Arc<McpToolAdapter>),
-    Native(Arc<crate::agent::native_mcp::NativeTool>),
+    Native(Arc<NativeTool>),
     Provider,
 }
 
@@ -1148,15 +1154,14 @@ async fn dispatch(
         ));
     }
 
-    // A name-scoped peer grant must not authorize a native provider. Until
-    // native grants have their own identity, require a fresh decision.
-    let approval = if matches!(target, ToolTarget::Native(_)) && matches!(approval, ApprovalNeed::Session) {
-        ApprovalNeed::EveryCall { reason: None }
-    } else {
-        approval
+    let native = match target {
+        ToolTarget::Native(native) if native_is_available(env, native, tool) => Some(native),
+        ToolTarget::Native(_) => return Ok((native_unavailable(), SnapshotState::None)),
+        _ => None,
     };
     if !matches!(approval, ApprovalNeed::None) {
-        let approved = request_approval(config, env, turn, &call.id, tool, args, approval)
+        let subject = ApprovalSubject { tool, native };
+        let approved = request_approval(config, env, turn, &call.id, subject, args, approval)
             .instrument(info_span!(
                 "agent.tool.permission_wait",
                 tool_name = %call.function.name,
@@ -1335,7 +1340,7 @@ async fn run_tool(
             }
         }
         ToolTarget::Mcp(adapter) => run_mcp_tool(config, env, call, args, adapter).await,
-        ToolTarget::Native(tool) => run_native_mcp_tool(env, call, args, tool).await,
+        ToolTarget::Native(tool) => run_native_mcp_tool(config, env, call, args, tool).await,
         ToolTarget::Provider => {
             let result = env
                 .session_handle
@@ -1357,45 +1362,79 @@ async fn run_tool(
     }
 }
 
+fn native_is_available(env: &TurnEnv, native: &Arc<NativeTool>, tool: ToolRef<'_>) -> bool {
+    env.runtime.mcp_tool_state.native_tool_is_current(native)
+        && env.allows_tool(tool.name)
+        && env.tool_config.includes_mcp_server(&native.route.name)
+        && env.tool_config.allows(tool)
+}
+
+fn native_unavailable() -> ToolOutcome {
+    ToolOutcome::error_text(
+        "Error: Native MCP tool is no longer available".into(),
+        ToolSource::Blocked,
+        Execution::PolicyBlocked,
+    )
+}
+
 async fn run_native_mcp_tool(
+    config: &KernelContext,
     env: &TurnEnv,
     call: &MiddlewareToolCall,
     args: &serde_json::Value,
-    tool: &Arc<crate::agent::native_mcp::NativeTool>,
+    tool: &Arc<NativeTool>,
 ) -> ToolOutcome {
     use crate::agent::native_mcp::{NativeMcpAttribution, NativeMcpFailure, NativeMcpMethod, NativeMcpOperation};
     use querymt::mcp::adapter::{NativeToolResultError, map_native_call_result};
+    use querymt::mcp::progress::{ProgressSink, ProgressUpdate};
     let error = |message: &str| ToolOutcome::error_text(message.into(), ToolSource::Mcp, Execution::Executed);
-    if !env.runtime.mcp_tool_state.native_tool_is_current(tool)
-        || !env.allows_tool(&call.function.name)
-        || !env.tool_config.includes_mcp_server(&tool.route.name)
-        || !env.tool_config.allows(ToolRef::mcp(&tool.route.name, &tool.descriptor.function.name))
-    {
-        return error("Error: Native MCP tool is no longer available");
+    if !tool.input_schema.is_valid(args) {
+        return error("Error: Invalid native MCP arguments");
     }
     let Some(arguments) = args.as_object() else {
         return error("Error: Native MCP arguments must be an object");
     };
+    if !native_is_available(env, tool, ToolRef::mcp(&tool.route.name, &call.function.name)) {
+        return native_unavailable();
+    }
     let cancel = env.cancellation_token.child_token();
     let _cancel_on_drop = cancel.clone().drop_guard();
-    let result = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return error("Cancelled by user"),
-        _ = tool.route.lifetime.cancelled() => return error("Error: Native MCP tool is no longer available"),
-        result = tool.route.scope.request(&tool.route.id, NativeMcpOperation {
-            method: NativeMcpMethod::CallTool,
-            params: serde_json::Map::from_iter([
-                ("name".into(), tool.descriptor.function.name.clone().into()),
-                ("arguments".into(), serde_json::Value::Object(arguments.clone())),
-            ]),
-            attribution: Some(NativeMcpAttribution {
-                session_id: env.session_id.clone().into(),
-                tool_call_id: Some(call.id.clone().into()),
-            }),
-            cancel: cancel.clone(),
-            progress: None,
-        }) => result,
+    let (progress_tx, mut progress_rx) = tokio::sync::watch::channel(None);
+    let (progress_sink, close_progress) = mcp_progress_sink(config, env, call);
+    let request = tool.route.scope.request(&tool.route.id, NativeMcpOperation {
+        method: NativeMcpMethod::CallTool,
+        params: serde_json::Map::from_iter([
+            ("name".into(), tool.descriptor.function.name.clone().into()),
+            ("arguments".into(), serde_json::Value::Object(arguments.clone())),
+        ]),
+        attribution: Some(NativeMcpAttribution {
+            session_id: env.session_id.clone().into(),
+            tool_call_id: Some(call.id.clone().into()),
+        }),
+        cancel: cancel.clone(),
+        progress: Some(progress_tx),
+    });
+    tokio::pin!(request);
+    let mut progress_open = true;
+    let result = loop {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return error("Cancelled by user"),
+            _ = tool.route.lifetime.cancelled() => return native_unavailable(),
+            result = &mut request => break result,
+            changed = progress_rx.changed(), if progress_open => {
+                progress_open = changed.is_ok();
+                if progress_open && let Some(update) = progress_rx.borrow_and_update().clone() {
+                    progress_sink.report(ProgressUpdate {
+                        progress: Some(update.progress),
+                        total: update.total,
+                        message: update.message,
+                    });
+                }
+            }
+        }
     };
+    drop(close_progress);
     let value = match result {
         Ok(value) => value,
         Err(NativeMcpFailure::Cancelled) if env.cancellation_token.is_cancelled() => return error("Cancelled by user"),
@@ -1408,6 +1447,31 @@ async fn run_native_mcp_tool(
     }
 }
 
+// Both transports close the same transient throttle before publishing ToolCallEnd.
+fn mcp_progress_sink(
+    config: &KernelContext,
+    env: &TurnEnv,
+    call: &MiddlewareToolCall,
+) -> (super::progress_sink::AgentProgressSink, super::progress_sink::SinkCloseGuard) {
+    let event_sink = config.event_sink.clone();
+    let (session_id, tool_call_id, tool_name) = (
+        env.session_id.clone(),
+        call.id.clone(),
+        call.function.name.clone(),
+    );
+    super::progress_sink::AgentProgressSink::new(super::progress_sink::THROTTLE, move |u| {
+        event_sink.session_stream(&session_id).emit_ephemeral(
+            AgentEventKind::ToolCallProgress {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                progress: u.progress,
+                total: u.total,
+                message: u.message,
+            },
+        );
+    })
+}
+
 async fn run_mcp_tool(
     config: &KernelContext,
     env: &TurnEnv,
@@ -1417,28 +1481,7 @@ async fn run_mcp_tool(
 ) -> ToolOutcome {
     use querymt::tool_decorator::CallFunctionTool;
     const SOURCE: ToolSource = ToolSource::Mcp;
-
-    // Progress is throttled and closed when the call ends or is dropped, so
-    // no update can follow this call's `ToolCallEnd`.
-    let (progress_sink, _close_progress) = {
-        let event_sink = config.event_sink.clone();
-        let (session_id, tool_call_id, tool_name) = (
-            env.session_id.clone(),
-            call.id.clone(),
-            call.function.name.clone(),
-        );
-        super::progress_sink::AgentProgressSink::new(super::progress_sink::THROTTLE, move |u| {
-            event_sink.session_stream(&session_id).emit_ephemeral(
-                AgentEventKind::ToolCallProgress {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    progress: u.progress,
-                    total: u.total,
-                    message: u.message,
-                },
-            );
-        })
-    };
+    let (progress_sink, _close_progress) = mcp_progress_sink(config, env, call);
     let result = querymt::mcp::progress::CURRENT_PROGRESS
         .scope(
             Arc::new(progress_sink) as Arc<dyn querymt::mcp::progress::ProgressSink>,
@@ -1786,6 +1829,11 @@ async fn sleep_or_pending(timeout: Option<Duration>) {
     }
 }
 
+struct ApprovalSubject<'a> {
+    tool: ToolRef<'a>,
+    native: Option<&'a Arc<NativeTool>>,
+}
+
 /// Decide whether `tool` may run, asking the user when `need` requires it.
 ///
 /// Order: no need, session grant, inactive task, `permission_request` hooks,
@@ -1796,23 +1844,23 @@ async fn sleep_or_pending(timeout: Option<Duration>) {
     skip_all,
     fields(
         session_id = %env.session_id,
-        tool_name = %tool.name,
+        tool_name = %subject.tool.name,
         tool_call_id = %call_id,
         session_grant = tracing::field::Empty,
         granted = tracing::field::Empty
     )
 )]
-pub(super) async fn request_approval(
+async fn request_approval(
     config: &KernelContext,
     env: &TurnEnv,
     turn: &Turn,
     call_id: &str,
-    tool: ToolRef<'_>,
+    subject: ApprovalSubject<'_>,
     args: &serde_json::Value,
     need: ApprovalNeed,
 ) -> Result<Approval, agent_client_protocol::Error> {
     let span = Span::current();
-    let approval = decide_approval(config, env, turn, call_id, tool, args, need).await?;
+    let approval = decide_approval(config, env, turn, call_id, subject, args, need).await?;
     span.record("granted", matches!(approval, Approval::Granted));
     Ok(approval)
 }
@@ -1822,7 +1870,7 @@ async fn decide_approval(
     env: &TurnEnv,
     turn: &Turn,
     call_id: &str,
-    tool: ToolRef<'_>,
+    subject: ApprovalSubject<'_>,
     args: &serde_json::Value,
     need: ApprovalNeed,
 ) -> Result<Approval, agent_client_protocol::Error> {
@@ -1830,8 +1878,16 @@ async fn decide_approval(
         return Ok(Approval::Granted);
     }
 
+    let tool = subject.tool;
     if matches!(need, ApprovalNeed::Session) {
-        let granted = env.runtime.session_grants.lock().contains(tool);
+        let granted = if let Some(native) = subject.native {
+            let identity = Arc::downgrade(native);
+            let mut grants = env.runtime.native_grants.lock();
+            grants.retain(|grant| grant.strong_count() > 0);
+            grants.iter().any(|grant| grant.ptr_eq(&identity))
+        } else {
+            env.runtime.session_grants.lock().contains(tool)
+        };
         Span::current().record("session_grant", granted);
         if granted {
             return Ok(Approval::Granted);
@@ -1887,7 +1943,7 @@ async fn decide_approval(
         None => {}
     }
 
-    Ok(prompt_user(config, env, turn, call_id, tool, args, &need).await)
+    Ok(prompt_user(config, env, turn, call_id, subject, args, &need).await)
 }
 
 /// Register a permission interaction, announce it, and wait for the outcome.
@@ -1896,7 +1952,7 @@ async fn prompt_user(
     env: &TurnEnv,
     turn: &Turn,
     call_id: &str,
-    tool: ToolRef<'_>,
+    subject: ApprovalSubject<'_>,
     args: &serde_json::Value,
     need: &ApprovalNeed,
 ) -> Approval {
@@ -1910,6 +1966,7 @@ async fn prompt_user(
         _ => None,
     };
 
+    let tool = subject.tool;
     let locations = extract_locations(args);
     let tool_update_fields = ToolCallUpdateFields::new()
         .title(
@@ -2024,7 +2081,13 @@ async fn prompt_user(
     match decision {
         Ok(session_wide) => {
             if session_wide && matches!(need, ApprovalNeed::Session) {
-                env.runtime.session_grants.lock().insert(tool);
+                if let Some(native) = subject.native {
+                    if native_is_available(env, native, tool) {
+                        env.runtime.native_grants.lock().push(Arc::downgrade(native));
+                    }
+                } else {
+                    env.runtime.session_grants.lock().insert(tool);
+                }
             }
             Approval::Granted
         }
@@ -2969,7 +3032,7 @@ mod permission_interaction_tests {
             exec,
             turn,
             call_id,
-            tool,
+            ApprovalSubject { tool, native: None },
             &serde_json::json!({}),
             need,
         )

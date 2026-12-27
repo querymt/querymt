@@ -36,6 +36,7 @@ use tokio::sync::Notify;
 pub struct Request {
     pub tools: Vec<String>,
     pub messages: usize,
+    pub tool_results: Vec<querymt::chat::ToolResult>,
 }
 
 #[derive(Clone, Default)]
@@ -92,6 +93,19 @@ impl querymt::chat::ChatProvider for Provider {
                 .map(|tool| tool.function.name.clone())
                 .collect(),
             messages: call.messages.len(),
+            tool_results: call
+                .messages
+                .iter()
+                .filter_map(|message| match message.payload() {
+                    querymt::chat::ChatMessagePayload::Input(parts) => Some(parts),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|part| match part {
+                    querymt::chat::ChatInputPart::ToolResult(result) => Some(result.clone()),
+                    _ => None,
+                })
+                .collect(),
         });
         if self.block_next.swap(false, Ordering::SeqCst) {
             self.started.notify_one();

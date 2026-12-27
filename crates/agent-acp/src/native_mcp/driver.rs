@@ -934,6 +934,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_execution_failure_after_progress() {
+        use crate::shared::{AcpLiveEventTranslator, translate_replay_event_to_updates};
+        use querymt_agent_core::events::AgentEventKind;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+
+        let rig = Rig::new(&[]).await;
+        let mut wire = Wire::connect().await;
+        let session = setup_project(&rig, &mut wire, "reader").await;
+        let mut events = rig.handle.subscribe_events();
+        rig.provider.call_next("read-one", "reader", json!({}));
+        let ((), (progress, terminal)) = tokio::join!(rig.prompt(&session, "read it"), async {
+            let call = read_frame(&mut wire.frames).await;
+            assert_eq!(call["params"]["method"], "tools/call");
+            assert!(call["params"]["params"]["_meta"]["progressToken"].is_string());
+            wire.send(progress_frame(&call, 3.0, "reading")).await;
+            let progress = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let event = events.recv().await.unwrap();
+                    if matches!(event.kind(), AgentEventKind::ToolCallProgress { .. }) {
+                        break event;
+                    }
+                }
+            })
+            .await
+            .expect("matching native progress must reach the active tool");
+            wire.send(progress_frame(&call, 4.0, "coalesced")).await;
+            wire.reply(
+                &call,
+                json!({"resultType": "complete", "isError": true,
+                       "content": [{"type": "text", "text": "unavailable"}]}),
+            )
+            .await;
+            wire.send(progress_frame(&call, 10.0, "late")).await;
+            wire.barrier().await;
+            let terminal = loop {
+                let event = events.recv().await.unwrap();
+                assert!(!matches!(
+                    event.kind(),
+                    AgentEventKind::ToolCallProgress { .. }
+                ));
+                if matches!(event.kind(), AgentEventKind::ToolCallEnd { .. }) {
+                    break event;
+                }
+            };
+            (progress, terminal)
+        });
+        let mut translate = AcpLiveEventTranslator::default();
+        let live = json!(translate.translate_updates(&progress));
+        assert_eq!(live[0]["status"], "in_progress");
+        assert_eq!(live[0]["content"][0]["content"]["text"], "reading (30%)");
+        assert!(translate_replay_event_to_updates(&progress).is_empty());
+        let live = json!(translate.translate_updates(&terminal));
+        assert_eq!(live.as_array().unwrap().len(), 1);
+        assert_eq!(live[0]["status"], "failed");
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_millis(300)).await;
+        tokio::time::resume();
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(
+                event.kind(),
+                AgentEventKind::ToolCallProgress { .. } | AgentEventKind::ToolCallEnd { .. }
+            ));
+        }
+        {
+            let seen = rig.provider.seen.lock();
+            let results = &seen.last().unwrap().tool_results;
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].call_id, "read-one");
+            assert!(results[0].is_error);
+            assert_eq!(results[0].parts[0].as_text(), Some("unavailable"));
+        }
+        wire.stop().await;
+    }
+
+    #[tokio::test]
     async fn unsolicited_refresh_is_ignored() {
         let rig = querymt_agent_kernel::test_utils::mcp_resume_rig::Rig::new(&[]).await;
         let mut wire = Wire::connect().await;

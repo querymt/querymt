@@ -181,6 +181,8 @@ impl Drop for NativeCatalog {
 pub(crate) struct NativeTool {
     pub(crate) route: Arc<NativeRoute>,
     pub(crate) descriptor: querymt::chat::Tool,
+    pub(crate) input_schema: jsonschema::Validator,
+    pub(crate) output_definition: Option<Arc<Map<String, Value>>>,
     pub(crate) output_schema: Option<jsonschema::Validator>,
 }
 
@@ -276,7 +278,8 @@ pub(crate) async fn read_catalog(
                 if tool.name.trim().is_empty() || !names.insert(tool.name.clone()) {
                     return Err(NativeMcpFailure::InvalidResult);
                 }
-                build_catalog_validator(&tool.input_schema)?;
+                let input_schema = build_catalog_validator(&tool.input_schema)?;
+                let output_definition = tool.output_schema.clone();
                 let output_schema = tool
                     .output_schema
                     .as_deref()
@@ -288,6 +291,8 @@ pub(crate) async fn read_catalog(
                 tools.push(Arc::new(NativeTool {
                     route: route.clone(),
                     descriptor,
+                    input_schema,
+                    output_definition,
                     output_schema,
                 }));
             }
