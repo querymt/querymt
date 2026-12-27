@@ -156,6 +156,7 @@ impl AgentRuntime {
         &self,
         req: ForkSessionRequest,
     ) -> Result<ForkSessionResponse, Error> {
+        crate::agent::native_mcp::check_setup_route(&req.mcp_servers, None)?;
         // A session another node owns is forked by its owner, so the fork is
         // remote too; a durable local/remote conflict is rejected.
         if let Some(endpoints) = self.ports().endpoint_resolver()
@@ -182,6 +183,15 @@ impl AgentRuntime {
         &self,
         req: ResumeSessionRequest,
     ) -> Result<ResumeSessionResponse, Error> {
+        self.resume_session_scoped(req, None).await
+    }
+
+    pub async fn resume_session_scoped(
+        &self,
+        req: ResumeSessionRequest,
+        scope: Option<&crate::agent::native_mcp::NativeMcpScope>,
+    ) -> Result<ResumeSessionResponse, Error> {
+        crate::agent::native_mcp::check_setup_route(&req.mcp_servers, scope)?;
         let session_id = req.session_id.to_string();
 
         // Resolve ownership before touching a local actor registry, just as

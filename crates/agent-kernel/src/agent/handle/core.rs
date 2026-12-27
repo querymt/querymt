@@ -884,6 +884,15 @@ impl AgentRuntime {
         &self,
         req: NewSessionRequest,
     ) -> std::result::Result<NewSessionResponse, Error> {
+        self.new_session_scoped(req, None).await
+    }
+
+    pub async fn new_session_scoped(
+        &self,
+        req: NewSessionRequest,
+        scope: Option<&crate::agent::native_mcp::NativeMcpScope>,
+    ) -> std::result::Result<NewSessionResponse, Error> {
+        crate::agent::native_mcp::check_setup_route(&req.mcp_servers, scope)?;
         // Auth check stays on AgentRuntime (connection-level concern)
         if let Ok(state) = self.client_state.lock()
             && let Some(state) = state.as_ref()
@@ -1029,7 +1038,21 @@ impl AgentRuntime {
         '_,
         std::result::Result<crate::acp::protocol::LoadSessionResponse, Error>,
     > {
-        Box::pin(self.load_session_unboxed(req))
+        self.load_session_scoped(req, None)
+    }
+
+    pub fn load_session_scoped<'a>(
+        &'a self,
+        req: crate::acp::protocol::LoadSessionRequest,
+        scope: Option<&'a crate::agent::native_mcp::NativeMcpScope>,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        std::result::Result<crate::acp::protocol::LoadSessionResponse, Error>,
+    > {
+        Box::pin(async move {
+            crate::agent::native_mcp::check_setup_route(&req.mcp_servers, scope)?;
+            self.load_session_unboxed(req).await
+        })
     }
 
     async fn load_session_unboxed(

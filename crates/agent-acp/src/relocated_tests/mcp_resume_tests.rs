@@ -83,6 +83,20 @@ async fn no_return_route() {
     );
 
     let session_id = rig.new_session(Vec::new()).await;
+    let mut fork = setup();
+    fork["sessionId"] = json!(session_id);
+    let error = querymt_agent_kernel::send_agent::SendAgent::fork_session(
+        rig.handle.as_ref(),
+        serde_json::from_value(fork).unwrap(),
+    )
+    .await
+    .expect_err("context-free fork must reject native MCP");
+    assert_eq!(
+        serde_json::to_value(error).unwrap()["code"],
+        -32602,
+        "fork must reject before session work"
+    );
+
     for method in [
         "session/fork",
         "session/new",
@@ -106,6 +120,43 @@ async fn no_return_route() {
             "{method}"
         );
     }
+}
+
+#[tokio::test]
+async fn provider_sends_a_reverse_request() {
+    use crate::shared::{RpcMessage, handle_rpc_message};
+    use serde_json::json;
+
+    let rig = Rig::new(&[]).await;
+    let owners = Default::default();
+    let pending = Default::default();
+    let frame = |has_id: bool| {
+        let mut frame = json!({
+            "jsonrpc": "2.0",
+            "method": "mcp/message",
+            "params": {"serverId": "p7", "requestId": "x", "method": "tools/call"}
+        });
+        if has_id {
+            frame["id"] = json!("reverse-1");
+        }
+        serde_json::from_value::<RpcMessage>(frame).unwrap()
+    };
+    let send = |has_id| {
+        handle_rpc_message(
+            rig.handle.as_ref(),
+            &owners,
+            &pending,
+            "provider",
+            frame(has_id),
+        )
+    };
+    let output = send(true).await;
+    let response = output.response.unwrap();
+    assert_eq!(response.id, "reverse-1");
+    let error = response.error.expect("reverse request rejected");
+    assert_eq!(error["code"], -32600, "wrong-direction request: {error}");
+    assert!(output.notifications.is_empty());
+    assert!(send(false).await.response.is_none());
 }
 
 mod tools_changed {

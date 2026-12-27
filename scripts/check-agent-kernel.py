@@ -70,7 +70,7 @@ KERNEL_INCLUDE = [
         for name in (
             "session_actor session_registry session_materializer messages core agent_config "
             "agent_config_builder turn_control tools utils objective event_chunk mcp mcp_skills "
-            "mcp_server_set mcp_server_change session_mcp session_tool_inventory "
+            "mcp_server_set mcp_server_change native_mcp session_mcp session_tool_inventory "
             "load_telemetry protocol undo snapshots undo_tests undo_integration_tests mod "
             "local_session local_endpoint derive_member file_proxy repository_delivery "
             "member_installers"

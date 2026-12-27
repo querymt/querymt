@@ -22,6 +22,7 @@ use querymt_agent_kernel::acp::protocol::{
     ToolCallUpdateFields, UsageUpdate,
 };
 use querymt_agent_kernel::agent::AgentRuntime as AgentHandle;
+use querymt_agent_kernel::agent::native_mcp::{NativeMcpScope, no_native_mcp_route};
 use querymt_agent_kernel::send_agent::SendAgent;
 use querymt_agent_kernel::session::config_projection::SessionConfigProjection;
 use querymt_agent_kernel::session::domain::ForkOrigin;
@@ -342,6 +343,17 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
     request: RpcMessage,
     context: RpcDispatchContext,
 ) {
+    dispatch_rpc_message_scoped(state, request, context, None).await;
+}
+
+/// Dispatch using the MCP return route of this initialized connection, if any.
+#[doc(hidden)]
+pub async fn dispatch_rpc_message_scoped<S: SendAgent>(
+    state: RpcDispatchState<S>,
+    request: RpcMessage,
+    context: RpcDispatchContext,
+    native_mcp: Option<&NativeMcpScope>,
+) {
     let RpcDispatchState {
         agent,
         session_owners,
@@ -349,13 +361,14 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
         conn_id,
         tx,
     } = state;
-    let output = handle_rpc_message_with_context(
+    let output = handle_rpc_message_scoped(
         agent.as_ref(),
         &session_owners,
         &pending_elicitations,
         &conn_id,
         request,
         context,
+        native_mcp,
     )
     .await;
 
@@ -3713,11 +3726,6 @@ pub async fn handle_rpc_message<S: SendAgent>(
     .await
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    clippy::too_many_lines,
-    reason = "baseline debt; split, do not copy"
-)]
 pub async fn handle_rpc_message_with_context<S: SendAgent>(
     agent: &S,
     session_owners: &SessionOwnerMap,
@@ -3726,6 +3734,49 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
     req: RpcMessage,
     context: RpcDispatchContext,
 ) -> RpcDispatchOutput {
+    handle_rpc_message_scoped(
+        agent,
+        session_owners,
+        pending_elicitations,
+        conn_id,
+        req,
+        context,
+        None,
+    )
+    .await
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    clippy::too_many_lines,
+    reason = "baseline debt; split, do not copy"
+)]
+#[doc(hidden)]
+pub async fn handle_rpc_message_scoped<S: SendAgent>(
+    agent: &S,
+    session_owners: &SessionOwnerMap,
+    pending_elicitations: &PendingElicitationMap,
+    conn_id: &str,
+    req: RpcMessage,
+    context: RpcDispatchContext,
+    native_mcp: Option<&NativeMcpScope>,
+) -> RpcDispatchOutput {
+    if req.method == crate::native_mcp::MESSAGE_METHOD {
+        return RpcDispatchOutput {
+            notifications: Vec::new(),
+            response: req.id.map(|id| RpcResponse {
+                jsonrpc: "2.0".into(),
+                result: None,
+                error: Some(serde_json::json!(crate::native_mcp::reverse_request_error())),
+                id,
+            }),
+            notify_before_response: false,
+            load_release: None,
+        };
+    }
+    let scoped = native_mcp
+        .filter(|scope| scope.is_live())
+        .zip(agent.local());
     let rpc_method = req.method.clone();
     let rpc_params = req.params.clone();
     let mut notifications = Vec::new();
@@ -3736,9 +3787,10 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
     let result: Result<serde_json::Value, Error> =
         run_with_acp_span(&rpc_method, &rpc_params, async {
             let method = req.method.clone();
-            if has_native_mcp_declarations(&method, &req.params) {
-                return Err(Error::invalid_params()
-                    .data("Native MCP declarations require an initialized duplex ACP connection"));
+            if has_native_mcp_declarations(&method, &req.params)
+                && (scoped.is_none() || method == AGENT_METHOD_NAMES.session_fork)
+            {
+                return Err(no_native_mcp_route());
             }
             match method.as_str() {
                 m if m == AGENT_METHOD_NAMES.initialize => {
@@ -3803,7 +3855,10 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                         Ok(params) => {
                             // MCP attachments are now resolved internally by the
                             // materializer via the runtime attachment source.
-                            let response = agent.new_session(params).await;
+                            let response = match scoped {
+                                Some((scope, local)) => Box::pin(local.new_session_scoped(params, Some(scope))).await,
+                                None => agent.new_session(params).await,
+                            };
                             match response {
                                 Ok(r) => {
                                     let session_id = r.session_id.to_string();
@@ -3906,7 +3961,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     ) {
                         Ok(params) => {
                             rpc_session_load(
-                                agent,
+                                (agent, scoped),
                                 session_owners,
                                 conn_id,
                                 &context,
@@ -3926,7 +3981,10 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     ) {
                         Ok(params) => {
                             let session_id = params.session_id.to_string();
-                            let response = agent.resume_session(params).await;
+                            let response = match scoped {
+                                Some((scope, local)) => Box::pin(local.resume_session_scoped(params, Some(scope))).await,
+                                None => agent.resume_session(params).await,
+                            };
                             match response {
                                 Ok(r) => {
                                     attach_rpc_session(
@@ -4218,7 +4276,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
 /// dispatcher's stack frame does not grow with the sum of all arms
 /// (unoptimized builds give every arm's temporaries their own slots).
 fn rpc_session_load<'a, S: SendAgent>(
-    agent: &'a S,
+    (agent, scoped): (&'a S, Option<(&'a NativeMcpScope, &'a AgentHandle)>),
     session_owners: &'a SessionOwnerMap,
     conn_id: &'a str,
     context: &'a RpcDispatchContext,
@@ -4236,7 +4294,10 @@ fn rpc_session_load<'a, S: SendAgent>(
             .map(|delivery| delivery.begin_load(&session_id));
         // MCP attachments are now resolved internally by the
         // materializer via the runtime attachment source.
-        let response = agent.load_session(params).await;
+        let response = match scoped {
+            Some((scope, local)) => local.load_session_scoped(params, Some(scope)).await,
+            None => agent.load_session(params).await,
+        };
         match response {
             Ok(r) => {
                 // The cut and the translator seed read the

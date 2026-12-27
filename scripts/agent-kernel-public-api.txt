@@ -355,11 +355,13 @@ agent/handle/core.rs: fn impl AgentRuntime::from_config_uninstalled
 agent/handle/core.rs: fn impl AgentRuntime::from_config_with
 agent/handle/core.rs: fn impl AgentRuntime::is_shutdown
 agent/handle/core.rs: fn impl AgentRuntime::load_session
+agent/handle/core.rs: fn impl AgentRuntime::load_session_scoped
 agent/handle/core.rs: fn impl AgentRuntime::local_members
 agent/handle/core.rs: fn impl AgentRuntime::local_models
 agent/handle/core.rs: fn impl AgentRuntime::materialize_new_session
 agent/handle/core.rs: fn impl AgentRuntime::member_infos
 agent/handle/core.rs: fn impl AgentRuntime::new_session
+agent/handle/core.rs: fn impl AgentRuntime::new_session_scoped
 agent/handle/core.rs: fn impl AgentRuntime::notify_all_clients
 agent/handle/core.rs: fn impl AgentRuntime::pending_elicitations
 agent/handle/core.rs: fn impl AgentRuntime::persisted_session_title
@@ -417,6 +419,7 @@ agent/handle/runtime_observation.rs: struct ProbePause
 agent/handle/send_agent_config.rs: fn impl AgentRuntime::set_session_title
 agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::clear_delegate_model_overrides
 agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::delete_session_owned
+agent/handle/send_agent_lifecycle.rs: fn impl AgentRuntime::resume_session_scoped
 agent/handle/session_config.rs: fn impl AgentRuntime::create_driver
 agent/handle/session_config.rs: fn impl AgentRuntime::get_llm_config
 agent/handle/session_config.rs: fn impl AgentRuntime::get_session_limits
@@ -678,6 +681,7 @@ agent/mod.rs: mod mcp_server_set
 agent/mod.rs: mod mcp_skills
 agent/mod.rs: mod member_installers
 agent/mod.rs: mod messages
+agent/mod.rs: mod native_mcp
 agent/mod.rs: mod protocol
 agent/mod.rs: mod repository_delivery
 agent/mod.rs: mod session_actor
@@ -701,6 +705,32 @@ agent/mod.rs: use session_materializer::{PreparedSession, SessionMaterializer}
 agent/mod.rs: use session_registry::SessionRegistry
 agent/mod.rs: use snapshots::SnapshotState
 agent/mod.rs: use turn_control::{InputDelivery, SubmitInput, SubmitInputResult, TurnControlError}
+agent/native_mcp.rs: enum NativeMcpBindingKind
+agent/native_mcp.rs: enum NativeMcpFailure
+agent/native_mcp.rs: enum NativeMcpMethod
+agent/native_mcp.rs: field struct NativeMcpAttribution::session_id
+agent/native_mcp.rs: field struct NativeMcpAttribution::tool_call_id
+agent/native_mcp.rs: field struct NativeMcpBindingFailure::code
+agent/native_mcp.rs: field struct NativeMcpBindingFailure::kind
+agent/native_mcp.rs: field struct NativeMcpOperation::attribution
+agent/native_mcp.rs: field struct NativeMcpOperation::cancel
+agent/native_mcp.rs: field struct NativeMcpOperation::method
+agent/native_mcp.rs: field struct NativeMcpOperation::params
+agent/native_mcp.rs: field struct NativeMcpOperation::progress
+agent/native_mcp.rs: field struct NativeMcpProgress::message
+agent/native_mcp.rs: field struct NativeMcpProgress::progress
+agent/native_mcp.rs: field struct NativeMcpProgress::total
+agent/native_mcp.rs: fn impl NativeMcpScope::is_live
+agent/native_mcp.rs: fn impl NativeMcpScope::new
+agent/native_mcp.rs: fn impl NativeMcpScope::request
+agent/native_mcp.rs: fn no_native_mcp_route
+agent/native_mcp.rs: fn trait NativeMcpPort::request
+agent/native_mcp.rs: struct NativeMcpAttribution
+agent/native_mcp.rs: struct NativeMcpBindingFailure
+agent/native_mcp.rs: struct NativeMcpOperation
+agent/native_mcp.rs: struct NativeMcpProgress
+agent/native_mcp.rs: struct NativeMcpScope
+agent/native_mcp.rs: trait NativeMcpPort
 agent/objective.rs: enum CompletionDisposition
 agent/objective.rs: enum ObjectiveSource
 agent/objective.rs: field struct ObjectiveAmendment::directive

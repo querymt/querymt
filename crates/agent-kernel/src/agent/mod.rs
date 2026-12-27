@@ -34,6 +34,7 @@ pub mod mcp_server_set;
 pub mod mcp_skills;
 pub mod member_installers;
 pub mod messages;
+pub mod native_mcp;
 pub(crate) mod objective;
 pub mod protocol;
 #[doc(hidden)]
