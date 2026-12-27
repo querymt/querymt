@@ -134,21 +134,148 @@ fn map_call_result(result: CallToolResult) -> Result<Vec<ToolResultPart>, McpToo
         is_error,
         ..
     } = result;
-    let mut parts: Vec<ToolResultPart> = content
-        .into_iter()
-        .map(ToolResultPart::from_mcp_content)
-        .collect();
+    let parts = with_structured_fallback(
+        content
+            .into_iter()
+            .map(ToolResultPart::from_mcp_content)
+            .collect(),
+        structured_content.as_ref(),
+    );
+    if is_error == Some(true) {
+        Err(McpToolError::Reported { parts })
+    } else {
+        Ok(parts)
+    }
+}
+
+fn with_structured_fallback(
+    mut parts: Vec<ToolResultPart>,
+    structured: Option<&Value>,
+) -> Vec<ToolResultPart> {
     if parts.is_empty()
-        && let Some(value) = structured_content.filter(|v| !v.is_null())
+        && let Some(value) = structured.filter(|v| !v.is_null())
     {
         parts.push(ToolResultPart::Text {
             text: value.to_string(),
         });
     }
-    if is_error == Some(true) {
-        Err(McpToolError::Reported { parts })
+    parts
+}
+
+/// Conversion failures for a native MCP `tools/call` result, not transport errors.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NativeToolResultError {
+    /// A valid tool result with `isError: true`; deliver its parts as a failed tool outcome.
+    #[error("MCP tool reported an error")]
+    Reported { parts: Vec<ToolResultPart> },
+    #[error("MCP server requested additional input, which is not supported")]
+    InputRequiredUnsupported,
+    #[error("Invalid MCP tool result")]
+    InvalidResult,
+    #[error("Invalid media in MCP tool result")]
+    InvalidMedia,
+    #[error("MCP tool structured output does not match the declared schema")]
+    InvalidStructuredContent,
+}
+
+/// Convert the inner `tools/call` result after transport decoding and size checks.
+/// Pass the bound tool's already-compiled, offline output validator, if declared.
+/// Transport metadata is ignored, and validation errors do not retain raw input.
+pub fn map_native_call_result(
+    result: Value,
+    output_schema: Option<&jsonschema::Validator>,
+) -> Result<Vec<ToolResultPart>, NativeToolResultError> {
+    use NativeToolResultError as Error;
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CompleteResult {
+        #[serde(default)]
+        content: Vec<Value>,
+        structured_content: Option<Value>,
+        #[serde(default)]
+        is_error: bool,
+    }
+
+    let fields = result.as_object().ok_or(Error::InvalidResult)?;
+    match fields.get("resultType") {
+        None => {}
+        Some(Value::String(kind)) if kind == "complete" => {}
+        Some(Value::String(kind)) if kind == "input_required" => {
+            return Err(Error::InputRequiredUnsupported);
+        }
+        _ => return Err(Error::InvalidResult),
+    }
+    if !["content", "structuredContent", "isError"]
+        .iter()
+        .any(|field| fields.contains_key(*field))
+    {
+        return Err(Error::InvalidResult);
+    }
+    let structured_present = fields.contains_key("structuredContent");
+    let CompleteResult {
+        content,
+        structured_content,
+        is_error,
+    } = serde_json::from_value(result).map_err(|_| Error::InvalidResult)?;
+    let structured = structured_content
+        .as_ref()
+        .or(structured_present.then_some(&Value::Null));
+    if let Some(schema) = output_schema
+        && !structured.map_or(is_error, |value| schema.is_valid(value))
+    {
+        return Err(Error::InvalidStructuredContent);
+    }
+
+    let parts = content
+        .into_iter()
+        .map(map_native_block)
+        .collect::<Result<Vec<_>, _>>()?;
+    let parts = with_structured_fallback(parts, structured);
+    if is_error {
+        Err(Error::Reported { parts })
     } else {
         Ok(parts)
+    }
+}
+
+fn map_native_block(block: Value) -> Result<ToolResultPart, NativeToolResultError> {
+    use NativeToolResultError as Error;
+
+    match block.get("type").and_then(Value::as_str) {
+        Some("resource")
+            if block["resource"].get("text").is_some()
+                && block["resource"].get("blob").is_some() =>
+        {
+            // Do not let the untagged text variant swallow a binary payload.
+            Err(Error::InvalidResult)
+        }
+        Some("text" | "image" | "audio" | "resource_link" | "resource") => {
+            let block = serde_json::from_value(block).map_err(|_| Error::InvalidResult)?;
+            map_content_block(block, ContentMode::Native)
+        }
+        // rmcp rejects unknown discriminators before its typed fallback can run.
+        Some(kind) if !kind.is_empty() => Ok(native_json_content(block)),
+        _ => Err(Error::InvalidResult),
+    }
+}
+
+fn native_json_content(mut block: Value) -> ToolResultPart {
+    strip_content_metadata(&mut block);
+    ToolResultPart::Text {
+        text: block.to_string(),
+    }
+}
+
+fn strip_content_metadata(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.remove("_meta");
+            fields.values_mut().for_each(strip_content_metadata);
+        }
+        Value::Array(values) => values.iter_mut().for_each(strip_content_metadata),
+        _ => {}
     }
 }
 
@@ -220,68 +347,61 @@ fn declares_read_only(tool: &RmcpTool) -> bool {
 /// falls back to an opaque attachment rather than fabricating a concrete type.
 impl ToolResultPart {
     pub fn from_mcp_content(block: ContentBlock) -> Self {
-        let b64 = base64::engine::general_purpose::STANDARD;
-        match block {
-            ContentBlock::Text(t) => ToolResultPart::Text { text: t.text },
-            ContentBlock::Image(img) => attachment_part(
-                MediaKind::Image,
-                Some(img.mime_type),
-                b64.decode(&img.data).unwrap_or_default(),
-                None,
-            ),
-            ContentBlock::Audio(a) => attachment_part(
-                MediaKind::Audio,
-                Some(a.mime_type),
-                b64.decode(&a.data).unwrap_or_default(),
-                None,
-            ),
-            ContentBlock::Resource(r) => match r.resource {
-                ResourceContents::TextResourceContents { text, .. } => {
-                    ToolResultPart::Text { text }
-                }
-                ResourceContents::BlobResourceContents {
-                    blob, mime_type, ..
-                } => attachment_part(
-                    MediaKind::Document,
-                    mime_type,
-                    b64.decode(&blob).unwrap_or_default(),
-                    None,
-                ),
-                // Non-exhaustive: preserve unknown variants as JSON.
-                other => ToolResultPart::Text {
-                    text: serde_json::to_string(&other).unwrap_or_default(),
-                },
-            },
-            ContentBlock::ResourceLink(r) => {
-                let kind = r
-                    .mime_type
-                    .as_deref()
-                    .and_then(media_kind_for_mime)
-                    .unwrap_or(MediaKind::Other);
-                let media_type = r.mime_type.as_deref().and_then(|m| m.parse().ok());
-                let mut media = MediaPart::new(kind, media_type, MediaSource::Url { url: r.uri })
-                    .unwrap_or_else(|_| {
-                        MediaPart::new(
-                            MediaKind::Other,
-                            None,
-                            MediaSource::Url { url: String::new() },
-                        )
-                        .expect("opaque URL attachment without media type is always valid")
-                    });
-                media.filename = Some(r.name);
-                media.detail = r.description;
-                ToolResultPart::Attachment(Box::new(media))
-            }
-            // `ContentBlock` is non-exhaustive: preserve unknown future block
-            // types as their JSON form rather than silently dropping them.
-            other => ToolResultPart::Text {
-                text: serde_json::to_string(&other).unwrap_or_default(),
-            },
-        }
+        map_content_block(block, ContentMode::Peer).expect("peer content conversion is infallible")
     }
 }
 
-/// Classify a raw MIME string into a broad media kind when possible.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContentMode {
+    Peer,
+    Native,
+}
+
+fn map_content_block(
+    block: ContentBlock,
+    mode: ContentMode,
+) -> Result<ToolResultPart, NativeToolResultError> {
+    let part = match block {
+        ContentBlock::Text(t) => ToolResultPart::Text { text: t.text },
+        ContentBlock::Image(img) => {
+            inline_attachment(MediaKind::Image, Some(img.mime_type), &img.data, mode)?
+        }
+        ContentBlock::Audio(a) => {
+            inline_attachment(MediaKind::Audio, Some(a.mime_type), &a.data, mode)?
+        }
+        ContentBlock::Resource(r) => match r.resource {
+            ResourceContents::TextResourceContents {
+                text, mime_type, ..
+            } => {
+                parse_mcp_mime(mime_type.as_deref(), mode)?;
+                ToolResultPart::Text { text }
+            }
+            ResourceContents::BlobResourceContents {
+                blob, mime_type, ..
+            } => inline_attachment(MediaKind::Document, mime_type, &blob, mode)?,
+            // The typed union is non-exhaustive.
+            other => fallback_content(&other, mode)?,
+        },
+        ContentBlock::ResourceLink(r) => {
+            let media_type = parse_mcp_mime(r.mime_type.as_deref(), mode)?;
+            // Legacy peers can still classify a wildcard even though it cannot
+            // appear as a canonical attachment MIME type.
+            let kind = r
+                .mime_type
+                .as_deref()
+                .and_then(media_kind_for_mime)
+                .unwrap_or(MediaKind::Other);
+            let mut media =
+                mcp_media_part(kind, media_type, MediaSource::Url { url: r.uri }, mode)?;
+            media.filename = Some(r.name);
+            media.detail = r.description;
+            ToolResultPart::Attachment(Box::new(media))
+        }
+        other => fallback_content(&other, mode)?,
+    };
+    Ok(part)
+}
+
 fn media_kind_for_mime(mime: &str) -> Option<MediaKind> {
     let parsed: mime::Mime = mime.parse().ok()?;
     Some(match parsed.type_().as_str() {
@@ -292,28 +412,84 @@ fn media_kind_for_mime(mime: &str) -> Option<MediaKind> {
     })
 }
 
-/// Build a canonical attachment part from MCP inline bytes.
-///
-/// A valid declared MIME type is preserved; an invalid or missing one yields an
-/// opaque attachment rather than an invalid canonical value.
-fn attachment_part(
+fn fallback_content(
+    value: &impl serde::Serialize,
+    mode: ContentMode,
+) -> Result<ToolResultPart, NativeToolResultError> {
+    if mode == ContentMode::Native {
+        let value =
+            serde_json::to_value(value).map_err(|_| NativeToolResultError::InvalidResult)?;
+        Ok(native_json_content(value))
+    } else {
+        Ok(ToolResultPart::Text {
+            text: serde_json::to_string(value).unwrap_or_default(),
+        })
+    }
+}
+
+fn parse_mcp_mime(
+    mime: Option<&str>,
+    mode: ContentMode,
+) -> Result<Option<MediaType>, NativeToolResultError> {
+    match mime.map(str::parse).transpose() {
+        Ok(media_type) => Ok(media_type),
+        Err(_) if mode == ContentMode::Peer => Ok(None),
+        Err(_) => Err(NativeToolResultError::InvalidMedia),
+    }
+}
+
+fn inline_attachment(
     kind: MediaKind,
     mime: Option<String>,
-    data: Vec<u8>,
-    filename: Option<String>,
-) -> ToolResultPart {
-    let media_type: Option<MediaType> = mime.as_deref().and_then(|m| m.parse().ok());
-    let mut media =
-        MediaPart::new(kind, media_type, MediaSource::Inline { data }).unwrap_or_else(|_| {
-            MediaPart::new(
-                MediaKind::Other,
-                None,
-                MediaSource::Url { url: String::new() },
-            )
-            .expect("opaque attachment without media type is always valid")
-        });
-    media.filename = filename;
-    ToolResultPart::Attachment(Box::new(media))
+    encoded: &str,
+    mode: ContentMode,
+) -> Result<ToolResultPart, NativeToolResultError> {
+    use NativeToolResultError::InvalidMedia;
+
+    let mut media_type = parse_mcp_mime(mime.as_deref(), mode)?;
+    let decoded = base64::engine::general_purpose::STANDARD.decode(encoded);
+    let data = if mode == ContentMode::Native {
+        let data = decoded.map_err(|_| InvalidMedia)?;
+        if let Some(expected) = match kind {
+            MediaKind::Image => Some("image"),
+            MediaKind::Audio => Some("audio"),
+            _ => None,
+        } {
+            if data.is_empty() || media_type.as_ref().map(MediaType::type_) != Some(expected) {
+                return Err(InvalidMedia);
+            }
+        } else if media_type.is_none() {
+            // Blob resources may omit MIME; keep the bytes as a generic attachment.
+            media_type = Some(
+                "application/octet-stream"
+                    .parse()
+                    .expect("valid MIME constant"),
+            );
+        }
+        data
+    } else {
+        decoded.unwrap_or_default()
+    };
+    let media = mcp_media_part(kind, media_type, MediaSource::Inline { data }, mode)?;
+    Ok(ToolResultPart::Attachment(Box::new(media)))
+}
+
+fn mcp_media_part(
+    kind: MediaKind,
+    media_type: Option<MediaType>,
+    source: MediaSource,
+    mode: ContentMode,
+) -> Result<MediaPart, NativeToolResultError> {
+    match MediaPart::new(kind, media_type, source) {
+        Ok(media) => Ok(media),
+        Err(_) if mode == ContentMode::Peer => Ok(MediaPart::new(
+            MediaKind::Other,
+            None,
+            MediaSource::Url { url: String::new() },
+        )
+        .expect("opaque attachment without media type is always valid")),
+        Err(_) => Err(NativeToolResultError::InvalidMedia),
+    }
 }
 
 #[async_trait]
@@ -674,6 +850,156 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(texts(&parts), [r#"{"temp":21}"#]);
+    }
+
+    #[test]
+    fn mixed_media_and_structured_output() {
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+        let validator = jsonschema::draft202012::new(&json!({
+            "type": "object", "required": ["temp"], "properties": {"temp": {"type": "integer"}}
+        }))
+        .unwrap();
+        let structured = json!({"temp": 21});
+        let mixed = json!({
+            "resultType": "complete",
+            "content": [
+                {"type": "text", "text": "21 degrees"},
+                {"type": "image", "data": PNG, "mimeType": "image/png"}
+            ],
+            "structuredContent": structured,
+            "_meta": {"private": "ignored"}
+        });
+        let parts = map_native_call_result(mixed.clone(), Some(&validator)).unwrap();
+        let [
+            ToolResultPart::Text { text },
+            ToolResultPart::Attachment(image),
+        ] = parts.as_slice()
+        else {
+            panic!("expected exactly one text block followed by one image");
+        };
+        assert_eq!(text, "21 degrees");
+        assert_eq!(image.kind, MediaKind::Image);
+        assert_eq!(image.media_type().unwrap().to_string(), "image/png");
+        let expected = base64::engine::general_purpose::STANDARD
+            .decode(PNG)
+            .unwrap();
+        assert!(matches!(image.source(), MediaSource::Inline { data } if *data == expected));
+
+        let parts =
+            map_native_call_result(json!({"structuredContent": structured}), Some(&validator))
+                .unwrap();
+        assert_eq!(texts(&parts), [structured.to_string()]);
+
+        let mut malformed = mixed.clone();
+        malformed["content"][1]["data"] = json!("not base64!");
+        assert!(
+            matches!(
+                map_native_call_result(malformed.clone(), Some(&validator)),
+                Err(NativeToolResultError::InvalidMedia)
+            ),
+            "invalid base64 must not become a successful empty image"
+        );
+        assert!(matches!(
+            &map_call_result(result(malformed)).unwrap()[1],
+            ToolResultPart::Attachment(image)
+                if matches!(image.source(), MediaSource::Inline { data } if data.is_empty())
+        ));
+
+        for invalid in [json!({"temp": "invalid"}), Value::Null] {
+            let mut mismatched = mixed.clone();
+            mismatched["structuredContent"] = invalid;
+            assert!(matches!(
+                map_native_call_result(mismatched, Some(&validator)),
+                Err(NativeToolResultError::InvalidStructuredContent)
+            ));
+        }
+        let nullable = jsonschema::draft202012::new(&json!({"type": "null"})).unwrap();
+        for schema in [None, Some(&nullable)] {
+            assert!(
+                map_native_call_result(json!({"structuredContent": null}), schema)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        let reported = map_native_call_result(
+            json!({"isError": true, "content": [{"type": "text", "text": "unavailable"}]}),
+            Some(&validator),
+        );
+        assert!(matches!(
+            reported,
+            Err(NativeToolResultError::Reported { parts }) if texts(&parts) == ["unavailable"]
+        ));
+    }
+
+    #[test]
+    fn mixed_media_and_structured_output_validates_native_blocks() {
+        let resource = json!({"content": [{"type": "resource", "resource": {
+            "uri": "example:text", "text": "body", "mimeType": "invalid"
+        }}]});
+        let peer = map_call_result(result(resource.clone())).unwrap();
+        assert_eq!(texts(&peer), ["body"]);
+        assert!(matches!(
+            map_native_call_result(resource, None),
+            Err(NativeToolResultError::InvalidMedia)
+        ));
+
+        for block in [
+            json!({"type": "image", "data": "aGk=", "mimeType": "text/plain"}),
+            json!({"type": "image", "data": "", "mimeType": "image/png"}),
+            json!({"type": "audio", "data": "bad!", "mimeType": "audio/wav"}),
+            json!({"type": "audio", "data": "aGk=", "mimeType": "audio/*"}),
+            json!({"type": "resource", "resource": {"uri": "example:blob", "blob": "bad!"}}),
+        ] {
+            assert!(matches!(
+                map_native_call_result(json!({"content": [block]}), None),
+                Err(NativeToolResultError::InvalidMedia)
+            ));
+        }
+
+        let parts = map_native_call_result(json!({
+            "content": [
+                {"type": "hologram", "payload": [{"value": 1, "_meta": "nested"}], "_meta": "block"},
+                {"type": "resource", "resource": {"uri": "example:blob", "blob": "aGk="}}
+            ],
+            "_meta": "result"
+        }), None).unwrap();
+        let [
+            ToolResultPart::Text { text },
+            ToolResultPart::Attachment(blob),
+        ] = parts.as_slice()
+        else {
+            panic!("expected safe JSON text followed by a blob attachment");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            json!({"type": "hologram", "payload": [{"value": 1}]})
+        );
+        assert!(matches!(blob.source(), MediaSource::Inline { data } if data == b"hi"));
+        assert_eq!(
+            blob.media_type().unwrap().to_string(),
+            "application/octet-stream"
+        );
+
+        for invalid in [
+            Value::Null,
+            json!({"_meta": "not a result"}),
+            json!({"content": [{"type": "text"}]}),
+            json!({"content": [], "resultType": "task"}),
+            json!({"content": [], "resultType": null}),
+        ] {
+            assert!(matches!(
+                map_native_call_result(invalid, None),
+                Err(NativeToolResultError::InvalidResult)
+            ));
+        }
+        assert!(matches!(
+            map_native_call_result(
+                json!({"resultType": "input_required", "requestState": "opaque"}),
+                None
+            ),
+            Err(NativeToolResultError::InputRequiredUnsupported)
+        ));
     }
 
     #[test]
