@@ -217,14 +217,18 @@ pub(crate) fn advertise_mcp_provider_methods(
 ) {
     if crate::shared::normalize_querymt_ext_method(method) != "querymt/capabilities"
         || !scope.is_some_and(NativeMcpScope::is_live)
-        || runtime
-            .runtime_state()
-            .get::<McpProviderMethods>()
-            .is_none()
     {
         return;
     }
-    if let Some(methods) = response.get_mut("methods").and_then(Value::as_array_mut) {
+    if let Some(response) = response.as_object_mut() {
+        response.insert("nativeMcpToolApproval".into(), Value::Bool(true));
+    }
+    if runtime
+        .runtime_state()
+        .get::<McpProviderMethods>()
+        .is_some()
+        && let Some(methods) = response.get_mut("methods").and_then(Value::as_array_mut)
+    {
         methods.extend([ATTACH_MCP_PROVIDER, DETACH_MCP_PROVIDER].map(Value::from));
     }
 }

@@ -766,10 +766,20 @@ impl McpToolState {
             if !catalog
                 .tools
                 .iter()
-                .map(|tool| (&tool.descriptor, &tool.output_definition))
-                .eq(tools
-                    .iter()
-                    .map(|tool| (&tool.descriptor, &tool.output_definition)))
+                .map(|tool| {
+                    (
+                        &tool.descriptor,
+                        &tool.output_definition,
+                        tool.requires_approval,
+                    )
+                })
+                .eq(tools.iter().map(|tool| {
+                    (
+                        &tool.descriptor,
+                        &tool.output_definition,
+                        tool.requires_approval,
+                    )
+                }))
             {
                 catalog.tools = tools;
                 changed = true;

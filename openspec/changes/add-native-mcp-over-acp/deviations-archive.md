@@ -11,6 +11,17 @@
 - RULING DEV-33: (accept) The 18-line increase implements required shared admission for live attachments while preserving strict policy and base overrides. No compensating reduction is warranted.
 - AMEND tasks.md DEV-33: Raise the measured kernel production-line allowance from 51,071 to 51,089 for unified native attachment admission and live independent attachment exemptions. Preserve the public-item snapshot, test-support allowance and package boundaries.
 
+## DEV-34: Account for native per-call approval
+- Ref: `mcp-tool-invocation` delta; design sections 4 and 5.
+- Planned: Use ordinary approvals without a native catalog marker or capability flag and preserve the kernel allowance.
+- Implemented: As directed, advertise and enforce an opt-in native catalog requirement, and invalidate grants when it changes. Raise the production allowance from 51,089 to the measured 51,115 after lint cleanup; no existing public Rust contract or dependency edge changed.
+- Why: A provider can demand a fresh user decision without granting itself permission or forwarding private metadata.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter
+- RULING DEV-34: (accept) The 26-line post-lint increase implements required native per-call approval enforcement and grant invalidation without weakening existing approval policy.
+- AMEND tasks.md DEV-34: Raise the measured kernel production-line allowance from 51,089 to 51,115 after lint cleanup for native per-call approval enforcement and grant invalidation. Preserve the public-item snapshot, test-support allowance and package boundaries.
+
 ## DEV-32: Keep unanswered SDK cancellation local to its operation
 
 - Ref: `design.md`, decision 5; tasks 2.3 and 2.4.

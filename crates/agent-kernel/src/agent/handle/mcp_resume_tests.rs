@@ -140,7 +140,11 @@ mod native_catalog_tests {
     use serde_json::{Value, json};
 
     #[derive(Default)]
-    pub(super) struct CatalogPeer(Mutex<Vec<&'static str>>, Mutex<Option<Arc<PageBarrier>>>);
+    pub(super) struct CatalogPeer(
+        Mutex<Vec<&'static str>>,
+        Mutex<Option<Arc<PageBarrier>>>,
+        std::sync::atomic::AtomicBool,
+    );
 
     #[derive(Default)]
     struct PageBarrier {
@@ -210,9 +214,14 @@ mod native_catalog_tests {
                     ("invalid-schema", None) => {
                         json!({"tools": [tool("secret", json!({"type": "object", "required": [false]}))]})
                     }
+                    ("paged", None) => json!({"tools": [{
+                        "name":"first", "inputSchema": object,
+                        "_meta": {"querymt/toolApproval": true, "other/toolApproval": "everyCall"}
+                    }], "nextCursor": "next"}),
                     (_, None) => json!({"tools": [tool("first", object)], "nextCursor": "next"}),
                     ("paged", Some("next")) => json!({"tools": [{
                         "name": "second", "description": "nested inputs",
+                        "_meta": {"querymt/toolApproval": if self.2.load(std::sync::atomic::Ordering::Relaxed) { "everyCall" } else { "unknown" }},
                         "inputSchema": {"type": "object", "properties": {"child": {"type": "object", "properties": {"label": {"type": "string"}}}}}
                     }]}),
                     ("duplicate", Some("next")) => json!({"tools": [tool("first", object)]}),
@@ -222,6 +231,9 @@ mod native_catalog_tests {
                     ("failed-page", Some("next")) => return Err(NativeMcpFailure::InvalidCarrier),
                     _ => panic!("unexpected tools/list"),
                 },
+                NativeMcpMethod::CallTool if op.params["name"] == "first" => {
+                    json!({"content": [{"type": "text", "text": "unmarked"}]})
+                }
                 NativeMcpMethod::CallTool => {
                     assert_eq!(id, "paged");
                     assert_eq!(op.params["name"], "second");
@@ -342,6 +354,131 @@ mod native_catalog_tests {
         })
         .await
         .expect("a fresh approval must be requested")
+    }
+
+    async fn check_native_permission(
+        pending: &crate::elicitation::PendingElicitationMap,
+        id: &str,
+        args: &Value,
+        marked: bool,
+    ) {
+        use crate::elicitation::InteractionKind;
+        let entries = pending.lock().await;
+        let InteractionKind::Permission { request } = &entries[id].kind else {
+            panic!("expected a permission question");
+        };
+        let request = serde_json::to_value(request).unwrap();
+        assert_eq!(&request["toolCall"]["rawInput"], args);
+        let options: Vec<_> = request["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["optionId"].as_str().unwrap())
+            .collect();
+        if marked {
+            assert_eq!(options, ["allow_once", "reject"]);
+        } else {
+            assert_eq!(options, ["allow_once", "allow_session", "reject"]);
+        }
+    }
+
+    async fn elapse_approval_time(seconds: u64) {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        tokio::time::resume();
+    }
+
+    #[tokio::test]
+    async fn native_catalog_requires_approval_on_every_call() {
+        use crate::elicitation::{ElicitationResponse, resolve_in_map};
+        use std::sync::atomic::Ordering;
+
+        let permissions: crate::config::PermissionsConfig =
+            serde_json::from_value(json!({"ask": ["paged.second"], "timeout_sec": 180})).unwrap();
+        let rig = Rig::build(&[], |builder| {
+            builder.with_permissions(permissions.to_permissions())
+        })
+        .await;
+        let mut events = rig.handle.subscribe_events();
+        let pending = &rig.config.pending_elicitations;
+        for attached in [false, true] {
+            let (peer, scope) = catalog_scope();
+            let server = McpServer::Acp(McpServerAcp::new("paged", "paged"));
+            let session = if attached {
+                let session = rig.new_session(vec![]).await;
+                rig.handle
+                    .attach_native_mcp_provider(&session, &scope, server)
+                    .await
+                    .unwrap();
+                session
+            } else {
+                rig.handle
+                    .new_session_scoped(
+                        NewSessionRequest::new(rig.dir()).mcp_servers(vec![server]),
+                        Some(&scope),
+                    )
+                    .await
+                    .unwrap()
+                    .session_id
+                    .to_string()
+            };
+            let args = json!({"child": {"label": "ok"}});
+            let count_calls = || peer.0.lock().iter().filter(|op| **op == "call").count();
+            for (id, option, marked, before, after) in [
+                ("old-grant", "allow_session", false, 0, 1),
+                ("fresh-mark", "allow_once", true, 1, 2),
+                ("refused", "reject", true, 2, 2),
+                ("mark-removed", "reject", false, 3, 3),
+            ] {
+                let previous = peer.2.swap(marked, Ordering::Relaxed);
+                if previous != marked {
+                    elapse_approval_time(601).await;
+                }
+                rig.provider.call_next(id, "second", args.clone());
+                let wait_seconds = if id == "fresh-mark" { 61 } else { 0 };
+                let answer = async {
+                    let (permission, owner) = wait_for_permission(pending).await;
+                    assert_eq!(owner, session);
+                    assert_eq!(count_calls(), before, "no dispatch before approval");
+                    check_native_permission(pending, &permission, &args, marked).await;
+                    // The operation has not reached the port, even after its full deadline.
+                    elapse_approval_time(wait_seconds).await;
+                    assert_eq!(count_calls(), before);
+                    resolve_in_map(
+                        pending,
+                        Some(&session),
+                        &permission,
+                        "controller",
+                        None,
+                        ElicitationResponse::permission_selected(option),
+                    )
+                    .await
+                    .unwrap();
+                };
+                use crate::acp::protocol::{ContentBlock, PromptRequest, TextContent};
+                let prompt = PromptRequest::new(
+                    session.clone(),
+                    vec![ContentBlock::Text(TextContent::new("call the tool"))],
+                );
+                let (response, ()) = tokio::join!(
+                    tokio::time::timeout(Duration::from_secs(120), rig.handle.prompt(prompt)),
+                    answer
+                );
+                response.expect("the prompt finishes").expect("prompt");
+                let result = until_tool_end(&mut events, id).await;
+                assert_eq!(permission_requests(&result), 1);
+                assert_eq!(tool_end(&result).0, option == "reject");
+                assert_eq!(count_calls(), after);
+                if id == "refused" {
+                    rig.provider.call_next("unmarked", "first", json!({}));
+                    rig.prompt(&session, "call the sibling").await;
+                    let result = until_tool_end(&mut events, "unmarked").await;
+                    assert_eq!(permission_requests(&result), 0);
+                    assert_eq!(tool_end(&result), (false, "unmarked".into()));
+                    assert_eq!(count_calls(), 3);
+                }
+            }
+        }
     }
 
     #[tokio::test]

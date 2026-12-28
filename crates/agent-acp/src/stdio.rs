@@ -2111,6 +2111,7 @@ mod stdio_tests {
                 provider.request(4, "_querymt/capabilities", json!({})).await;
                 let report = provider.response(4).await;
                 assert_provider_method_listing(&report["result"]["methods"]);
+                assert_eq!(report["result"]["nativeMcpToolApproval"], true);
 
                 provider.request(5, "_querymt/session/attachMcpProvider", json!({
                     "sessionId": session,

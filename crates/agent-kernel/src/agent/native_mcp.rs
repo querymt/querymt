@@ -237,6 +237,7 @@ impl Drop for NativeCatalog {
 pub(crate) struct NativeTool {
     pub(crate) route: Arc<NativeRoute>,
     pub(crate) descriptor: querymt::chat::Tool,
+    pub(crate) requires_approval: bool,
     pub(crate) input_schema: jsonschema::Validator,
     pub(crate) output_definition: Option<Arc<Map<String, Value>>>,
     pub(crate) output_schema: Option<jsonschema::Validator>,
@@ -350,12 +351,15 @@ pub(crate) async fn read_catalog(
                     .as_deref()
                     .map(build_catalog_validator)
                     .transpose()?;
-                tool.meta = None;
+                let requires_approval = tool.meta.take().is_some_and(|meta| {
+                    meta.get("querymt/toolApproval").and_then(Value::as_str) == Some("everyCall")
+                });
                 let descriptor = querymt::chat::Tool::try_from(tool)
                     .map_err(|_| NativeMcpFailure::InvalidResult)?;
                 tools.push(Arc::new(NativeTool {
                     route: route.clone(),
                     descriptor,
+                    requires_approval,
                     input_schema,
                     output_definition,
                     output_schema,

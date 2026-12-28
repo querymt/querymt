@@ -971,6 +971,10 @@ The client replies on that connection with the **outer** ID and an MCP outcome i
 
 The agent next sends `tools/list` with fresh IDs and the same required inner metadata. The provider can return `{"result":{"tools":[{"name":"native_probe","inputSchema":{"type":"object"}}],"ttlMs":60000,"cacheScope":"private"}}` as the outer response's `result` value. No MCP handshake is exchanged. Discovery and listing have neither `sessionId` nor `toolCallId`; an approved `tools/call` after setup may include both when that connection has the active declaration and the IDs are known. `$/cancel_request` targets the outer ACP ID, not the inner `requestId`.
 
+#### Per-call approval
+
+Before offering native tools, providers can query `_querymt/capabilities` for `nativeMcpToolApproval: true`. On supporting connections, set `"_meta": {"querymt/toolApproval": "everyCall"}` on an individual tool in `tools/list` to require explicit approval for each call. This applies to both declared and independently attached native tools, not HTTP or stdio MCP servers. The approval includes the complete arguments and offers no session-wide grant. A refusal sends nothing to the provider, and the call deadline starts only after approval. Other values and unrelated tool metadata are ignored, and changing the mark in a refreshed catalog invalidates prior grants for that binding.
+
 #### Limits and cancellation
 
 | Limit | Client-visible behavior |

@@ -9,6 +9,13 @@ QueryMT SHALL run native tools through normal argument validation, scheduling, h
 - **WHEN** a provider other than the controller serves an ask-required tool and attempts to answer the controller's permission request
 - **THEN** the attempt cannot authorize a call, refusal or timeout sends nothing to the provider, and only a valid grant for a fresh call sends its approved arguments once
 
+### Requirement: Native catalogs can require fresh approval
+On native MCP connections QueryMT SHALL advertise `nativeMcpToolApproval: true` in `_querymt/capabilities`. For native tools only, `tools/list` `_meta["querymt/toolApproval"]: "everyCall"` SHALL require fresh user approval before dispatch, give no session grant, and never override a refusal or block. QueryMT SHALL ignore other values and discard other tool metadata. A changed marker on refresh SHALL invalidate grants for that binding. Approval wait SHALL NOT consume the native deadline.
+
+#### Scenario: Native catalog requires approval on every call
+- **WHEN** a provider marks one tool and leaves a sibling unmarked
+- **THEN** each valid marked call requests approval with the complete arguments, no session option and no dispatch before consent or after refusal; consent after 60 seconds can still start a call, and the unmarked sibling follows ordinary approval policy
+
 ### Requirement: Native outcomes use normal tool reporting
 QueryMT SHALL preserve ordered content and in-band errors through the usual tool result path. It SHALL preserve valid image data and MIME type as media, render non-null structured-only results as JSON text and never duplicate blocks with structured content. Invalid media and unsupported result types SHALL fail explicitly. Only matching active progress SHALL enter the normal transient throttled update path.
 

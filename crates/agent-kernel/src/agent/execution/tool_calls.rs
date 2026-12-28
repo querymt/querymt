@@ -363,7 +363,7 @@ async fn prepare_tool_call_inner(
         );
     }
 
-    let approval = match hook_result.permission_decision {
+    let approval = target.enforce_native_approval(match hook_result.permission_decision {
         Some(crate::extension::hook_stages::PreToolPermissionDecision::Allow) => ApprovalNeed::None,
         Some(crate::extension::hook_stages::PreToolPermissionDecision::Ask { reason }) => {
             ApprovalNeed::EveryCall { reason }
@@ -372,7 +372,7 @@ async fn prepare_tool_call_inner(
             .permissions
             .need(target.tool_ref(&call.function.name))
             .stricter(target.default_approval()),
-    };
+    });
     let hook_contexts = hook_result.context_contributions;
 
     // A hook replacement is normalised like model input. A conflict inside it
@@ -1002,6 +1002,14 @@ impl ToolTarget {
         ToolRef {
             name,
             server: self.server(),
+        }
+    }
+
+    fn enforce_native_approval(&self, approval: ApprovalNeed) -> ApprovalNeed {
+        if matches!(self, Self::Native(tool) if tool.requires_approval) {
+            approval.stricter(ApprovalNeed::EveryCall { reason: None })
+        } else {
+            approval
         }
     }
 
@@ -1933,7 +1941,11 @@ async fn decide_approval(
         );
     }
     match hook_decision.decision {
-        Some(PermissionRequestDecision::Allow) => return Ok(Approval::Granted),
+        Some(PermissionRequestDecision::Allow)
+            if !subject.native.is_some_and(|tool| tool.requires_approval) =>
+        {
+            return Ok(Approval::Granted);
+        }
         Some(PermissionRequestDecision::Deny { message }) => {
             log::debug!(
                 "Session {}: permission hook denied {}: {}",
@@ -1943,7 +1955,7 @@ async fn decide_approval(
             );
             return Ok(Approval::Denied(Denial::Hook(message)));
         }
-        None => {}
+        Some(PermissionRequestDecision::Allow) | None => {}
     }
 
     Ok(prompt_user(config, env, turn, call_id, subject, args, &need).await)
@@ -2069,7 +2081,7 @@ async fn prompt_user(
     // options never grant.
     let decision = answer.and_then(|response| match response.selected_permission_option() {
         Some(OPTION_ALLOW_ONCE) => Ok(false),
-        Some(OPTION_ALLOW_SESSION) => Ok(true),
+        Some(OPTION_ALLOW_SESSION) if matches!(need, ApprovalNeed::Session) => Ok(true),
         _ => Err(Denial::Rejected),
     });
 
@@ -2083,7 +2095,7 @@ async fn prompt_user(
 
     match decision {
         Ok(session_wide) => {
-            if session_wide && matches!(need, ApprovalNeed::Session) {
+            if session_wide {
                 if let Some(native) = subject.native {
                     if native_is_available(env, native, tool) {
                         env.runtime.native_grants.lock().push(Arc::downgrade(native));
