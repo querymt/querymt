@@ -225,14 +225,16 @@ pane only through its methods.
 - The Inbox and inline session rows use the same `RequestCards` renderer. Ordinary approval
   cards show the full argument text prepared from the permission request (see
   [agent-connection.md](agent-connection.md#inbound-routing-on_incoming)), not a transcript
-  preview. A nonempty argument block preserves line breaks and indentation in monospace
-  without wrapping. Its viewport grows with the content up to 192 design px, then scrolls;
-  wide lines scroll sideways. The actions sit outside the viewport. Each renderer keeps a
-  scroll handle per request key and drops it when the request leaves the store. A wheel event
-  over an overflowing axis stays in the argument viewport rather than scrolling the page
-  or transcript. When a hook supplies a reason as the request title, `permission_detail`
-  can append `Tool: <name>.` from the matching open session's `Run <name>` tool call, using
-  the tool call ID. The argument text does not depend on that lookup.
+  preview. A nonempty argument block preserves line breaks and indentation in monospace.
+  Lines wrap at the card width, including long words with no break opportunities. The
+  viewport grows up to 192 design px and scrolls only vertically when the text exceeds that
+  height. The actions sit outside the viewport and do not move when the arguments scroll.
+  Each renderer keeps a scroll handle per request key and drops it when the request leaves
+  the store. A wheel event with a vertical delta over overflowing arguments stays in the
+  viewport rather than scrolling the page or transcript. When a hook supplies a reason as
+  the request title, `permission_detail` can append `Tool: <name>.` from the matching open
+  session's `Run <name>` tool call, using the tool call ID. The argument text does not depend
+  on that lookup.
 - An elicitation card (not a permission card) has a "Copy question" button (`request-copy`,
   the kit's `Clipboard`) at the end of its header, answered or not. It copies
   `store::request_help::request_text`: `# title`, the detail (left out when it repeats the
@@ -1257,7 +1259,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mesh_join/cards.rs` | The Join dialog's card per stage (`JoinView`, restart question, steps, form with preview); its buttons are kit buttons found by their own ids (`join-submit`, `join-restart-ok`, ...). |
 | `../src/ui/start/state.rs` | `StartUi`: the Start page state, with the nested `OptionSelect`; `start/regions.rs` is `render_start` by region (`StartView`). |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`; its trigger is findable by id). |
-| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button, the stepped question card (`step_bar`, `RequestCards::steps`; `inbox_step_for_test` for the film harness); ordinary approval arguments (`RequestCards::approval_arguments`, `summary_fill`) and the tool-name hint (`permission_detail`). `inbox/stepper_tests.rs` checks the same argument text in both layouts. |
+| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button, the stepped question card (`step_bar`, `RequestCards::steps`; `inbox_step_for_test` for the film harness); wrapped approval arguments with vertical-only scrolling (`RequestCards::approval_arguments`, `summary_fill`) and the tool-name hint (`permission_detail`). `inbox/stepper_tests.rs` checks argument formatting, long-word wrapping, and scrolling without moving the actions in both layouts. |
 | `../src/ui/segment_bar.rs` | The segmented progress bar (one capsule cut into sections, rounded at its two ends) shared by the quick panel's session bars and the stepped question card. |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", the sources, search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |

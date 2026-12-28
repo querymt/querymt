@@ -155,8 +155,9 @@ mark, which a disconnect does not clear.
     fields rather than dropping entries. Other multi-field objects show each `key: value`
     on its own line, with strings unescaped and non-strings as JSON. A lone familiar field
     (for example `path` or `query`) shows just its value if it is a nonempty string.
-    Another lone multiline string keeps its key and line breaks. Other lone fields,
-    including empty strings, use JSON.
+    A string-valued `script` is shown as `script: <text>`, not JSON, even on one line;
+    any other lone multiline string not covered above also keeps its key and line breaks.
+    Remaining lone fields use JSON.
     A nonempty bare string is shown as written; other non-object values use JSON. An empty
     object shows no argument block. Missing or null input falls back to all available
     `locations[].path` values, one per line. `accept_delegation_result` with a parsed
@@ -361,7 +362,7 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/types/session.rs` | `SessionSummary` (`not_attached`: a session of a node that answers, without an attachment here, by `connectionState` and the observation's `reason`; the load that opens it, or a `runtimeChanged`, clears it, other unknown statuses stay "Status unavailable"), `Worktree`, `RemoteOwner`, `Attachment`. |
 | `../src/store/types/mesh.rs` | `MeshStatus`, `MeshScope`, `MeshNode`, `MeshInvite`. |
 | `../src/store/types/provider.rs` | `ProviderAuth`, `Profile`, `parse_auth_status`, `parse_profiles`, `parse_provider_errors`. |
-| `../src/store/requests.rs` | Pending permission and elicitation requests: `PendingRequest`, the form types, `parse_request`, `approval_arguments` (full request input or locations, not the transcript preview), the permission's tool call ID and optional merge review, `elicitation_content`, the stepped question card's rules (`stepped`, `step_states`, `first_incomplete`, `actions_at`: Back, Next or Submit, Decline), the elicitation recovery helpers, and the `AgentsStore` request methods (`receive_request`, `resolve_request`, `answer_permission`, `answer_elicitation`). |
+| `../src/store/requests.rs` | Pending permission and elicitation requests: `PendingRequest`, the form types, `parse_request`, `approval_arguments` (full request input or locations, not the transcript preview; string scripts use `script: <text>`, not JSON), the permission's tool call ID and optional merge review, `elicitation_content`, the stepped question card's rules (`stepped`, `step_states`, `first_incomplete`, `actions_at`: Back, Next or Submit, Decline), the elicitation recovery helpers, and the `AgentsStore` request methods (`receive_request`, `resolve_request`, `answer_permission`, `answer_elicitation`). |
 | `../src/store/runtime.rs` | `AgentRuntime` (one per agent) with its groups `Connection`, `Catalog`, `ModelsState`, `MeshState` and `AuthState`, `OAuthFlow`, `ChildList`, `ConnState`, and the per-agent capability checks. |
 | `../src/store/prefs.rs` | `Prefs` and the types in it (`QuickPrefs`, `SendPrefs`, `DiffLayout`, `PickerLayout`, `SendShortcut`, `ImageSendMode`, `AppearanceVersion`), and the preference setters on `AgentsStore`. |
 | `../src/store/persist.rs` | `Persisted`, state file load and save, config seeding (`seed_configs`, `local_qmtcode_seed`, `startup_state`), `reset_app_data`, and the `seed_tests`. |
