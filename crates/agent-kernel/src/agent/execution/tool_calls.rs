@@ -1449,7 +1449,7 @@ async fn run_native_mcp_tool(
     let value = match result {
         Ok(value) => value,
         Err(NativeMcpFailure::Cancelled) if env.cancellation_token.is_cancelled() => return error("Cancelled by user"),
-        Err(_) => return error("Error: Native MCP request failed"),
+        Err(failure) => return error(&native_failure_message(&tool.route.name, failure)),
     };
     match map_native_call_result(value, tool.output_schema.as_ref()) {
         Ok(parts) => ToolOutcome::new(parts, false, ToolSource::Mcp, Execution::Executed),
@@ -1481,6 +1481,29 @@ fn mcp_progress_sink(
             },
         );
     })
+}
+
+fn native_failure_message(
+    provider: &str,
+    failure: crate::agent::native_mcp::NativeMcpFailure,
+) -> String {
+    use crate::agent::native_mcp::{NativeMcpBindingFailure, NativeMcpBindingKind, NativeMcpFailure};
+    match failure {
+        NativeMcpFailure::TimedOut => {
+            "Error: Stopped waiting for the native MCP provider after 60 seconds; the action may still be running".into()
+        }
+        NativeMcpFailure::Overloaded
+        | NativeMcpFailure::Binding(NativeMcpBindingFailure {
+            kind: NativeMcpBindingKind::Overloaded,
+            ..
+        }) => "Error: Native MCP provider is overloaded".into(),
+        NativeMcpFailure::Inner(error) => {
+            let provider: String = provider.escape_debug().take(80).collect();
+            let message: String = error.message.escape_debug().take(240).collect();
+            format!("Error: Native MCP provider '{provider}' returned error {}: {message}", error.code)
+        }
+        _ => "Error: Native MCP request failed".into(),
+    }
 }
 
 async fn run_mcp_tool(

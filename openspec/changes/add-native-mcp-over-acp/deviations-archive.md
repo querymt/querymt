@@ -22,6 +22,17 @@
 - RULING DEV-34: (accept) The 26-line post-lint increase implements required native per-call approval enforcement and grant invalidation without weakening existing approval policy.
 - AMEND tasks.md DEV-34: Raise the measured kernel production-line allowance from 51,089 to 51,115 after lint cleanup for native per-call approval enforcement and grant invalidation. Preserve the public-item snapshot, test-support allowance and package boundaries.
 
+## DEV-35: Account for native tool failure diagnostics
+- Ref: `mcp-tool-invocation` delta, native outcome reporting; design section 4.
+- Planned: Keep untrusted wire errors private and preserve the kernel allowance.
+- Implemented: As directed, distinguish timeout and overload in user and model output and report only a bounded, escaped provider label, message and code for an inner MCP error. Raise the production allowance from 51,115 to the measured 51,138; no public contracts or dependency edges changed.
+- Why: Expose actionable diagnostics without forwarding private error data, carrier metadata or request state.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter
+- RULING DEV-35: (accept) The 23-line increase implements the requested failure distinctions and bounded, escaped diagnostics without exposing private error data. No compensating reduction is warranted.
+- AMEND tasks.md DEV-35: Raise the measured kernel production-line allowance from 51,115 to 51,138 for native timeout, overload and bounded inner-error diagnostics. Preserve the public-item snapshot, test-support allowance and package boundaries.
+
 ## DEV-32: Keep unanswered SDK cancellation local to its operation
 
 - Ref: `design.md`, decision 5; tasks 2.3 and 2.4.

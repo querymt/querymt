@@ -987,6 +987,8 @@ Before offering native tools, providers can query `_querymt/capabilities` for `n
 | **60 seconds** for the whole catalog fetch; **32 `tools/list` pages**, **1 MiB** combined discovery and list payloads, **64** levels of JSON nesting | An unusable catalog is not published. Ordinary setup reports `connect_failed` for that server and can continue with healthy servers; independent attach fails. |
 | **4 KiB** of UTF-8 text in a progress notification's `message` | A notification with longer text is ignored. Progress after cancellation or completion is ignored as well. |
 
+Native tool failures are reported through the usual tool result. A timeout says that QueryMT stopped waiting after 60 seconds and warns that the action may still be running. Overload is reported explicitly. An inner MCP error includes its code and a provider-labelled message, escaped and limited to 240 characters for the message itself. Transport details, error data, carrier metadata, and request state are not included.
+
 An unanswered cancellation **does not close the connection or unregister the server**. Other operations and ordinary ACP traffic can continue. A late reply cannot change the local outcome, retire the registration, or complete another operation. Providers should still answer the original request (with `-32800` if cancelled) so SDK stdio can reclaim the slot. Eight unanswered requests can block new native work on that connection, but do not by themselves block ordinary ACP requests.
 
 ACP transport limits still apply independently:

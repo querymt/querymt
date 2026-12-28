@@ -270,6 +270,7 @@ Checked 34 completed tasks and matched all 52 scenario names to the Group 7 mapp
 - 3.5, 6.4 allowance (DEV-31): Raise the measured kernel production-line allowance from 51,061 to 51,071 for shared generation-checked native route revocation and idle-session inventory notifications. Preserve the public-item snapshot, test-support allowance and package boundaries.
 - DEV-33: Raise the measured kernel production-line allowance from 51,071 to 51,089 for unified native attachment admission and live independent attachment exemptions. Preserve the public-item snapshot, test-support allowance and package boundaries.
 - DEV-34: Raise the measured kernel production-line allowance from 51,089 to 51,115 after lint cleanup for native per-call approval enforcement and grant invalidation. Preserve the public-item snapshot, test-support allowance and package boundaries.
+- DEV-35: Raise the measured kernel production-line allowance from 51,115 to 51,138 for native timeout, overload and bounded inner-error diagnostics. Preserve the public-item snapshot, test-support allowance and package boundaries.
 
 ### Round verification (through 2.1)
 

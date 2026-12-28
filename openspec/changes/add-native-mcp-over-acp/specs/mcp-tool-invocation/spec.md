@@ -17,7 +17,7 @@ On native MCP connections QueryMT SHALL advertise `nativeMcpToolApproval: true` 
 - **THEN** each valid marked call requests approval with the complete arguments, no session option and no dispatch before consent or after refusal; consent after 60 seconds can still start a call, and the unmarked sibling follows ordinary approval policy
 
 ### Requirement: Native outcomes use normal tool reporting
-QueryMT SHALL preserve ordered content and in-band errors through the usual tool result path. It SHALL preserve valid image data and MIME type as media, render non-null structured-only results as JSON text and never duplicate blocks with structured content. Invalid media and unsupported result types SHALL fail explicitly. Only matching active progress SHALL enter the normal transient throttled update path.
+QueryMT SHALL preserve ordered content, in-band errors and valid image data with MIME types through the normal tool result path; render non-null structured-only results as JSON text without duplicating blocks; and fail explicitly on invalid media or unsupported results. Only matching active progress SHALL feed transient throttled updates. Reports SHALL distinguish timeout, overload and inner MCP errors without exposing transport details or private payloads.
 
 #### Scenario: Mixed media and structured output
 - **WHEN** one call returns text and a valid PNG plus structured data and another returns only structured data
@@ -26,6 +26,10 @@ QueryMT SHALL preserve ordered content and in-band errors through the usual tool
 #### Scenario: Native execution failure after progress
 - **WHEN** progress reaches 3 of 10 with message `reading` and the complete tool result contains `isError: true` and text `unavailable`
 - **THEN** the client sees `reading (30%)` in progress followed by one failed terminal update and the model receives the error content; replay contains no progress
+
+#### Scenario: Native failures report only safe diagnostics
+- **WHEN** a native call reaches its 60-second deadline, is refused for overload, returns an inner MCP error, or fails at the transport layer
+- **THEN** the user and model see respectively that waiting stopped and the action may still be running, that the provider is overloaded, the inner code with bounded provider-labelled text, or a generic failure; error data, carrier metadata and request state are not reported
 
 ### Requirement: Native input cannot initiate more work
 On `input_required`, QueryMT SHALL NOT request user input, initiate or offer a retry, persist or echo `requestState`, or send `inputResponses`. This restriction applies even without `inputRequests`. Existing ACP approvals and elicitation SHALL remain independent.

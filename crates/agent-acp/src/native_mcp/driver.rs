@@ -1168,7 +1168,7 @@ mod tests {
             (
                 "inner-error",
                 json!({"_meta": {"secret": CARRIER}, "error": {
-                    "code": -32000, "message": ERROR, "data": {"secret": ERROR}
+                    "code": -32000, "message": "Provider could not read the file", "data": {"secret": ERROR}
                 }}),
             ),
             (
@@ -1236,7 +1236,7 @@ mod tests {
                     .collect::<Vec<_>>()
             )
         };
-        assert!(requests.contains("Native MCP request failed"));
+        assert!(requests.contains("returned error -32000: Provider could not read the file"));
         assert!(requests.contains("additional input"));
         wire.stop().await;
         let traces = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
@@ -1255,6 +1255,99 @@ mod tests {
                 assert!(!collected.contains(marker), "{surface} exposed {marker}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn native_failures_report_only_safe_diagnostics() {
+        use querymt_agent_core::events::AgentEventKind;
+        use querymt_agent_kernel::acp::protocol::{ContentBlock, PromptRequest, TextContent};
+        use querymt_agent_kernel::send_agent::SendAgent;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+
+        let rig = Rig::new(&[]).await;
+        let mut wire = Wire::connect().await;
+        let session = setup_project(&rig, &mut wire, "reader").await;
+        for (case, expected) in [
+            (
+                "inner",
+                "Native MCP provider 'project' returned error -32021: provider detail",
+            ),
+            ("overload", "Native MCP provider is overloaded"),
+            ("transport", "Native MCP request failed"),
+            (
+                "timeout",
+                "Stopped waiting for the native MCP provider after 60 seconds; the action may still be running",
+            ),
+        ] {
+            let mut events = rig.handle.subscribe_events();
+            rig.provider.call_next(case, "reader", json!({}));
+            let prompt = PromptRequest::new(
+                session.clone(),
+                vec![ContentBlock::Text(TextContent::new("read it"))],
+            );
+            let (response, ()) = tokio::join!(
+                tokio::time::timeout(Duration::from_secs(90), rig.handle.prompt(prompt)),
+                async {
+                    let call = read_frame(&mut wire.frames).await;
+                    assert_eq!(call["params"]["method"], "tools/call");
+                    match case {
+                        "inner" => wire.send(json!({"jsonrpc": "2.0", "id": call["id"], "result": {
+                            "error": {"code": -32021,
+                                "message": format!("provider detail\u{001b}{}private-tail", "x".repeat(500)),
+                                "data": {"requestState": "private-state", "detail": "private-data"}},
+                            "_meta": {"vendor/carrier": "private-carrier"}
+                        }})).await,
+                        "overload" | "transport" => wire.send(json!({"jsonrpc": "2.0", "id": call["id"],
+                            "error": {"code": if case == "overload" { -32004 } else { -32603 },
+                                "message": "private-transport", "data": "private-data"}
+                        })).await,
+                        "timeout" => {
+                            tokio::time::pause();
+                            tokio::time::advance(Duration::from_secs(60) + Duration::from_millis(1)).await;
+                            tokio::time::resume();
+                            let cancel = read_frame(&mut wire.frames).await;
+                            assert_eq!(cancel["method"], "$/cancel_request");
+                            assert_eq!(cancel["params"]["requestId"], call["id"]);
+                            // The time jump also expires the catalog before the next model step.
+                            list_project(&mut wire, "reader").await;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+            );
+            response.unwrap().unwrap();
+            let terminal = loop {
+                let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if let AgentEventKind::ToolCallEnd {
+                    result, is_error, ..
+                } = event.kind()
+                {
+                    assert!(*is_error);
+                    break result.clone();
+                }
+            };
+            assert!(terminal.contains(expected), "{case}: {terminal}");
+            assert!(terminal.chars().count() < 350, "{terminal}");
+            assert!(!terminal.contains("private-"), "{terminal}");
+            assert!(!terminal.contains('\u{001b}'));
+            let seen = rig.provider.seen.lock();
+            let mut results = seen
+                .last()
+                .unwrap()
+                .tool_results
+                .iter()
+                .filter(|result| result.call_id == case);
+            let result = results
+                .next()
+                .expect("model receives the terminal diagnostic");
+            assert!(results.next().is_none());
+            assert!(result.is_error);
+            assert_eq!(result.parts[0].as_text(), Some(terminal.as_str()));
+        }
+        wire.stop().await;
     }
 
     #[tokio::test]
