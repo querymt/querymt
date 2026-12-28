@@ -124,8 +124,105 @@ fn ask(cx: &mut TestAppContext, rig: &Rig, rpc: u64, params: Value) {
     frame(cx, rig);
 }
 
+// Include a token with no break opportunities and a recognizable last statement.
+fn one_line_script() -> String {
+    let (start, end) = ("printf '%s' '", "'; printf 'END_OF_SCRIPT'");
+    let script = format!("{start}{}{end}", "x".repeat(400 - start.len() - end.len()));
+    assert_eq!(script.len(), 400);
+    assert!(!script.contains('\n'));
+    script
+}
+
+fn assert_approval_wraps(cx: &mut TestAppContext, page: crate::ui::Page, width: f32) {
+    use crate::ui::{QmtApp, test_window};
+
+    let mut store = crate::store::automations::schedule_ui_fixture();
+    let (_, _sent) = store.rpc_for_test("test-agent");
+    // Use the largest supported code font so the wrapped line needs vertical scrolling.
+    store.prefs_mut().mono_font_size = Some(crate::theme::MONO_SIZE_RANGE.1);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_with(
+            crate::theme::Appearance::builtin(true),
+            &store.prefs().fonts(),
+            cx,
+        );
+    });
+    let store = cx.new(|cx| {
+        store.install_main_for_test(
+            crate::session::SessionView::new("test-agent", "p", "/w", "Review"),
+            cx,
+        );
+        store
+    });
+    let (window, app) = test_window::open(cx, Some(size(px(width), px(800.))), |window, cx| {
+        cx.new(|cx| QmtApp::new(store.clone(), window, cx))
+    });
+    app.update(cx, |app, cx| app.go(page, cx));
+    let script = one_line_script();
+    store.update(cx, |s, cx| {
+        // Use command here so this checks wrapping independently of script formatting.
+        s.request_for_test("test-agent", 1, "session/request_permission", json!({
+            "sessionId": "p",
+            "toolCall": {"toolCallId": "script", "title": "Review script", "kind": "execute", "rawInput": {"command": script}},
+            "options": [
+                {"optionId":"yes","name":"Allow","kind":"allow_once"},
+                {"optionId":"no","name":"Reject","kind":"reject_once"}
+            ]
+        }), cx);
+    });
+    test_window::settle(cx, window);
+    let bounds = |cx: &mut TestAppContext, selector| {
+        VisualTestContext::from_window(window, cx)
+            .debug_bounds(selector)
+            .expect(selector)
+    };
+    let selector: &'static str = Box::leak(format!("approval-arguments:{script}").into_boxed_str());
+    let text = bounds(cx, selector);
+    let viewport = bounds(cx, "approval-viewport");
+    let allow = bounds(cx, "request-action:yes:Allow");
+    let reject = bounds(cx, "request-action:no:Reject");
+    assert!(
+        text.bottom() > viewport.bottom(),
+        "the 400-character line must wrap and overflow vertically at {width}px"
+    );
+    assert!(viewport.bottom() <= allow.top().min(reject.top()));
+    assert!(allow.bottom().max(reject.bottom()) <= px(800.));
+    VisualTestContext::from_window(window, cx).simulate_event(gpui_kit::ScrollEvent {
+        position: viewport.center(),
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(-2000.), px(0.))),
+        ..Default::default()
+    });
+    test_window::settle(cx, window);
+    assert_eq!(bounds(cx, selector), text);
+    test_window::scroll(cx, window, viewport.center(), 2000.);
+    let end = bounds(cx, selector);
+    assert!(end.top() < text.top());
+    assert!((end.bottom() - viewport.bottom()).abs() <= px(1.));
+    assert!(end.left() >= viewport.left() - px(1.));
+    assert!(end.right() <= viewport.right() + px(1.));
+    assert_eq!(bounds(cx, "request-action:yes:Allow"), allow);
+    assert_eq!(bounds(cx, "request-action:no:Reject"), reject);
+}
+
+#[gpui_kit::test]
+fn approval_wraps_in_session(cx: &mut TestAppContext) {
+    for width in [1100., crate::ui::MIN_WINDOW_W] {
+        assert_approval_wraps(cx, crate::ui::Page::Session, width);
+    }
+}
+
+#[gpui_kit::test]
+fn approval_wraps_in_inbox(cx: &mut TestAppContext) {
+    for width in [1100., crate::ui::MIN_WINDOW_W] {
+        assert_approval_wraps(cx, crate::ui::Page::Inbox, width);
+    }
+}
+
 #[gpui_kit::test]
 fn approval_arguments_in_both_layouts(cx: &mut TestAppContext) {
+    let script = one_line_script();
+    let expected_script = format!("script: {script}");
     for page in [true, false] {
         let rig = rig(cx, page);
         for (rpc, kind, input, expected) in [
@@ -146,6 +243,18 @@ fn approval_arguments_in_both_layouts(cx: &mut TestAppContext) {
                 "edit",
                 json!({"content":"first\nsecond","path":"file"}),
                 "content: first\nsecond\npath: file",
+            ),
+            (
+                4,
+                "execute",
+                json!({"script": script}),
+                expected_script.as_str(),
+            ),
+            (
+                5,
+                "execute",
+                json!({"script": "printf one\n\n  printf two"}),
+                "script: printf one\n\n  printf two",
             ),
         ] {
             let params = json!({

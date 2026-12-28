@@ -506,7 +506,7 @@ fn approval_arguments(tool: &Value) -> SharedString {
                 Some(text) if !text.is_empty() && PLAIN.contains(&key.as_str()) => {
                     return text.to_owned().into();
                 }
-                Some(text) if text.contains('\n') => {}
+                Some(text) if key == "script" || text.contains('\n') => {}
                 _ => return input.to_string().into(),
             }
         }

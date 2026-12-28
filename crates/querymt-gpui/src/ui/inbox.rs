@@ -1321,21 +1321,21 @@ impl RequestCards {
                     .debug_selector(|| "approval-viewport".into())
                     .w_full()
                     .max_h(kit::rpx(192.))
-                    .overflow_scroll()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .track_scroll(handle)
                     .on_scroll(move |ev, window, cx| {
                         let delta = ev.delta.pixel_delta(window.rem_size());
-                        let max = watch.max_offset();
-                        if (delta.y != px(0.) && max.y > px(0.))
-                            || (delta.x != px(0.) && max.x > px(0.))
-                        {
+                        if delta.y != px(0.) && watch.max_offset().y > px(0.) {
                             cx.stop_propagation();
                         }
                     })
                     .child(
                         div()
                             .flex_none()
-                            .whitespace_nowrap()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
                             .px_3()
                             .py_2()
                             .font_family(kit::mono_family(cx))
@@ -1348,7 +1348,7 @@ impl RequestCards {
                 div().absolute().inset_0().child(
                     Scrollbar::new(handle)
                         .id(kit::keyed("approval-scrollbar", key.to_owned()))
-                        .axis(ScrollbarAxis::Both)
+                        .axis(ScrollbarAxis::Vertical)
                         .mode(ScrollbarMode::Always)
                         .viewport_from_layout(),
                 ),
