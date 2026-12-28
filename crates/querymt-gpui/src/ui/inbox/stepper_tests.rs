@@ -124,6 +124,48 @@ fn ask(cx: &mut TestAppContext, rig: &Rig, rpc: u64, params: Value) {
     frame(cx, rig);
 }
 
+#[gpui_kit::test]
+fn approval_arguments_in_both_layouts(cx: &mut TestAppContext) {
+    for page in [true, false] {
+        let rig = rig(cx, page);
+        for (rpc, kind, input, expected) in [
+            (
+                1,
+                "execute",
+                json!({"command":"git","args":["reset","--hard"]}),
+                "git reset --hard",
+            ),
+            (
+                2,
+                "execute",
+                json!({"command":"sh","args":["-c","echo one\necho two", "a b"],"cwd":"/tmp"}),
+                "command: sh -c 'echo one\necho two' 'a b'\ncwd: /tmp",
+            ),
+            (
+                3,
+                "edit",
+                json!({"content":"first\nsecond","path":"file"}),
+                "content: first\nsecond\npath: file",
+            ),
+        ] {
+            let params = json!({
+                "sessionId": "p",
+                "toolCall": {"toolCallId": rpc.to_string(), "title": "Review",
+                    "kind": kind, "rawInput": input},
+                "options": [{"optionId":"yes","name":"Allow","kind":"allow_once"}]
+            });
+            rig.store.update(cx, |s, cx| {
+                s.request_for_test("test-agent", rpc, "session/request_permission", params, cx)
+            });
+            frame(cx, &rig);
+            assert!(
+                shown(cx, &rig, format!("approval-arguments:{expected}")),
+                "page={page}: {expected}"
+            );
+        }
+    }
+}
+
 fn frame(cx: &mut TestAppContext, rig: &Rig) {
     cx.run_until_parked();
     cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))

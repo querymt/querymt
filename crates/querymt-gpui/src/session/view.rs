@@ -113,25 +113,6 @@ impl SessionView {
         }
     }
 
-    /// One-line summary (command or path) of a raw ACP tool call payload, for
-    /// permission prompts: the transcript's own tool parsing, on a scratch
-    /// session.
-    pub fn tool_call_summary(tool: &Value) -> String {
-        let mut view = Self::new("", "scratch", "", "");
-        let mut update = tool.clone();
-        if let Some(obj) = update.as_object_mut() {
-            obj.insert("sessionUpdate".into(), Value::from("tool_call"));
-        }
-        view.session_update(&json!({ "sessionId": "scratch", "update": update }));
-        match view.items.first().map(|i| &i.kind) {
-            Some(ItemKind::Work(entries)) => match entries.first() {
-                Some(WorkEntry::Tool(c)) => c.summary(),
-                _ => String::new(),
-            },
-            _ => String::new(),
-        }
-    }
-
     pub fn running(&self) -> bool {
         self.prompting || (!self.phase.is_empty() && self.phase != "idle")
     }
@@ -387,7 +368,8 @@ impl SessionView {
         self.flush();
     }
 
-    /// One `session/update` notification's params (`sessionId`, `update`).
+    /// Apply a `session/update` notification immediately in tests.
+    #[cfg(test)]
     pub fn session_update(&mut self, params: &Value) {
         let input = Self::update_input(params);
         self.feed(input.as_slice());

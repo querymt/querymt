@@ -1,3 +1,5 @@
+use gpui_kit::SharedString;
+
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -64,11 +66,11 @@ pub struct FieldDraft {
 #[derive(Clone, Debug)]
 pub enum RequestKind {
     Permission {
-        /// Command / path preview of the tool call (may be empty).
-        summary: String,
+        tool_call_id: Option<String>,
+        arguments: SharedString,
         options: Vec<PermOption>,
         /// An `accept_delegation_result` call: what it would merge. Its card
-        /// shows that instead of `summary`.
+        /// shows that instead of `arguments`.
         accept: Option<Box<crate::session::accept::AcceptAsk>>,
     },
     /// `fields` is empty for URL-mode requests and for forms that use field
@@ -440,6 +442,87 @@ pub(super) fn form_fields(
         .collect()
 }
 
+/// Approval text is based on the request itself, not the transcript preview.
+fn approval_arguments(tool: &Value) -> SharedString {
+    let Some(input) = tool.get("rawInput").filter(|input| !input.is_null()) else {
+        return tool
+            .get("locations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|location| str_at(location, "path"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
+    };
+    fn approval_field(key: &str, value: &Value) -> String {
+        match value.as_str() {
+            Some(text) => format!("{key}: {text}"),
+            None => format!("{key}: {value}"),
+        }
+    }
+    if let Some(fields) = input.as_object() {
+        if fields.is_empty() {
+            return SharedString::default();
+        }
+        // command() skips non-string argv entries. Keep malformed vectors
+        // visible as raw fields instead of silently dropping any arguments.
+        if fields.get("command").is_some_and(Value::is_string)
+            && fields.get("args").is_none_or(|args| {
+                args.as_array()
+                    .is_some_and(|a| a.iter().all(Value::is_string))
+            })
+        {
+            let mut call = crate::session::ToolCall::default();
+            call.set_input(Some(input.clone()));
+            if let Some(command) = call.command().filter(|s| !s.is_empty()) {
+                let mut extra = fields
+                    .iter()
+                    .filter(|(k, _)| !matches!(k.as_str(), "command" | "args"))
+                    .peekable();
+                if extra.peek().is_none() {
+                    return command.into();
+                }
+                let mut lines = vec![format!("command: {command}")];
+                lines.extend(extra.map(|(key, value)| approval_field(key, value)));
+                return lines.join("\n").into();
+            }
+        }
+        if fields.len() == 1 {
+            let (key, value) = fields.iter().next().unwrap();
+            // Keep the familiar command/path treatment when it is the only argument.
+            const PLAIN: &[&str] = &[
+                "command",
+                "path",
+                "file_path",
+                "pattern",
+                "query",
+                "url",
+                "name",
+                "symbol",
+                "prompt",
+            ];
+            match value.as_str() {
+                Some(text) if !text.is_empty() && PLAIN.contains(&key.as_str()) => {
+                    return text.to_owned().into();
+                }
+                Some(text) if text.contains('\n') => {}
+                _ => return input.to_string().into(),
+            }
+        }
+        return fields
+            .iter()
+            .map(|(key, value)| approval_field(key, value))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
+    }
+    match input.as_str() {
+        Some(text) if !text.is_empty() => text.to_owned().into(),
+        _ => input.to_string().into(),
+    }
+}
+
 pub(super) fn parse_request(
     agent_id: &str,
     rpc_id: Value,
@@ -484,14 +567,18 @@ pub(super) fn parse_request(
                 kind: str_at(o, "kind").unwrap_or_default().to_string(),
             })
             .collect();
-        // Reuse the transcript's tool parsing for the command / path preview.
-        let summary = crate::session::SessionView::tool_call_summary(tool);
-        let fallback = str_at(tool, "toolCallId")
-            .filter(|id| !id.is_empty())
-            .map(|tc| format!("tc:{}:{tc}", session_id.as_deref().unwrap_or_default()));
+        let arguments = if accept.is_some() {
+            SharedString::default()
+        } else {
+            approval_arguments(tool)
+        };
+        let tool_call_id = str_at(tool, "toolCallId").filter(|id| !id.is_empty());
+        let fallback =
+            tool_call_id.map(|tc| format!("tc:{}:{tc}", session_id.as_deref().unwrap_or_default()));
         (
             RequestKind::Permission {
-                summary,
+                tool_call_id: tool_call_id.map(str::to_owned),
+                arguments,
                 options,
                 accept,
             },

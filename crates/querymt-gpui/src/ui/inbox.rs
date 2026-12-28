@@ -6,6 +6,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -54,6 +55,27 @@ fn summary_fill(p: &Palette) -> (Hsla, Option<Hsla>) {
     } else {
         (p.chip, None)
     }
+}
+
+fn permission_detail(req: &PendingRequest, store: &AgentsStore, cx: &App) -> String {
+    if let RequestKind::Permission {
+        tool_call_id: Some(id),
+        accept: None,
+        ..
+    } = &req.kind
+        && let Some(session) = &req.session_id
+        && let Some(Some(name)) =
+            store.with_session(&SessionKey::new(&req.agent_id, session), cx, |view| {
+                view.tool(id)?.title.strip_prefix("Run ").map(str::to_owned)
+            })
+        && !name.is_empty()
+        && req.title.strip_prefix("Run ") != Some(name.as_str())
+    {
+        // A hook can replace the request title with a reason; the matching
+        // transcript entry still carries the name from the tool-call start.
+        return format!("{} Tool: {name}.", req.detail);
+    }
+    req.detail.clone()
 }
 
 /// What one request card shows, resolved from the store once.
@@ -447,6 +469,7 @@ pub(super) enum RequestCardsEvent {
 pub(super) struct RequestCards {
     store: Entity<AgentsStore>,
     form_inputs: HashMap<(String, usize, bool), (Entity<InputState>, Subscription)>,
+    argument_scrolls: HashMap<String, ScrollHandle>,
     /// Cards the user expanded / collapsed (others use the default).
     collapsed: HashMap<String, bool>,
     /// The question on screen of each stepped card, with the `received_ms`
@@ -465,6 +488,8 @@ impl RequestCards {
             let s = store.read(cx);
             this.form_inputs
                 .retain(|(k, _, _), _| s.requests().iter().any(|r| &r.key == k));
+            this.argument_scrolls
+                .retain(|k, _| s.requests().iter().any(|r| &r.key == k));
             this.collapsed
                 .retain(|k, _| s.requests().iter().any(|r| &r.key == k));
             this.steps
@@ -474,6 +499,7 @@ impl RequestCards {
         Self {
             store,
             form_inputs: HashMap::new(),
+            argument_scrolls: HashMap::new(),
             collapsed: HashMap::new(),
             steps: HashMap::new(),
             _store: observed,
@@ -1061,7 +1087,7 @@ impl RequestCards {
         let detail = step
             .filter(|_| !collapsed)
             .and_then(|step| req.fields().get(step)?.description.clone())
-            .unwrap_or_else(|| req.detail.clone());
+            .unwrap_or_else(|| permission_detail(&req, store, cx));
         Some(CardView {
             key: key.to_string(),
             step,
@@ -1278,6 +1304,57 @@ impl RequestCards {
         })
     }
 
+    fn approval_arguments(&mut self, key: &str, text: SharedString, p: &Palette, cx: &App) -> Div {
+        let handle = self.argument_scrolls.entry(key.to_owned()).or_default();
+        let watch = handle.clone();
+        let (fill, border) = summary_fill(p);
+        div()
+            .relative()
+            .w_full()
+            .mt_3()
+            .rounded(kit::rpx(8.))
+            .bg(fill)
+            .when_some(border, |el, c| el.border_1().border_color(c))
+            .child(
+                div()
+                    .id(kit::keyed("approval-viewport", key.to_owned()))
+                    .debug_selector(|| "approval-viewport".into())
+                    .w_full()
+                    .max_h(kit::rpx(192.))
+                    .overflow_scroll()
+                    .track_scroll(handle)
+                    .on_scroll(move |ev, window, cx| {
+                        let delta = ev.delta.pixel_delta(window.rem_size());
+                        let max = watch.max_offset();
+                        if (delta.y != px(0.) && max.y > px(0.))
+                            || (delta.x != px(0.) && max.x > px(0.))
+                        {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .px_3()
+                            .py_2()
+                            .font_family(kit::mono_family(cx))
+                            .text_size(kit::mono_px(cx, 12.))
+                            .debug_selector(|| format!("approval-arguments:{text}"))
+                            .child(text),
+                    ),
+            )
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::new(handle)
+                        .id(kit::keyed("approval-scrollbar", key.to_owned()))
+                        .axis(ScrollbarAxis::Both)
+                        .mode(ScrollbarMode::Always)
+                        .viewport_from_layout(),
+                ),
+            )
+    }
+
     /// What the card holds besides its header: the answer fields, notices and actions.
     fn card_body(
         &mut self,
@@ -1298,22 +1375,11 @@ impl RequestCards {
             } = &req.kind
             {
                 body.push(accept_body(ask, accepted.as_ref(), &p, &t, flat, cx));
-            } else if let RequestKind::Permission { summary, .. } = &req.kind
-                && !summary.is_empty()
+            } else if let RequestKind::Permission { arguments, .. } = &req.kind
+                && !arguments.is_empty()
             {
-                let (fill, border) = summary_fill(&p);
                 body.push(
-                    div()
-                        .mt_3()
-                        .px_3()
-                        .py_2()
-                        .rounded(kit::rpx(8.))
-                        .bg(fill)
-                        .when_some(border, |el, c| el.border_1().border_color(c))
-                        // A code block (the command asked about): the code size.
-                        .font_family(kit::mono_family(cx))
-                        .text_size(kit::mono_px(cx, 12.))
-                        .child(summary.clone())
+                    self.approval_arguments(key, arguments.clone(), &p, cx)
                         .into_any_element(),
                 );
             }
