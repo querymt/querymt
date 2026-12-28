@@ -1132,14 +1132,17 @@ mod tests {
     fn content_image_and_audio_decode_inline_bytes() {
         for (ty, kind) in [("image", MediaKind::Image), ("audio", MediaKind::Audio)] {
             let mime = format!("{ty}/x");
-            let part = ToolResultPart::from_mcp_content(block(
-                json!({"type": ty, "data": "aGk=", "mimeType": mime}),
-            ));
-            let ToolResultPart::Attachment(media) = part else {
-                panic!("expected attachment for {ty}");
-            };
-            assert_eq!(media.kind, kind);
-            assert!(matches!(media.source(), MediaSource::Inline { data } if data == b"hi"));
+            let input = json!({"type": ty, "data": "aGk=", "mimeType": mime});
+            let peer = map_call_result(result(json!({"content": [input]}))).unwrap();
+            let native = map_native_call_result(json!({"content": [input]}), None).unwrap();
+            for parts in [peer, native] {
+                let [ToolResultPart::Attachment(media)] = parts.as_slice() else {
+                    panic!("expected one attachment for {ty}");
+                };
+                assert_eq!(media.kind, kind);
+                assert_eq!(media.media_type().unwrap().to_string(), mime);
+                assert!(matches!(media.source(), MediaSource::Inline { data } if data == b"hi"));
+            }
         }
     }
 
@@ -1167,31 +1170,75 @@ mod tests {
 
     #[test]
     fn content_resource_link_is_url_attachment() {
-        let part = ToolResultPart::from_mcp_content(block(json!({
+        let input = json!({"content": [{
             "type": "resource_link", "uri": "https://e.test/a.png",
             "name": "a", "mimeType": "image/png", "description": "pic"
-        })));
-        let ToolResultPart::Attachment(media) = part else {
-            panic!("expected attachment");
+        }]});
+        let peer = map_call_result(result(input.clone())).unwrap();
+        let native = map_native_call_result(input, None).unwrap();
+        for parts in [peer, native] {
+            let [ToolResultPart::Attachment(media)] = parts.as_slice() else {
+                panic!("expected one URL attachment");
+            };
+            assert_eq!(media.kind, MediaKind::Image);
+            assert_eq!(media.media_type().unwrap().to_string(), "image/png");
+            assert_eq!(media.filename.as_deref(), Some("a"));
+            assert_eq!(media.detail.as_deref(), Some("pic"));
+            assert!(
+                matches!(media.source(), MediaSource::Url { url } if url == "https://e.test/a.png")
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_content_is_safe_json_for_native_and_rejected_on_peer_wire() {
+        let input = json!({"content": [{"type": "hologram", "payload": 1, "_meta": "private"}]});
+        assert!(serde_json::from_value::<CallToolResult>(input.clone()).is_err());
+
+        let native = map_native_call_result(input, None).unwrap();
+        let [ToolResultPart::Text { text }] = native.as_slice() else {
+            panic!("expected one JSON text part");
         };
-        assert_eq!(media.kind, MediaKind::Image);
-        assert_eq!(media.filename.as_deref(), Some("a"));
-        assert_eq!(media.detail.as_deref(), Some("pic"));
-        assert!(
-            matches!(media.source(), MediaSource::Url { url } if url == "https://e.test/a.png")
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            json!({"type": "hologram", "payload": 1})
         );
     }
 
     #[test]
-    fn content_unknown_block_falls_back_to_json_text() {
-        let Ok(unknown) =
-            serde_json::from_value::<ContentBlock>(json!({"type": "hologram", "payload": 1}))
-        else {
-            // This rmcp build rejects unknown block types at the wire layer,
-            // so the non-exhaustive fallback arm is unreachable from JSON.
-            return;
+    fn malformed_native_results_fail_without_partial_content() {
+        for input in [
+            json!({"content": {"type": "text", "text": "not an array"}}),
+            json!({"content": [], "isError": "false"}),
+            json!({"content": [{"type": "text", "text": "first"}, {"text": "missing type"}]}),
+            json!({"content": [{"type": ""}]}),
+            json!({"content": [{"type": "resource", "resource": {
+                "uri": "example:mixed", "text": "text", "blob": "aGk="
+            }}]}),
+        ] {
+            assert!(
+                matches!(
+                    map_native_call_result(input.clone(), None),
+                    Err(NativeToolResultError::InvalidResult)
+                ),
+                "input: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_inline_mime_is_rejected_natively_but_opaque_for_peers() {
+        let input = json!({"content": [{"type": "image", "data": "aGk=", "mimeType": "image/*"}]});
+        assert!(matches!(
+            map_native_call_result(input.clone(), None),
+            Err(NativeToolResultError::InvalidMedia)
+        ));
+        let peer = map_call_result(result(input)).unwrap();
+        let [ToolResultPart::Attachment(media)] = peer.as_slice() else {
+            panic!("expected one opaque peer attachment");
         };
-        let part = ToolResultPart::from_mcp_content(unknown);
-        assert!(matches!(part, ToolResultPart::Text { text } if text.contains("hologram")));
+        assert_eq!(media.kind, MediaKind::Other);
+        assert!(media.media_type().is_none());
+        assert!(matches!(media.source(), MediaSource::Url { url } if url.is_empty()));
     }
 }
