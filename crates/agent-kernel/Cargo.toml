@@ -27,6 +27,7 @@ test-support = [
     "rmcp/server",
     "opentelemetry_sdk/testing",
     "rmcp/transport-streamable-http-server",
+    "tokio/test-util",
 ]
 
 [dependencies]
