@@ -2604,8 +2604,7 @@ rule (size cap, timeouts, trust model).</p>
   undefined variable prints as empty text; give it a fallback with
   <code>{{ vars.x | default("...") }}</code>.</li>
 <li>Write <code>vars.&lt;name&gt;</code>. A subscript such as <code>vars["team"]</code> is rejected when the
-  config loads, and so is a name you did not declare (<code>vars.teem</code>). <code>{% for k, v
-  in vars | items %}</code> is accepted and uses every declared var. One gap remains:
+  config loads, and so is a name you did not declare (<code>vars.teem</code>). <code>{% for k, v in vars | items %}</code> is accepted and uses every declared var. One gap remains:
   an alias (<code>{% set v = vars %}{{ v["teem"] }}</code>) is accepted and not checked for
   typos.</li>
 <li>Values are plain text: <code>{{ ... }}</code> inside a value is not evaluated.</li>

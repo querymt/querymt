@@ -2843,7 +2843,7 @@ The <code>dashboard</code> feature embeds QueryMT Desktop web (<code>crates/quer
 - Useful for debugging and auditing</p>
 <hr />
 <h2 id="web_dashboard">web_dashboard</h2>
-<p>Starts the embedded QueryMT Desktop web dashboard without using the <code>qmtcode</code> binary. The browser communicates with the agent through same-origin ACP at <code>/acp/ws</code>.</p>
+<p>Starts the embedded QueryMT Desktop web dashboard without using the <code>qmtcode</code> binary. The dashboard page communicates with the agent through same-origin ACP at <code>/acp/ws</code>, which also accepts browser extension origins (<code>moz-extension</code>, <code>chrome-extension</code>, and <code>safari-web-extension</code>).</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-12-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1"></a>cargo<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>web_dashboard<span class="w"> </span>--features<span class="w"> </span>dashboard
 </code></pre></div></td></tr></table></div>
 <p><strong>What it demonstrates:</strong>
