@@ -107,6 +107,25 @@ GPUI panics on re-entrant entity updates, so:
   call that changes is built again with a new `uid`).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
   `ItemKind::Work` keyed by its first entry.
+- **Times.** The core keeps only what the agent said, on the agent's clock, joined by run and
+  input id when it is read (`TurnRef::run_times`, `TurnRef::message_times`; rules in
+  `crates/agent-session-core/src/store/times.rs`, behaviour in
+  `openspec/specs/session-view-state`). Live that is a run's start and end (`stateUpdate.atMs`,
+  the same seconds the journal stores); the prompt that starts a run has its start. The first
+  word of a run decides its start, so a `running` after a wait is none, and `runtimeChanged`,
+  which comes before it, does not count. When a text was stored and when a waiting message was
+  accepted or read has no time in the live stream: it comes with the next load, or for an
+  acceptance also with an older page.
+- **Until then** the row shows when this device noticed it: `Overlay::seen`, by message or input
+  id, filled by `update_input` (not while a load is open: an agent without snapshots replays
+  the conversation then), `note_input_state` and `rekey_input` (the moment `send` added the
+  input). `projection.rs` `message_times` prefers the agent's time and marks the other
+  (`Stamp::seen`); no length is ever made from one. A load whose times alone differ reports the
+  turn as updated with its revisions kept.
+- **The end of a turn** is `TurnSlice::finished`: the run's end and length, named when it was
+  cancelled; nothing for an interrupted run (the agent closes it when it opens the session
+  again); in a fork, which copies messages without runs, when the answer was written. Live, the
+  agent reports failed and interrupted runs like completed ones.
 - A delegate tool call's `ToolCall.delegation_stage` is copied from the core's
   `ToolCallEntry.delegation_stage` (`build_tool_call`). The core sets it from a
   `tool_call_update` with `_meta.querymt.delegation.stage` (`queued` while the delegation

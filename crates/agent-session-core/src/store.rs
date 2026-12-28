@@ -11,6 +11,11 @@
 use crate::entry::{Entry, EntryKind, Turn};
 use std::collections::{BTreeMap, VecDeque};
 
+mod times;
+
+pub use times::{MessageTimes, RunTimes, TakenInput};
+use times::{Run, Steer, run_turn};
+
 /// Prefix of the ids of client-local pending prompt turns.
 pub(crate) const PENDING_PREFIX: &str = "pending-";
 
@@ -42,6 +47,9 @@ pub(crate) struct Indexes {
 struct Slot {
     turn: String,
     entry: Entry,
+    /// When the journal event that brought the entry was stored.
+    stored_ms: Option<i64>,
+    steer: Option<Steer>,
 }
 
 #[derive(Debug)]
@@ -62,7 +70,7 @@ pub struct TurnRef<'a> {
     id: &'a str,
     revision: u64,
     keys: &'a [i64],
-    items: &'a BTreeMap<i64, Slot>,
+    store: &'a Store,
 }
 
 impl<'a> TurnRef<'a> {
@@ -78,7 +86,7 @@ impl<'a> TurnRef<'a> {
 
     /// The entries in order.
     pub fn entries(self) -> impl Iterator<Item = &'a Entry> {
-        let items = self.items;
+        let items = &self.store.items;
         self.keys
             .iter()
             .filter_map(move |key| items.get(key))
@@ -108,6 +116,12 @@ pub(crate) struct Store {
     /// Entry id → key, so an entry is read without scanning the turns.
     by_entry: BTreeMap<String, i64>,
     pub idx: Indexes,
+    /// Host time of the journal event being replayed.
+    pub event_ms: Option<i64>,
+    /// What is known of the runs, by turn id.
+    runs: BTreeMap<String, Run>,
+    /// When the host accepted steering and queued inputs, by input id.
+    accepted: BTreeMap<String, i64>,
     /// History position of the event being replayed; live hints use it for
     /// turn ids while it is set.
     pub seq_hint: Option<i64>,
@@ -122,7 +136,8 @@ pub(crate) struct Store {
 }
 
 fn push_unique(list: &mut Vec<String>, id: &str) {
-    if !list.iter().any(|existing| existing == id) {
+    // From the end: a load changes one turn after the other.
+    if !list.iter().rev().any(|existing| existing == id) {
         list.push(id.to_owned());
     }
 }
@@ -231,7 +246,7 @@ impl Store {
         let run = self.update_run.clone().or_else(|| self.active_run.clone());
         let target = match (&hint, run) {
             (TurnHint::Pending(_), _) => self.fallback_turn_id(&hint),
-            (_, Some(run)) => format!("run-{run}"),
+            (_, Some(run)) => run_turn(&run),
             (_, None) => match self.last_run_turn() {
                 Some(last) if !opens_turn => last.clone(),
                 _ => self.fallback_turn_id(&hint),
@@ -258,6 +273,8 @@ impl Store {
                     revision: self.rev,
                     kind,
                 },
+                stored_ms: self.event_ms,
+                steer: None,
             },
         );
         key
@@ -365,7 +382,7 @@ impl Store {
             id,
             revision: state.revision,
             keys: &state.keys,
-            items: &self.items,
+            store: self,
         })
     }
 
@@ -420,6 +437,10 @@ impl Store {
             std::mem::take(&mut other.by_entry),
             shift,
         );
+        self.merge_times(
+            std::mem::take(&mut other.runs),
+            std::mem::take(&mut other.accepted),
+        );
         self.rev = self.rev.max(other.rev);
         self.anon = self.anon.max(other.anon);
         for id in other.added {
@@ -427,11 +448,12 @@ impl Store {
         }
     }
 
-    /// Mark this freshly built store as the replacement of one that held
-    /// `old`: new ids are added, gone ids removed, and a turn with the same
-    /// id keeps its revisions and is not reported when its content (entry ids
-    /// and kinds) is unchanged.
-    pub(crate) fn finish_rebuild(&mut self, old: &[Turn]) {
+    /// Mark this freshly built store as the replacement of `replaced`: new ids
+    /// are added, gone ids removed, and a turn with the same id keeps its
+    /// revisions when its content (entry ids and kinds) is unchanged. It is
+    /// then reported only if its times changed.
+    pub(crate) fn finish_rebuild(&mut self, replaced: &Store) {
+        let old = replaced.all_turns();
         let mut added = Vec::new();
         let mut updated = Vec::new();
         let order: Vec<String> = self.order.iter().cloned().collect();
@@ -457,6 +479,9 @@ impl Store {
             if !unchanged {
                 updated.push(id.clone());
                 continue;
+            }
+            if self.times_differ(replaced, id) {
+                updated.push(id.clone());
             }
             // Same content: keep the revisions a client may have cached.
             if let Some(state) = self.turns.get_mut(id) {

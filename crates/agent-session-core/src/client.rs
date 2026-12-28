@@ -171,6 +171,8 @@ impl SessionCore {
         };
         match state {
             "running" | "requires_action" => {
+                self.store
+                    .run_started(run_id, host_at.filter(|_| state == "running"));
                 // One start per run: a repeated `running` for the active run
                 // (after a permission wait, or the sync that follows a load)
                 // and `requires_action` keep the start, including one
@@ -210,6 +212,7 @@ impl SessionCore {
                 self.store.active_run = None;
                 let stop = text("stopReason").unwrap_or("end_turn").to_owned();
                 let cancelled = stop == "cancelled";
+                self.store.run_ended(run_id, host_at, cancelled);
                 self.header.last_stop_reason = Some(stop);
                 self.set_run(if cancelled {
                     RunState::Cancelled
@@ -229,6 +232,15 @@ impl SessionCore {
     /// the agent's queue order: [`PendingInputSummary::insert_in_order`]);
     /// applied, started and discarded inputs are no longer pending.
     pub(crate) fn input_state(&mut self, note: &SessionInputStateNotification) {
+        if let Some(run_id) = &note.run_id {
+            match note.state {
+                SessionInputState::Applied => self.store.steering_applied(&note.input_id, run_id),
+                SessionInputState::Started => {
+                    self.store.queued_input_started(&note.input_id, run_id);
+                }
+                _ => {}
+            }
+        }
         let pending = &mut self.header.pending_inputs;
         let position = pending.iter().position(|p| p.input_id == note.input_id);
         let state = match note.state {

@@ -1128,6 +1128,7 @@ impl OpenSession {
             text: text.clone(),
             attachments: attachments.len(),
             discard_pending: false,
+            at: Some(super::Stamp::seen(crate::util::now_ms() as i64)),
         });
         let known_run = self.view.run_id.clone();
         let session_id = self.key.session.to_string();
@@ -1844,8 +1845,7 @@ mod tests {
                 delivery: delivery.into(),
                 state: state.into(),
                 text: "go faster".into(),
-                attachments: 0,
-                discard_pending: false,
+                ..Default::default()
             });
         });
         (session, rpc, requests)

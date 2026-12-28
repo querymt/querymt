@@ -744,10 +744,67 @@ impl Compaction {
     }
 }
 
+/// When something happened, in milliseconds since the epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub ms: i64,
+    /// This device noticed it then: the agent has not said when it happened.
+    pub seen: bool,
+}
+
+impl Stamp {
+    pub fn seen(ms: i64) -> Self {
+        Self { ms, seen: true }
+    }
+
+    /// A time the agent gave, if it is one.
+    pub fn host(ms: Option<i64>) -> Option<Self> {
+        let ms = ms.filter(crate::clock::valid)?;
+        Some(Self { ms, seen: false })
+    }
+}
+
+/// When a message was written; all `None` for other rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ItemTimes {
+    /// The agent got the user's message, or finished its own.
+    pub at: Option<Stamp>,
+    /// The agent took a user message that waited for it.
+    pub taken: Option<(Taken, Stamp)>,
+}
+
+/// How the agent took a message that waited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// Steering: the run read it.
+    Read,
+    /// Queued: it started a run.
+    Started,
+}
+
+/// The end of a turn, on the agent's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finished {
+    /// What happened then, for the tooltip.
+    pub what: &'static str,
+    pub at: i64,
+    /// How long the run took.
+    pub took: Option<i64>,
+}
+
+/// What the closing row of a turn says about the turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TurnEnd {
+    /// Lines added and removed, and files changed.
+    pub changes: (usize, usize, usize),
+    pub finished: Option<Finished>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     pub key: String,
     pub rev: u64,
+    pub times: ItemTimes,
     pub kind: ItemKind,
 }
 
@@ -1021,6 +1078,7 @@ pub struct PendingInput {
     pub text: String,
     pub attachments: usize,
     pub discard_pending: bool,
+    pub at: Option<Stamp>,
 }
 
 /// The open session as the UI reads it: a projection of the session core

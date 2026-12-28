@@ -270,9 +270,12 @@ fn reload_keeps_turn_and_entry_ids() {
             },
         ),
     ];
-    let report = core.apply(&[SessionInput::SnapshotLoaded {
+    let load = SessionInput::SnapshotLoaded {
         response: snapshot_response(&events, json!({})),
-    }]);
+    };
+    // The live inputs above carry no times; the load brings them.
+    let report = core.apply(std::slice::from_ref(&load));
+    assert_eq!(report.updated, ids);
     assert_eq!(core.turn_ids(), ids);
     let after = core.turns(&ids);
     for (old, new) in before.iter().zip(&after) {
@@ -282,6 +285,7 @@ fn reload_keeps_turn_and_entry_ids() {
         // Same content: the client's cached revisions stay valid.
         assert_eq!(old, new);
     }
+    let report = core.apply(&[load]);
     assert!(
         report.added.is_empty() && report.updated.is_empty() && report.removed.is_empty(),
         "no turn whose content is unchanged is reported: {report:?}"

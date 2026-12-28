@@ -123,7 +123,7 @@ Splitting the same text into different chunk sizes SHALL produce the same view.
 - **THEN** both views are equal
 
 ### Requirement: Change reports
-Every applied batch SHALL return a change report that lists the ids of added, updated and removed turns, whether the session header changed, and any ignored or rejected inputs. Turns not listed SHALL be unchanged. Turn ids SHALL stay stable for the life of the view. After a load rebuilds the view, a turn with the same id and equal content as before SHALL NOT be reported.
+Every applied batch SHALL return a change report that lists the ids of added, updated and removed turns, whether the session header changed, and any ignored or rejected inputs. Turns not listed SHALL be unchanged. Turn ids SHALL stay stable for the life of the view. After a load rebuilds the view, a turn with the same id and equal content as before SHALL keep its revisions and SHALL NOT be reported, unless its times changed.
 
 #### Scenario: Streaming chunk reports only the last turn
 - **WHEN** an `agent_message_chunk` extends the last turn of a 500-turn view
@@ -301,6 +301,25 @@ Applying an older-history page SHALL NOT change the session's active time.
 #### Scenario: Older history does not change active time
 - **WHEN** an older-history page is applied
 - **THEN** the view's active time is unchanged
+
+### Requirement: Times of runs and messages
+The view SHALL offer, in milliseconds on the host's clock, when each run started and ended and whether it was cancelled, when the host accepted, read or started each message that waited as steering or queued input, and when it stored every other message. The prompt that starts a run SHALL have the run's start. These times SHALL come from the timestamps and acceptance times of journal events, from a load summary's pending inputs, and live from the `atMs` of state updates only. A run's start SHALL be the first the view hears of the run, never a later `running` after a wait. Inputs and runs SHALL be joined by id, so the result does not depend on how the history was paged. A time the host did not say SHALL be absent, never taken from the client's clock or estimated; the end of an interrupted run is absent. The times are not part of the serialized view.
+
+#### Scenario: Runtime change before the start
+- **WHEN** a runtime status names a new active run and the run's first `running` update follows with `atMs` 14:30:10
+- **THEN** the run and its prompt have the time 14:30:10
+
+#### Scenario: Live stream, then a load
+- **WHEN** a live session with a steered message is loaded again
+- **THEN** the run's times are unchanged, the message has its acceptance and reading time only after the load, and the turn is reported as updated with its revisions kept
+
+#### Scenario: Acceptance on an older page
+- **WHEN** the newest page holds the run a queued message started and an older page holds its acceptance
+- **THEN** after the older page the message has both times and its turn is reported as updated
+
+#### Scenario: Interrupted run
+- **WHEN** the agent closes a run as `interrupted` a day after it stopped
+- **THEN** the run has a start and no end
 
 ### Requirement: Accounting detail
 The view SHALL hold the session's latest accounting snapshot as the agent sends it (billing scope, known subtotal, complete total, completeness reasons, attempt counts and the active cycle's budget), taken from the load snapshot and from `_meta.querymt.accounting` on usage and session info updates, so a client can explain a cost and not only show it. The cost SHALL be derived from that snapshot. Accounting that covers no model call SHALL leave the snapshot empty, as live.

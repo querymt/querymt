@@ -633,6 +633,62 @@ async fn active_time_agrees_live_and_after_a_load() {
     }
 }
 
+/// What a desktop connection gets live never contradicts a load: a runtime
+/// change comes before each run's start, the desktop advertises no cursors,
+/// and its own clock is not the host's.
+#[tokio::test]
+async fn live_times_are_those_of_a_load_or_missing() {
+    let capabilities = AcpSessionUpdateCapabilities {
+        cursors: false,
+        ..gpui_capabilities()
+    };
+    for (name, spec) in specs() {
+        let (sid, windowed, _, stored) = agent_snapshots_with_journal(&journal(spec)).await;
+        let loaded = apply_all(&sid, &[SessionInput::SnapshotLoaded { response: windowed }]);
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.set_capabilities(capabilities);
+        let mut blocked = HashSet::new();
+        let mut inputs = Vec::new();
+        for event in &stored {
+            if let AgentEventKind::RunStarted { run_id, .. } = &event.kind {
+                let status = json!({ "phase": "starting", "active_run_id": run_id,
+                    "steerable": true, "pending_steering_count": 0, "queued_input_count": 0,
+                    "run_started_at_ms": event.timestamp * 1000 - 10,
+                    "observation": { "availability": "live" } });
+                inputs.push(SessionInput::RuntimeObserved {
+                    status: serde_json::from_value(status).expect("a runtime status"),
+                });
+            }
+            let envelope = EventEnvelope::from(event.clone());
+            if let Some(notification) = crate::shared::input_state_from_event(&envelope) {
+                inputs.push(SessionInput::InputState { notification });
+            }
+            let envelopes = live_envelopes(event, &mut blocked);
+            inputs.extend(forwarded(&mut translator, &envelopes));
+        }
+        let live = apply_all(SESSION, &inputs);
+        assert_eq!(live.turn_ids(), loaded.turn_ids(), "{name}");
+        for id in live.turn_order() {
+            let (Some(now), Some(later)) = (live.turn_ref(id), loaded.turn_ref(id)) else {
+                panic!("{name}: no turn {id}");
+            };
+            assert_eq!(now.run_times(), later.run_times(), "{name} {id}");
+            assert!(later.run_times().is_some_and(|run| run.ended_ms.is_some()));
+            for entry in now.entries() {
+                let (now, later) = (now.message_times(&entry.id), later.message_times(&entry.id));
+                let agree = |now: Option<i64>, later| now.is_none() || now == later;
+                assert!(agree(now.at_ms, later.at_ms), "{name} {}", entry.id);
+                assert_eq!(
+                    now.input.map(|input| (input.input_id, input.queued)),
+                    later.input.map(|input| (input.input_id, input.queued)),
+                    "{name} {}",
+                    entry.id
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn snapshot_and_replay_produce_the_same_turns() {
     for (name, spec) in specs() {

@@ -17,7 +17,7 @@ use super::patch::TurnPatch;
 use super::projection::Projection;
 use super::{
     Compaction, CompactionStatus, ContentFetch, ForkTarget, ItemKind, PendingInput, RemoteLink,
-    SelectOption, SessionAccess, SessionView, ToolCall, WorkEntry,
+    SelectOption, SessionAccess, SessionView, ToolCall, TurnEnd, WorkEntry,
 };
 
 /// An input of the session core from its adjacently tagged JSON form, so the
@@ -389,25 +389,31 @@ impl SessionView {
 
     /// One `session/update` notification's params (`sessionId`, `update`).
     pub fn session_update(&mut self, params: &Value) {
-        let input = Self::update_input(params);
+        let input = self.update_input(params);
         self.feed(input.as_slice());
     }
 
     /// `session_update`, held for the next flush.
     pub fn queue_session_update(&mut self, params: &Value) {
-        self.queue_input(Self::update_input(params));
+        let input = self.update_input(params);
+        self.queue_input(input);
     }
 
-    fn update_input(params: &Value) -> Option<SessionInput> {
+    fn update_input(&mut self, params: &Value) -> Option<SessionInput> {
         let replayed = params
             .pointer("/_meta/querymtReplay")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let data = json!({
-            "notification": params,
-            "replayed": replayed,
-            "at_ms": crate::util::now_ms() as i64,
-        });
+        let now = crate::util::now_ms() as i64;
+        // Until a load is answered an agent may replay the conversation: its
+        // arrival says nothing about when it happened.
+        let replaying = replayed || (self.loading && !self.hydrating);
+        if let Some(id) = params.pointer("/update/messageId").and_then(Value::as_str)
+            && !replaying
+        {
+            self.proj.overlay.seen.insert(id.to_owned(), now);
+        }
+        let data = json!({ "notification": params, "replayed": replayed, "at_ms": now });
         input("acp_notification", data)
     }
 
@@ -891,16 +897,21 @@ impl SessionView {
         self.undo_rows().0
     }
 
-    /// For each turn's closing row, the turn's (added, removed, files).
+    /// For each turn's closing row, what the turn changed and when it ended.
     /// Read every frame: each turn is passed over once (it looked its turn
     /// up again from the start for every closing row).
-    pub fn turn_ends(&self) -> HashMap<usize, (usize, usize, usize)> {
+    pub fn turn_ends(&self) -> HashMap<usize, TurnEnd> {
         self.proj
             .turn_bounds()
             .into_iter()
-            .filter_map(|(_, rows)| {
+            .zip(self.proj.slices())
+            .filter_map(|((_, rows), slice)| {
                 let ix = self.closing_row(&rows)?;
-                Some((ix, self.change_stats(rows.start, ix)))
+                let end = TurnEnd {
+                    changes: self.change_stats(rows.start, ix),
+                    finished: slice.finished,
+                };
+                Some((ix, end))
             })
             .collect()
     }

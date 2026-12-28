@@ -47,7 +47,7 @@ mod updates;
 mod usage;
 
 pub use crate::core::SessionCore;
-pub use crate::store::TurnRef;
+pub use crate::store::{MessageTimes, RunTimes, TakenInput, TurnRef};
 pub use querymt_agent_protocol_types::session::reference;
 
 /// Version of the input and output shapes. Bumped whenever a shape changes in a

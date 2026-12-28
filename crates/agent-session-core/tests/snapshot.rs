@@ -430,12 +430,12 @@ fn snapshot_replaces_replayed_turns() {
     let report = core.apply(&[loaded(load_response(events, serde_json::json!({})))]);
     assert_eq!(core.turn_ids(), vec!["turn-u1", "turn-u2"]);
     // The replayed turns carry the agent's message ids, so the snapshot's
-    // turns have the same ids and content: nothing is removed or reported.
-    assert!(report.removed.is_empty(), "{report:?}");
+    // turns have the same ids and content: they only get their times.
     assert!(
-        report.added.is_empty() && report.updated.is_empty(),
+        report.removed.is_empty() && report.added.is_empty(),
         "{report:?}"
     );
+    assert_eq!(report.updated, core.turn_ids());
     let texts: Vec<usize> = core
         .turns(&core.turn_ids())
         .iter()
