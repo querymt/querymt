@@ -227,28 +227,24 @@ async fn plain_websocket_connections_share_the_mesh_access_contract() {
 }
 
 #[test]
-fn dashboard_websocket_origin_must_match_host() {
+fn dashboard_websocket_origin_accepts_matching_host_and_browser_extensions() {
     let mut headers = HeaderMap::new();
     headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:3000"));
     assert!(has_allowed_websocket_origin(&headers));
 
-    headers.insert(
-        header::ORIGIN,
-        HeaderValue::from_static("http://127.0.0.1:3000"),
-    );
-    assert!(has_allowed_websocket_origin(&headers));
-
-    headers.insert(
-        header::ORIGIN,
-        HeaderValue::from_static("https://127.0.0.1:3000"),
-    );
-    assert!(has_allowed_websocket_origin(&headers));
-
-    headers.insert(
-        header::ORIGIN,
-        HeaderValue::from_static("https://attacker.example"),
-    );
-    assert!(!has_allowed_websocket_origin(&headers));
+    for (origin, allowed) in [
+        ("http://127.0.0.1:3000", true),
+        ("https://127.0.0.1:3000", true),
+        ("moz-extension://example-addon", true),
+        ("chrome-extension://example-addon", true),
+        ("safari-web-extension://example-addon", true),
+        ("https://other.example", false),
+        ("null", false),
+        ("https://moz-extension.example", false),
+    ] {
+        headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        assert_eq!(has_allowed_websocket_origin(&headers), allowed, "{origin}");
+    }
 }
 
 #[tokio::test]

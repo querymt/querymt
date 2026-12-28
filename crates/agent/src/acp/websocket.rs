@@ -1815,15 +1815,23 @@ pub(crate) fn has_allowed_websocket_origin(headers: &HeaderMap) -> bool {
         // Non-browser ACP clients do not send Origin.
         return true;
     };
-    let (Some(origin), Some(host)) = (
-        origin.to_str().ok(),
-        headers
-            .get(header::HOST)
-            .and_then(|host| host.to_str().ok()),
-    ) else {
+    let Some(origin) = origin
+        .to_str()
+        .ok()
+        .and_then(|origin| origin.parse::<axum::http::Uri>().ok())
+    else {
         return false;
     };
-    let Ok(origin) = origin.parse::<axum::http::Uri>() else {
+    if matches!(
+        origin.scheme_str(),
+        Some("moz-extension" | "chrome-extension" | "safari-web-extension")
+    ) {
+        return true;
+    }
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+    else {
         return false;
     };
     matches!(origin.scheme_str(), Some("http" | "https"))
