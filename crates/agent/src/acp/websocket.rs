@@ -803,192 +803,6 @@ impl NativeJsonConnection {
     }
 }
 
-#[cfg(test)]
-mod json_writer_tests {
-    use super::*;
-    use crate::acp::protocol::{McpRequestId, McpServerAcpId};
-    use querymt_agent_acp::native_mcp::encode_request;
-    use querymt_agent_kernel::agent::native_mcp::NativeMcpMethod;
-    use serde_json::json;
-    use tokio::time::timeout;
-    use tokio_util::sync::PollSender;
-    use tokio_util::task::AbortOnDropHandle;
-
-    async fn stalled_writer(embedded: bool) {
-        let (tx, data, control, mut writer) = JsonWriter::new();
-        let lifetime = CancellationToken::new();
-        let edge = ConnectionEventState {
-            conn_id: "test".into(),
-            tx,
-            pending_requests: Default::default(),
-            forwarded_elicitations: Default::default(),
-            request_counter: Arc::new(AtomicU64::new(1)),
-            connection_cancel: lifetime.clone(),
-            delivery: crate::acp::delivery::ConnectionDelivery::new(None, lifetime),
-        };
-        let native = NativeJsonConnection::new(&edge, data.clone(), control.clone());
-        let (wire, mut rx) = mpsc::channel(1);
-        let _writer = AbortOnDropHandle::new(tokio::spawn(async move {
-            if embedded {
-                writer.embedded(wire).await;
-            } else {
-                let sink = futures_util::SinkExt::with(PollSender::new(wire), |frame| async move {
-                    Ok::<_, tokio_util::sync::PollSendError<String>>(match frame {
-                        Message::Text(json) => json.to_string(),
-                        other => panic!("expected text, got {other:?}"),
-                    })
-                });
-                let mut sink = std::pin::pin!(sink);
-                poll_fn(|cx| writer.poll_websocket(sink.as_mut(), cx))
-                    .await
-                    .unwrap();
-            }
-        }));
-        let read = |json: String| serde_json::from_str::<Value>(&json).unwrap();
-        let request = |logical: &str| {
-            encode_request(
-                McpServerAcpId::new("provider"),
-                McpRequestId::new(logical),
-                NativeMcpMethod::Discover,
-                Default::default(),
-                None,
-                None,
-            )
-        };
-        let spawn = |logical: &str, cancel: CancellationToken| {
-            let link = native.link.clone();
-            let req = request(logical);
-            AbortOnDropHandle::new(tokio::spawn(async move { link.request(req, cancel).await }))
-        };
-        let sent_cancel = CancellationToken::new();
-        let sent = spawn("sent", sent_cancel.clone());
-        let outbound = read(rx.recv().await.unwrap());
-        assert_eq!(outbound["params"]["requestId"], "sent");
-
-        let permission = send_websocket_request(
-            &edge.tx,
-            &edge.pending_requests,
-            &edge.request_counter,
-            &edge.conn_id,
-            "session/request_permission",
-            &json!({}),
-        )
-        .await
-        .unwrap();
-        while rx.is_empty() {
-            tokio::task::yield_now().await;
-        }
-        let queued_cancel = CancellationToken::new();
-        let queued = spawn("queued", queued_cancel.clone());
-        while data.capacity() == JSON_DATA_CAPACITY {
-            tokio::task::yield_now().await;
-        }
-        let marker = "{\"data\":true}";
-        while data.try_send(marker.to_owned().into()).is_ok() {}
-        assert!(matches!(
-            native
-                .link
-                .request(request("excess"), CancellationToken::new())
-                .await,
-            Err(NativeMcpFailure::Overloaded)
-        ));
-        assert_eq!(edge.pending_requests.lock().await.len(), 3);
-
-        sent_cancel.cancel();
-        assert!(matches!(
-            sent.await.unwrap(),
-            Err(NativeMcpFailure::Cancelled)
-        ));
-        queued_cancel.cancel(); // The writer may wake before this operation's worker.
-        let permission_frame = read(rx.recv().await.unwrap());
-        assert_eq!(permission_frame["method"], "session/request_permission");
-        assert!(
-            route_websocket_response(
-                &edge.pending_requests,
-                permission_frame["id"].clone(),
-                Some(json!({"outcome": "test"})),
-                None
-            )
-            .await
-        );
-        assert_eq!(
-            permission.response_rx.await.unwrap().unwrap(),
-            json!({"outcome": "test"})
-        );
-        let cancel = read(rx.recv().await.unwrap());
-        assert_eq!(cancel["method"], "$/cancel_request");
-        assert_eq!(cancel["params"]["requestId"], outbound["id"]);
-        assert!(matches!(
-            queued.await.unwrap(),
-            Err(NativeMcpFailure::Cancelled)
-        ));
-        for _ in 1..JSON_DATA_CAPACITY {
-            assert_eq!(rx.recv().await.as_deref(), Some(marker));
-        }
-        assert_eq!(data.capacity(), JSON_DATA_CAPACITY);
-        assert_eq!(control.capacity(), JSON_CONTROL_CAPACITY);
-        assert!(edge.pending_requests.lock().await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn saturated_consumer_releases_capacity_rejects_oversized_replay() {
-        let rig = querymt_agent_kernel::test_utils::mcp_resume_rig::Rig::new(&[]).await;
-        let (_, data, _, writer) = JsonWriter::new();
-        let output = crate::acp::shared::RpcDispatchOutput {
-            notifications: vec![json!({"payload": "x".repeat(JSON_FRAME_LIMIT)})],
-            response: None,
-            notify_before_response: true,
-            load_release: None,
-        };
-        let cancel = CancellationToken::new();
-        queue_rpc_output_with_frames(
-            rig.handle.as_ref(),
-            &data,
-            output,
-            |json| NativeJsonConnection::notification_frame(&cancel, json),
-            |_, _| unreachable!(),
-        )
-        .await;
-        assert!(cancel.is_cancelled());
-        assert!(
-            writer.data.is_empty(),
-            "oversized replay entered data queue"
-        );
-    }
-
-    #[tokio::test]
-    async fn saturated_consumer_releases_capacity_after_callback_read() {
-        let (tx, _, _, mut writer) = JsonWriter::new();
-        let pending = PendingWsRequestMap::default();
-        let counter = AtomicU64::new(1);
-        let send = || send_websocket_request(&tx, &pending, &counter, "test", "callback", &());
-        let mut unread = Vec::new();
-        for _ in 0..JSON_CALLBACK_CAPACITY {
-            unread.push(send().await.unwrap());
-            let frame = writer.data.recv().await.unwrap();
-            let id = serde_json::from_str::<Value>(&frame.json).unwrap()["id"].take();
-            assert!(route_websocket_response(&pending, id, Some(json!({})), None).await);
-        }
-        assert!(send().await.is_err(), "unread replies still occupy slots");
-        unread.pop().unwrap().response_rx.await.unwrap().unwrap();
-        assert!(send().await.is_ok());
-    }
-
-    #[tokio::test]
-    async fn saturated_consumer_releases_capacity_at_websocket_writer() {
-        timeout(Duration::from_secs(5), stalled_writer(false))
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn saturated_consumer_releases_capacity_at_embedded_writer() {
-        timeout(Duration::from_secs(5), stalled_writer(true))
-            .await
-            .unwrap();
-    }
-}
-
 enum JsonSetup {
     None,
     Initialize,
@@ -2766,4 +2580,190 @@ pub(super) async fn forward_session_event(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod json_writer_tests {
+    use super::*;
+    use crate::acp::protocol::{McpRequestId, McpServerAcpId};
+    use querymt_agent_acp::native_mcp::encode_request;
+    use querymt_agent_kernel::agent::native_mcp::NativeMcpMethod;
+    use serde_json::json;
+    use tokio::time::timeout;
+    use tokio_util::sync::PollSender;
+    use tokio_util::task::AbortOnDropHandle;
+
+    async fn stalled_writer(embedded: bool) {
+        let (tx, data, control, mut writer) = JsonWriter::new();
+        let lifetime = CancellationToken::new();
+        let edge = ConnectionEventState {
+            conn_id: "test".into(),
+            tx,
+            pending_requests: Default::default(),
+            forwarded_elicitations: Default::default(),
+            request_counter: Arc::new(AtomicU64::new(1)),
+            connection_cancel: lifetime.clone(),
+            delivery: crate::acp::delivery::ConnectionDelivery::new(None, lifetime),
+        };
+        let native = NativeJsonConnection::new(&edge, data.clone(), control.clone());
+        let (wire, mut rx) = mpsc::channel(1);
+        let _writer = AbortOnDropHandle::new(tokio::spawn(async move {
+            if embedded {
+                writer.embedded(wire).await;
+            } else {
+                let sink = futures_util::SinkExt::with(PollSender::new(wire), |frame| async move {
+                    Ok::<_, tokio_util::sync::PollSendError<String>>(match frame {
+                        Message::Text(json) => json.to_string(),
+                        other => panic!("expected text, got {other:?}"),
+                    })
+                });
+                let mut sink = std::pin::pin!(sink);
+                poll_fn(|cx| writer.poll_websocket(sink.as_mut(), cx))
+                    .await
+                    .unwrap();
+            }
+        }));
+        let read = |json: String| serde_json::from_str::<Value>(&json).unwrap();
+        let request = |logical: &str| {
+            encode_request(
+                McpServerAcpId::new("provider"),
+                McpRequestId::new(logical),
+                NativeMcpMethod::Discover,
+                Default::default(),
+                None,
+                None,
+            )
+        };
+        let spawn = |logical: &str, cancel: CancellationToken| {
+            let link = native.link.clone();
+            let req = request(logical);
+            AbortOnDropHandle::new(tokio::spawn(async move { link.request(req, cancel).await }))
+        };
+        let sent_cancel = CancellationToken::new();
+        let sent = spawn("sent", sent_cancel.clone());
+        let outbound = read(rx.recv().await.unwrap());
+        assert_eq!(outbound["params"]["requestId"], "sent");
+
+        let permission = send_websocket_request(
+            &edge.tx,
+            &edge.pending_requests,
+            &edge.request_counter,
+            &edge.conn_id,
+            "session/request_permission",
+            &json!({}),
+        )
+        .await
+        .unwrap();
+        while rx.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let queued_cancel = CancellationToken::new();
+        let queued = spawn("queued", queued_cancel.clone());
+        while data.capacity() == JSON_DATA_CAPACITY {
+            tokio::task::yield_now().await;
+        }
+        let marker = "{\"data\":true}";
+        while data.try_send(marker.to_owned().into()).is_ok() {}
+        assert!(matches!(
+            native
+                .link
+                .request(request("excess"), CancellationToken::new())
+                .await,
+            Err(NativeMcpFailure::Overloaded)
+        ));
+        assert_eq!(edge.pending_requests.lock().await.len(), 3);
+
+        sent_cancel.cancel();
+        assert!(matches!(
+            sent.await.unwrap(),
+            Err(NativeMcpFailure::Cancelled)
+        ));
+        queued_cancel.cancel(); // The writer may wake before this operation's worker.
+        let permission_frame = read(rx.recv().await.unwrap());
+        assert_eq!(permission_frame["method"], "session/request_permission");
+        assert!(
+            route_websocket_response(
+                &edge.pending_requests,
+                permission_frame["id"].clone(),
+                Some(json!({"outcome": "test"})),
+                None
+            )
+            .await
+        );
+        assert_eq!(
+            permission.response_rx.await.unwrap().unwrap(),
+            json!({"outcome": "test"})
+        );
+        let cancel = read(rx.recv().await.unwrap());
+        assert_eq!(cancel["method"], "$/cancel_request");
+        assert_eq!(cancel["params"]["requestId"], outbound["id"]);
+        assert!(matches!(
+            queued.await.unwrap(),
+            Err(NativeMcpFailure::Cancelled)
+        ));
+        for _ in 1..JSON_DATA_CAPACITY {
+            assert_eq!(rx.recv().await.as_deref(), Some(marker));
+        }
+        assert_eq!(data.capacity(), JSON_DATA_CAPACITY);
+        assert_eq!(control.capacity(), JSON_CONTROL_CAPACITY);
+        assert!(edge.pending_requests.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_rejects_oversized_replay() {
+        let rig = querymt_agent_kernel::test_utils::mcp_resume_rig::Rig::new(&[]).await;
+        let (_, data, _, writer) = JsonWriter::new();
+        let output = crate::acp::shared::RpcDispatchOutput {
+            notifications: vec![json!({"payload": "x".repeat(JSON_FRAME_LIMIT)})],
+            response: None,
+            notify_before_response: true,
+            load_release: None,
+        };
+        let cancel = CancellationToken::new();
+        queue_rpc_output_with_frames(
+            rig.handle.as_ref(),
+            &data,
+            output,
+            |json| NativeJsonConnection::notification_frame(&cancel, json),
+            |_, _| unreachable!(),
+        )
+        .await;
+        assert!(cancel.is_cancelled());
+        assert!(
+            writer.data.is_empty(),
+            "oversized replay entered data queue"
+        );
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_after_callback_read() {
+        let (tx, _, _, mut writer) = JsonWriter::new();
+        let pending = PendingWsRequestMap::default();
+        let counter = AtomicU64::new(1);
+        let send = || send_websocket_request(&tx, &pending, &counter, "test", "callback", &());
+        let mut unread = Vec::new();
+        for _ in 0..JSON_CALLBACK_CAPACITY {
+            unread.push(send().await.unwrap());
+            let frame = writer.data.recv().await.unwrap();
+            let id = serde_json::from_str::<Value>(&frame.json).unwrap()["id"].take();
+            assert!(route_websocket_response(&pending, id, Some(json!({})), None).await);
+        }
+        assert!(send().await.is_err(), "unread replies still occupy slots");
+        unread.pop().unwrap().response_rx.await.unwrap().unwrap();
+        assert!(send().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_at_websocket_writer() {
+        timeout(Duration::from_secs(5), stalled_writer(false))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_at_embedded_writer() {
+        timeout(Duration::from_secs(5), stalled_writer(true))
+            .await
+            .unwrap();
+    }
 }
