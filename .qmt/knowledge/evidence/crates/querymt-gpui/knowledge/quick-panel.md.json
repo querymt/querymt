@@ -117,7 +117,7 @@
         "crates/querymt-gpui/src/quick/mod.rs": "sha256-v1:58c1dec361280d0b25d047adb00536ba5bfbfdb999c764731c4bac79889ab451",
         "crates/querymt-gpui/src/quick/panel.rs": "sha256-v1:4b12a2913f8a569ee03cc06fd9a2a605588b2a585d25d2bfad6f7b293e5b64a0"
       },
-      "text": "sha256-v1:ab5cf094f2d7217101c03dc16497cf339990dd389f37f06f8effe8a29a6d9050"
+      "text": "sha256-v1:f08665d36cf88a927c7615f008087273e8850fd5f740a638bcbfa27caa0fd3dd"
     },
     "section:[\"Quick panel\",\"Shortcut, instance, tray\"]": {
       "dependencies": {

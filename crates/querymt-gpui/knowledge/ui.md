@@ -222,6 +222,17 @@ pane only through its methods.
   (`halo_pill`, and the notices and the composer in `floating_bottom`) blocks the mouse except
   the wheel, so a click there never reaches a card's button below it. While one is pending the activity bar says "Input needed"; a click
   (`scroll_to_request`) shows the first one from its top.
+- The Inbox and inline session rows use the same `RequestCards` renderer. Ordinary approval
+  cards show the full argument text prepared from the permission request (see
+  [agent-connection.md](agent-connection.md#inbound-routing-on_incoming)), not a transcript
+  preview. A nonempty argument block preserves line breaks and indentation in monospace
+  without wrapping. Its viewport grows with the content up to 192 design px, then scrolls;
+  wide lines scroll sideways. The actions sit outside the viewport. Each renderer keeps a
+  scroll handle per request key and drops it when the request leaves the store. A wheel event
+  over an overflowing axis stays in the argument viewport rather than scrolling the page
+  or transcript. When a hook supplies a reason as the request title, `permission_detail`
+  can append `Tool: <name>.` from the matching open session's `Run <name>` tool call, using
+  the tool call ID. The argument text does not depend on that lookup.
 - An elicitation card (not a permission card) has a "Copy question" button (`request-copy`,
   the kit's `Clipboard`) at the end of its header, answered or not. It copies
   `store::request_help::request_text`: `# title`, the detail (left out when it repeats the
@@ -248,8 +259,8 @@ pane only through its methods.
   it and a new request starts at the first question. Answered and offline cards stack every
   question under the request's message.
 - A permission request for `accept_delegation_result` (`RequestKind::Permission::accept`,
-  `session::accept::AcceptAsk`) is titled "Accept result" and shows, instead of the arguments'
-  JSON, what it would merge (`accept_body` in `ui/inbox.rs`): the delegation's objective and
+  `session::accept::AcceptAsk`) is titled "Accept result" and shows, instead of the argument
+  block, what it would merge (`accept_body` in `ui/inbox.rs`): the delegation's objective and
   delegate (from the open session's `SessionView::delegations`; the delegation id when the session
   is not open or does not know it), the short result commit, and the files from the agent's
   `_meta.querymt.acceptReview` (eight, then "… N more files"; "The result changes no files." for an
@@ -655,7 +666,7 @@ pixel. Do not add a background to a block inside a card. The edit card's diff vi
 transparent one and does not pin its headers (a pinned header takes the diff's background,
 which would then be see-through); the line tints and hunk separators the kit draws are raised
 bits that tint the card and stay. The other surfaces of the conversation over a material (the activity dock's
-`dock_fill`, floating boxes' `kit::overlay_fill`, a permission summary's
+`dock_fill`, floating boxes' `kit::overlay_fill`, the approval argument block's
 `inbox::summary_fill`) are in [quick-panel.md](quick-panel.md), "Look and motion".
 
 ### Detached remote session notice
@@ -1215,7 +1226,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
-| `../src/ui/session_pane.rs` | `SessionPane` and its groups `ComposerState`, `ChromeState` and `ItemsState`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
+| `../src/ui/session_pane.rs` | `SessionPane` and its groups `ComposerState`, `ChromeState` and `ItemsState`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. Its tests cover approval argument layout, scrolling without moving the actions, hook reasons and the distinct merge review card. |
 | `../src/ui/session_view.rs` | The session page's module root: the shared constants (`CODE_PX`, `CHAT_MAX`, the dock sizes), the module declarations and the imports the parts share. |
 | `../src/ui/session_view/render_ctx.rs` | `Density` and `RenderCtx`: what a frame's rows are built from, and the row signatures. |
 | `../src/ui/session_view/transcript.rs` | The virtualized transcript list: `Transcript`, row building, the rows of the pending requests and the scroll probe. |
@@ -1246,7 +1257,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/mesh_join/cards.rs` | The Join dialog's card per stage (`JoinView`, restart question, steps, form with preview); its buttons are kit buttons found by their own ids (`join-submit`, `join-restart-ok`, ...). |
 | `../src/ui/start/state.rs` | `StartUi`: the Start page state, with the nested `OptionSelect`; `start/regions.rs` is `render_start` by region (`StartView`). |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`; its trigger is findable by id). |
-| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button, the stepped question card (`step_bar`, `RequestCards::steps`; `inbox_step_for_test` for the film harness); a permission's command summary fill (`summary_fill`). Its card tests are in `inbox/stepper_tests.rs`. |
+| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline), an elicitation's "Copy question" button, the stepped question card (`step_bar`, `RequestCards::steps`; `inbox_step_for_test` for the film harness); ordinary approval arguments (`RequestCards::approval_arguments`, `summary_fill`) and the tool-name hint (`permission_detail`). `inbox/stepper_tests.rs` checks the same argument text in both layouts. |
 | `../src/ui/segment_bar.rs` | The segmented progress bar (one capsule cut into sections, rounded at its two ends) shared by the quick panel's session bars and the stepped question card. |
 | `../src/store/request_help.rs` | `request_text`: an elicitation as plain text (title, detail, fields with what they take, options; a detail or description repeating already-shown text is left out), what its card's Copy puts on the clipboard. |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", the sources, search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |

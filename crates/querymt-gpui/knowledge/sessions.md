@@ -89,6 +89,13 @@ GPUI panics on re-entrant entity updates, so:
   applies the queue once after `SESSION_FLUSH_MS` (8 ms): a burst of streamed chunks is one
   batch, one `ChangeReport` and one `cx.notify()` on that session only. Prompt, history and
   load actions call `feed`, which flushes the queue first so order is kept.
+- **Tool previews are not approval arguments.** `ToolCall::summary()` is a compact display
+  helper: it uses the first line of a preferred string field, a comma-separated `paths`
+  list, or up to 160 characters of JSON; without input it uses the first location. It still
+  serves transcript UI (for example the read-image path hint). Permission requests format
+  their own input in `store/requests.rs`; they do not build a scratch `SessionView` or call
+  `summary()`. The open transcript can still supply a tool name for a hook-titled card by
+  tool call ID (see [ui.md](ui.md#sessionpane-one-session-surface-two-densities)).
 - **Titles.** `SessionCore` uses `title_observed` to distinguish an unobserved title from an
   explicitly cleared one. A string or null in `session_info_update` or `session/load`'s
   `_meta.title` sets that state; omission leaves it alone, and history hydration preserves
@@ -319,7 +326,9 @@ an older page loaded, or the turn changed, before the request is taken up).
   (update deliberately with `UPDATE_GOLDEN=1` and review the diff), plus QueryMT's
   `testing::golden_cases()` checked for core errors, empty turns and incremental-vs-rebuilt
   equality.
-- `src/session/view_tests.rs`: input wiring and turn tables.
+- `src/session/view_tests.rs`: input wiring and turn tables. `SessionView::session_update`
+  applies a notification immediately and is available only in tests; live notifications
+  use the queued input path.
 - `src/store/open_tests.rs`: several sessions open at once, routing, sharing, lifetime,
   reconnects (spec `open-sessions`, still a delta spec in
   `openspec/changes/add-quick-session-panel/specs/`, not yet in `openspec/specs/`), and
@@ -350,7 +359,7 @@ an older page loaded, or the turn changed, before the request is taken up).
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` (with its decoded `reply`) and its `CommandState`, `ToolCall` with its `view()` and `args()` and its `image` (`ToolImage`: the preview an ACP `image` block of the tool content carries, its size and the original's from `_meta.querymt.imagePreview`, read by `build_tool_call` in the projection); `command()` is the shell command, an argument vector's program and arguments each quoted as one shell word), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
 | `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load` and guarding load titles against newer patches; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`), failed prompts' records (`record_failure`, `failure`, `dismiss_failure`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`), failed prompts' records (`record_failure`, `failure`, `dismiss_failure`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. `session_update` is a test-only immediate update helper. |
 | `../src/session/patch.rs` | `TurnPatch`: the patch text of each file a turn changed (`diffy`), line anchors and the unanchored marker, and the composition of successive edits of one file; UI-free. |
 | `../src/session/ansi.rs` | `StyledText`: terminal output without escape sequences, with colour and style runs; carriage returns and erase-line applied to a line of cells (a carriage return with nothing after it on its line changes nothing); UI-free (`anstyle-parse`). |
 | `../src/session/failure.rs` | `PromptFailure`: a failed `session/prompt` read from its error (`data.kind` → title, the provider's own `message`, provider, model, `retryable`; an error without data by its words), the prompt's content for Retry, and what Copy and Copy with details put on the clipboard (the raw `{code, message, data}` indented). UI-free. |
