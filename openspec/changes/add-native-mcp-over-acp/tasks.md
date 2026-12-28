@@ -268,6 +268,7 @@ Checked 34 completed tasks and matched all 52 scenario names to the Group 7 mapp
 `registration_becomes_unavailable` failed on the missing idle-session hint before the fix. Cold setup, replacement and independent attachment now share generation-checked revocation. On review tree `9e9bf89c67fa5586852066ad760112ba84c11d6c` excluding change records, `cargo nextest run --locked -p querymt-agent-acp -p querymt-agent-kernel --lib --tests -E 'test(/registration_becomes_unavailable|shared_registration|native_mcp|mcp_resume_tests|skipped_servers|unusable_catalog|client_supplied_server|stock_clients_discover/)'` passed 91/91 selected tests. Both packages passed formatting and all-target Clippy with warnings denied. Strict change validation and whitespace checks passed. `scripts/check-agent-kernel.py` initially measured 51,071 production lines against 51,061. DEV-31 aligns the allowance with that measurement.
 
 - 3.5, 6.4 allowance (DEV-31): Raise the measured kernel production-line allowance from 51,061 to 51,071 for shared generation-checked native route revocation and idle-session inventory notifications. Preserve the public-item snapshot, test-support allowance and package boundaries.
+- DEV-33: Raise the measured kernel production-line allowance from 51,071 to 51,089 for unified native attachment admission and live independent attachment exemptions. Preserve the public-item snapshot, test-support allowance and package boundaries.
 
 ### Round verification (through 2.1)
 

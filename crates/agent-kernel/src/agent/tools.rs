@@ -80,7 +80,7 @@ mod tests {
             base.iter().map(|n| stdio(n)).collect(),
             client.iter().map(|n| stdio(n)).collect(),
         );
-        config.with_attached(&set)
+        config.with_attached(&set, [])
     }
 
     fn servers(names: &[&str]) -> Vec<crate::config::McpServerConfig> {

@@ -2295,13 +2295,54 @@ mod inventory {
         );
 
         let independent = rig.new_session(vec![]).await;
-        let error = rig
+        let attachment = rig
             .handle
             .attach_native_mcp_provider(&independent, &scope, NativeFixture::servers().remove(0))
             .await
+            .expect("an independent attachment gets the ordinary allow-list exemption");
+        let listed = inventory(&rig, &independent).await;
+        assert_eq!(server(&listed, "project").origin, ServerOrigin::Client);
+        assert!(
+            listed
+                .tools
+                .iter()
+                .any(|tool| tool.name == "inspect_project")
+        );
+        assert!(
+            listed
+                .left_out
+                .iter()
+                .any(|tool| tool.name == "blocked" && tool.reason == LeftOutReason::Denied)
+        );
+        rig.provider
+            .call_next("independent", "inspect_project", serde_json::json!({}));
+        rig.prompt(&independent, "call the independent tool").await;
+        assert_eq!(
+            tool_end(&until_tool_end(&mut events, "independent").await),
+            (false, "inspected".into())
+        );
+        rig.handle
+            .detach_native_mcp_provider(&independent, &scope, &attachment)
+            .await
+            .unwrap();
+        assert!(inventory(&rig, &independent).await.servers.is_empty());
+        rig.provider
+            .call_next("detached", "inspect_project", serde_json::json!({}));
+        rig.prompt(&independent, "call the detached tool").await;
+        assert!(!has(&rig.provider.last_tools(), "inspect_project"));
+
+        let denied = Rig::build(&[], |builder| {
+            restricted(false)(builder).with_denied_tools(["project.*".parse().unwrap()])
+        })
+        .await;
+        let denied_session = denied.new_session(vec![]).await;
+        let error = denied
+            .handle
+            .attach_native_mcp_provider(&denied_session, &scope, NativeFixture::servers().remove(0))
+            .await
             .unwrap_err();
         assert_eq!(i32::from(error.code), -32002);
-        assert!(inventory(&rig, &independent).await.servers.is_empty());
+        assert!(inventory(&denied, &denied_session).await.servers.is_empty());
 
         let strict = Rig::build(&[], restricted(true)).await;
         let error = strict
@@ -2337,7 +2378,10 @@ mod inventory {
                 "a base override cannot bypass policy"
             );
         }
-        assert_eq!(*peer.operations.lock(), ["discover", "list", "call"]);
+        assert_eq!(
+            *peer.operations.lock(),
+            ["discover", "list", "call", "discover", "list", "call"]
+        );
         lifetime.cancel();
         let listed = inventory(&rig, &session).await;
         assert_eq!(

@@ -995,7 +995,7 @@ ACP transport limits still apply independently:
 
 This extension is separate from the MCP-over-ACP draft. Clients must not infer it from `agentCapabilities.mcpCapabilities.acp`. After initialization, supported stock SDK stdio, WebSocket, and embedded JSON connections list **both** `querymt/session/attachMcpProvider` and `querymt/session/detachMcpProvider` under `methods` in `_querymt/capabilities`. Do not use the extension unless both names are listed.
 
-The extension uses the stock ACP endpoint's existing trust and restrictions. It adds no provider-specific login, credential, or mesh ownership requirement. An initialized provider can offer a native server to an idle, already loaded local session. Attaching does not load the session, subscribe the provider to its transcript, or grant control or permission ownership. No UI is required. Session tool policy still applies; an independent provider does not get the ordinary attachment exemption.
+The extension uses the stock ACP endpoint's existing trust and restrictions. It adds no provider-specific login, credential, or mesh ownership requirement. An initialized provider can offer a native server to an idle, already loaded local session. Attaching does not load the session, subscribe the provider to its transcript, or grant control or permission ownership. No UI is required. An independent provider gets the ordinary non-overriding client attachment exemption from the tool policy and allow list while attached, unless `strict_tools` is enabled. Denies, applicable session disables, name conflicts, and approval rules still apply.
 
 Wire shapes for the extension (illustrative IDs):
 

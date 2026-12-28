@@ -3,11 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: Native tools use the session inventory
-A native server SHALL appear as client origin with MCP source by name. Ordinary declarations follow normal client admission, including strict mode and base override restrictions. Independent providers SHALL follow the allow-list and tool policy without the ordinary attachment exemption. Denies and session disables always apply. Independent servers follow ordinary servers in successful attach order within MCP precedence. Both inventory and execution SHALL use these rules.
+A native server SHALL appear as client origin with MCP source by name. Ordinary declarations and independent providers SHALL get the same non-overriding client attachment exemption from the tool policy and allow list while attached, unless `strict_tools` is enabled. Denies, applicable session disables, and approval lists still apply. Independent servers follow ordinary servers in successful attach order within MCP precedence. Catalog admission, inventory and execution SHALL use these rules.
 
 #### Scenario: Admission is not delegated to providers
-- **WHEN** a built-in-only profile permits ordinary attachments but not independent tools, then enables strict mode on a new session
-- **THEN** only an ordinary non-overriding attachment can bypass that policy in the first session and neither can in the second; denied or disabled tools never execute
+- **WHEN** a built-in-only profile omits the provider from its allow list and a client attaches a non-conflicting native server
+- **THEN** ordinary and independent attachments are offered and can run until removed; neither attachment can bypass strict mode, and denies and applicable disables still take precedence
 
 #### Scenario: Native name collisions respect precedence
 - **WHEN** a native and an existing eligible MCP server provide the same tool and a denied built-in claims a second shared name

@@ -621,6 +621,21 @@ impl McpToolState {
             })
     }
 
+    pub(crate) fn active_independent_names(&self) -> Vec<String> {
+        let connections = self.connections.lock();
+        connections
+            .independent_order
+            .iter()
+            .filter(|name| {
+                connections
+                    .native_catalogs
+                    .get(*name)
+                    .is_some_and(|c| c.route.is_active())
+            })
+            .cloned()
+            .collect()
+    }
+
     pub(crate) fn independent_name_conflict(&self, name: &str) -> bool {
         self.connections
             .lock()
@@ -1155,6 +1170,7 @@ impl ToolConfig {
     pub(crate) fn with_attached(
         &self,
         servers: &crate::agent::mcp_server_set::McpServerSet,
+        independent: impl IntoIterator<Item = String>,
     ) -> Self {
         let mut config = self.clone();
         config.attached = if self.strict_mcp {
@@ -1168,6 +1184,7 @@ impl ToolConfig {
             servers
                 .client_names()
                 .into_iter()
+                .chain(independent)
                 .filter(|name| !base.contains(name))
                 .collect()
         };

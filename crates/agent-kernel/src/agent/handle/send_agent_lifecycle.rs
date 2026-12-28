@@ -42,9 +42,13 @@ impl AgentRuntime {
         {
             return Err(Error::invalid_params().data("Conflicting MCP server name"));
         }
-        if !host.admits_independent_mcp(name) {
-            return Err(unavailable_provider());
-        }
+        let check_policy = || {
+            // Cross-set conflicts above exclude base overrides.
+            host.session_materializer
+                .validate_native_policy(declaration, &std::iter::empty())
+                .map_err(|_| unavailable_provider())
+        };
+        check_policy()?;
         if runtime.managed_checkout.get() == Some(&true) {
             host.config
                 .session_mcp_attachment_source
@@ -72,9 +76,11 @@ impl AgentRuntime {
                 .get(session_id)
                 .is_some_and(|current| Arc::ptr_eq(current, &actor))
                 || !local.is_alive()
-                || !host.admits_independent_mcp(name)
-                || !runtime.mcp_tool_state.publish_independent_catalog(catalog)
             {
+                return Err(unavailable_provider());
+            }
+            check_policy()?;
+            if !runtime.mcp_tool_state.publish_independent_catalog(catalog) {
                 return Err(unavailable_provider());
             }
         }
@@ -153,18 +159,6 @@ impl AgentRuntime {
             return Err(unavailable_provider());
         }
         Ok((target, guard))
-    }
-
-    fn admits_independent_mcp(&self, name: &str) -> bool {
-        let config = self.config.tool_config_snapshot();
-        config.includes_provider()
-            && config
-                .allow
-                .as_ref()
-                .is_none_or(|allow| allow.servers().any(|server| server == name))
-            && !config
-                .deny
-                .covers(&crate::config::ToolSpec::McpAll(name.to_owned()))
     }
 
     pub(super) async fn handle_initialize(

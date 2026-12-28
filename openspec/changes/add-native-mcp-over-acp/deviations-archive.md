@@ -1,5 +1,16 @@
 # Deviations archive
 
+## DEV-33: Account for unified native attachment admission
+- Ref: `session-tool-inventory` delta; design section 4.
+- Planned: Preserve the kernel allowance and keep independent providers outside the client attachment exemption.
+- Implemented: As directed, share ordinary native admission and derive the exemption from live independent attachments as well as ordinary client names. Raise the production allowance from 51,071 to the measured 51,089; no public contracts or dependency edges changed.
+- Why: Catalog admission, inventory and execution must agree without giving a detached provider continuing access.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter
+- RULING DEV-33: (accept) The 18-line increase implements required shared admission for live attachments while preserving strict policy and base overrides. No compensating reduction is warranted.
+- AMEND tasks.md DEV-33: Raise the measured kernel production-line allowance from 51,071 to 51,089 for unified native attachment admission and live independent attachment exemptions. Preserve the public-item snapshot, test-support allowance and package boundaries.
+
 ## DEV-32: Keep unanswered SDK cancellation local to its operation
 
 - Ref: `design.md`, decision 5; tasks 2.3 and 2.4.
