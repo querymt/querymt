@@ -46,7 +46,9 @@ impl AgentRuntime {
             // Cross-set conflicts above exclude base overrides.
             host.session_materializer
                 .validate_native_policy(declaration, &std::iter::empty())
-                .map_err(|_| unavailable_provider())
+                .map_err(|_| {
+                    unavailable_provider().data(serde_json::json!({"reason": "tool_policy_denied"}))
+                })
         };
         check_policy()?;
         if runtime.managed_checkout.get() == Some(&true) {

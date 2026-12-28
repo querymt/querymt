@@ -1,5 +1,15 @@
 # Deviations archive
 
+## DEV-36: Account for the attachment refusal reason
+- Ref: Backend addition 4; `session-mcp-servers` delta, “Attachment refusal reports only tool policy”.
+- Planned: Preserve the approved kernel production allowance of 51,138 lines.
+- Implemented: The shared policy check at admission and recheck adds a fixed JSON reason only for tool configuration refusals. Raised the allowance to the measured 51,140 lines.
+- Why: Isolate the refusal without changing other `-32002` responses or including private policy details.
+- Decision: arbiter
+- Status: accepted
+- Decided by: arbiter
+- RULING DEV-36: (Accept increase) Raise the kernel production allowance from 51,138 to 51,140. The shared refusal mapping is required at admission and recheck, correctly placed, and preserves unrelated errors, public items, test-support allowance and package boundaries.
+
 ## DEV-33: Account for unified native attachment admission
 - Ref: `session-tool-inventory` delta; design section 4.
 - Planned: Preserve the kernel allowance and keep independent providers outside the client attachment exemption.

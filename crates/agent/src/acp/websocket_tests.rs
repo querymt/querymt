@@ -3789,6 +3789,7 @@ async fn reject_unavailable_targets() {
             "type": "acp", "name": "project", "serverId": "p7"
         }})
     };
+    let mut unavailable = None;
     for (id, method, params, code) in [
         (
             1,
@@ -3838,7 +3839,12 @@ async fn reject_unavailable_targets() {
         if code == 0 {
             assert!(response["result"].is_object());
         } else {
-            assert_eq!(response["error"]["code"], code, "{response}");
+            let error = &response["error"];
+            assert_eq!(error["code"], code, "{response}");
+            if code == -32002 {
+                assert!(error.get("data").is_none(), "{response}");
+                assert_eq!(unavailable.get_or_insert_with(|| error.clone()), error);
+            }
             let serialized = response.to_string();
             for private in ["not-loaded", cold.as_str(), remote, "Private title"] {
                 assert!(!serialized.contains(private), "{response}");
@@ -4094,6 +4100,52 @@ mod independent_provider {
             })
             .count();
         assert_eq!(count, 1, "{frames:?}");
+    }
+
+    #[tokio::test]
+    async fn attachment_refusal_reports_only_tool_policy() {
+        let rig = Rig::build_with(
+            &[],
+            |builder| builder.with_denied_tools(["blocked.*".parse().unwrap()]),
+            crate::local_handle,
+        )
+        .await;
+        let session = rig.new_session(vec![]).await;
+        let (mut peer, _, _) = pair(&rig, false).await;
+        peer.request("init", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        peer.result("init").await;
+
+        let attach = |name| {
+            json!({"sessionId": session, "server": {
+                "type": "acp", "name": name, "serverId": name
+            }})
+        };
+        peer.request("blocked", ATTACH, attach("blocked")).await;
+        let (blocked, _) = peer
+            .until(|m| m["id"] == "blocked" || m["method"] == "mcp/message")
+            .await;
+        assert_eq!(
+            blocked["id"], "blocked",
+            "refuse before discovery: {blocked}"
+        );
+        assert_eq!(blocked["error"]["code"], -32002, "{blocked}");
+        assert_eq!(
+            blocked["error"]["data"],
+            json!({"reason": "tool_policy_denied"}),
+            "{blocked}"
+        );
+
+        peer.request("failed", ATTACH, attach("allowed")).await;
+        let (discover, _) = peer.until(|m| m["method"] == "mcp/message").await;
+        assert_eq!(discover["params"]["method"], "server/discover");
+        peer.send_frame(json!({"jsonrpc": "2.0", "id": discover["id"],
+            "error": {"code": -32603, "message": "Private provider failure"}}))
+            .await;
+        let (failed, _) = peer.until(|m| m["id"] == "failed").await;
+        assert_eq!(failed["error"]["code"], -32002, "{failed}");
+        assert_eq!(failed["error"]["message"], blocked["error"]["message"]);
+        assert!(failed["error"].get("data").is_none(), "{failed}");
     }
 
     #[tokio::test]

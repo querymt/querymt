@@ -59,10 +59,14 @@ Supported stock connections SHALL list `querymt/session/attachMcpProvider` and `
 
 #### Scenario: Reject unavailable targets
 - **WHEN** an existing endpoint guard blocks the request, the target is unknown, unloaded or remote, or the actor changes during attach
-- **THEN** the request fails without disclosing session details, loading a cold actor, forwarding to a peer, publishing a route or acquiring control
+- **THEN** the request fails without disclosing session details, loading a cold actor, forwarding to a peer, publishing a route or acquiring control; unknown, unloaded and remote targets all return the same `-32002` error without `data`
 
 ### Requirement: Add and subtract only the requesting provider reference
 Attach SHALL take `{sessionId, server}` and return `{attachmentId}` after native discovery and publication. Detach SHALL take `{sessionId, attachmentId}` and return `{}` only for the supplying connection, live actor, registration and exact attachment generation. Both require idle. Resume never replaces independent attachments. Name conflicts, duplicates, stale handles and failed discovery leave the set unchanged.
+
+#### Scenario: Attachment refusal reports only tool policy
+- **WHEN** the session tool configuration refuses the attachment at admission or at the recheck before publication
+- **THEN** attach returns `-32002` with only the stable `data.reason` of `tool_policy_denied` and publishes no route; other `-32002` attachment failures omit `data`
 
 #### Scenario: Provider joins without taking control
 - **WHEN** a second connected provider B attaches to A's live idle session and A later resumes with an empty list
