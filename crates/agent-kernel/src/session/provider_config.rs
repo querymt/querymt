@@ -3,8 +3,7 @@ use querymt::LLMParams;
 use querymt::error::LLMError;
 use querymt::plugin::host::ProviderBinding;
 use querymt::provider_config::{
-    ConfigOverrideMode, ProviderConfigBuilder,
-    ResolvedProviderConfig as SharedResolvedProviderConfig,
+    ProviderConfigBuilder, ResolvedProviderConfig as SharedResolvedProviderConfig,
 };
 use querymt_agent_services::model_heuristics::{ModelDefaults, OutputCaps};
 use serde_json::Value;
@@ -37,41 +36,51 @@ fn active_provider_matches(initial_config: &LLMParams, provider_name: &str) -> b
 
 fn apply_initial_overrides(
     builder: &mut ProviderConfigBuilder,
-    initial_config: &LLMParams,
-    provider_name: &str,
+    initial: &LLMParams,
+    binding: &ProviderBinding,
+    mode: &ProviderConfigMode<'_>,
 ) {
-    if !active_provider_matches(initial_config, provider_name) {
+    if !active_provider_matches(initial, &binding.logical_name) {
         return;
     }
-
-    if let Some(base_url) = &initial_config.base_url {
-        builder.set("base_url", base_url.clone().into());
-    } else if let Some(base_url) = initial_config
-        .custom
-        .as_ref()
-        .and_then(|m| m.get("base_url"))
-        .and_then(Value::as_str)
+    if matches!(mode, ProviderConfigMode::CatalogListing)
+        && let Some(model) = initial
+            .model
+            .as_deref()
+            .or_else(|| initial.custom.as_ref()?.get("model")?.as_str())
     {
-        builder.set("base_url", base_url.to_string().into());
-    }
-
-    if let Some(model) = &initial_config.model {
-        builder.set("model", model.clone().into());
-    } else if let Some(model) = initial_config
-        .custom
-        .as_ref()
-        .and_then(|m| m.get("model"))
-        .and_then(Value::as_str)
-    {
-        builder.set("model", model.to_string().into());
+        builder.set("model", model.into());
     }
 }
 
-fn api_key_from_config(cfg: &Value) -> Option<String> {
-    cfg.get("api_key")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+pub(super) fn endpoint_config(
+    binding: &ProviderBinding,
+    initial: &LLMParams,
+) -> ProviderConfigBuilder {
+    let mut builder = ProviderConfigBuilder::from_binding(binding);
+    if !active_provider_matches(initial, &binding.logical_name) {
+        return builder;
+    }
+    let factory = binding.factory.as_ref();
+    let custom = |name: &str| initial.custom.as_ref()?.get(name)?.as_str();
+    let mut endpoint = serde_json::json!({});
+    let base = initial.base_url.as_deref().or_else(|| custom("base_url"));
+    if let Some(base) = base {
+        endpoint["base_url"] = base.into();
+    }
+    if ProviderConfigBuilder::uses_openai_credentials(factory) {
+        if let Some(auth) = custom("auth_type") {
+            endpoint["auth_type"] = auth.into();
+        }
+        // Profile keys accompany an explicit profile URL. Session storage omits keys.
+        if base.is_some()
+            && let Some(key) = initial.api_key.as_deref().or_else(|| custom("api_key"))
+        {
+            endpoint["api_key"] = key.into();
+        }
+    }
+    builder.merge_provider_overrides(factory, &endpoint);
+    builder
 }
 
 fn missing_credentials_error(provider_name: &str, env_var_name: Option<&str>) -> SessionError {
@@ -94,11 +103,50 @@ pub(crate) async fn resolve_provider_config(
     initial_config: &LLMParams,
     mode: ProviderConfigMode<'_>,
 ) -> Result<ResolvedProviderConfig, SessionError> {
-    let mut builder = ProviderConfigBuilder::from_binding(binding);
+    resolve_with_credentials(
+        binding,
+        initial_config,
+        mode,
+        async |source, oauth| match source {
+            CredentialLookup::Ambient { name, env } => {
+                let preferred = crate::session::provider::preferred_auth_method(name).await;
+                crate::session::provider::resolve_api_key_with_preference(
+                    name, env, preferred, oauth,
+                )
+                .await
+            }
+            CredentialLookup::Scoped(key) => {
+                let Ok(store) = querymt_utils::secret_store::SecretStore::new_async().await else {
+                    return Ok(None);
+                };
+                Ok(store
+                    .run(move |store| store.try_get(&key))
+                    .await
+                    .unwrap_or_default())
+            }
+        },
+    )
+    .await
+}
+
+enum CredentialLookup<'a> {
+    Ambient { name: &'a str, env: Option<&'a str> },
+    Scoped(String),
+}
+
+async fn resolve_with_credentials(
+    binding: &ProviderBinding,
+    initial_config: &LLMParams,
+    mode: ProviderConfigMode<'_>,
+    lookup: impl AsyncFnOnce(CredentialLookup<'_>, &mut bool) -> Result<Option<String>, SessionError>,
+) -> Result<ResolvedProviderConfig, SessionError> {
+    let mut builder = endpoint_config(binding, initial_config);
     let factory = &binding.factory;
     let provider_name = binding.logical_name.as_str();
     let mut use_oauth_resolver = false;
     let mut output_caps = None;
+    let mut explicit_key = None;
+    apply_initial_overrides(&mut builder, initial_config, binding, &mode);
 
     match mode {
         ProviderConfigMode::Runtime {
@@ -108,9 +156,9 @@ pub(crate) async fn resolve_provider_config(
             session_id,
         } => {
             builder.set("model", model.into());
-
+            explicit_key = api_key_override;
             if let Some(params_value) = params {
-                builder.merge_value(params_value, ConfigOverrideMode::Overwrite);
+                builder.merge_provider_overrides(factory.as_ref(), params_value);
             }
 
             // Only parse the models.dev cache when it can change the caps.
@@ -131,91 +179,44 @@ pub(crate) async fn resolve_provider_config(
             // is recognised as its own ceiling.
             output_caps = defaults.output_caps(builder.value());
             defaults.apply_to(builder.value_mut(), session_id);
-
-            if let Some(http_factory) = factory.as_http() {
-                let env_var_name = http_factory.api_key_name();
-                let api_key = if let Some(key) = api_key_override {
-                    crate::session::provider::record_auth_source(
-                        crate::session::provider::AuthSource::Override,
-                    );
-                    Some(key.to_string())
-                } else if let Some(key) = api_key_from_config(builder.value()) {
-                    crate::session::provider::record_auth_source(
-                        crate::session::provider::AuthSource::Config,
-                    );
-                    log::debug!(
-                        "Using inline API key from config for provider '{}'",
-                        provider_name
-                    );
-                    Some(key)
-                } else {
-                    let preferred_method =
-                        crate::session::provider::preferred_auth_method(provider_name).await;
-                    log::debug!(
-                        "Resolving API key for provider '{}' (preferred: {:?}, env_var: {:?})",
-                        provider_name,
-                        preferred_method.as_ref().ok().and_then(Option::as_ref),
-                        env_var_name
-                    );
-                    crate::session::provider::resolve_api_key_with_preference(
-                        provider_name,
-                        env_var_name.as_deref(),
-                        preferred_method,
-                        &mut use_oauth_resolver,
-                    )
-                    .await?
-                };
-
-                if let Some(key) = api_key {
-                    builder.set("api_key", key.into());
-                } else {
-                    return Err(missing_credentials_error(
-                        provider_name,
-                        env_var_name.as_deref(),
-                    ));
-                }
-            }
         }
         ProviderConfigMode::CatalogListing => {
-            apply_initial_overrides(&mut builder, initial_config, provider_name);
-
-            if let Some(http_factory) = factory.as_http()
-                && api_key_from_config(builder.value()).is_none()
-            {
-                let preferred_method =
-                    crate::session::provider::preferred_auth_method(provider_name).await;
-                let env_var_name = http_factory.api_key_name();
-                let api_key = crate::session::provider::resolve_api_key_with_preference(
-                    provider_name,
-                    env_var_name.as_deref(),
-                    preferred_method,
-                    &mut use_oauth_resolver,
-                )
-                .await?;
-
-                if let Some(key) = api_key {
-                    builder.set("api_key", key.into());
-                } else {
-                    return Err(missing_credentials_error(
-                        provider_name,
-                        env_var_name.as_deref(),
-                    ));
-                }
-            }
-
-            if factory.as_http().is_none()
-                && builder
-                    .value()
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .is_none()
-            {
+            if factory.as_http().is_none() && !builder.contains_non_empty_str("model") {
                 return Err(SessionError::InvalidOperation(format!(
                     "No configured model was found for provider '{}'",
                     provider_name
                 )));
             }
+        }
+    }
+
+    if let Some(http) = factory.as_http() {
+        use crate::session::provider::{AuthSource, record_auth_source};
+        if builder.no_auth(factory.as_ref()) {
+            if let Some(config) = builder.value_mut().as_object_mut() {
+                config.remove("api_key");
+            }
+        } else if let Some(key) = explicit_key {
+            record_auth_source(AuthSource::Override);
+            builder.set("api_key", key.into());
+        } else if builder.contains_non_empty_str("api_key") {
+            record_auth_source(AuthSource::Config);
+        } else if builder.allows_ambient_auth(provider_name, factory.as_ref()) {
+            let env = http.api_key_name();
+            let source = CredentialLookup::Ambient {
+                name: provider_name,
+                env: env.as_deref(),
+            };
+            let key = lookup(source, &mut use_oauth_resolver)
+                .await?
+                .ok_or_else(|| missing_credentials_error(provider_name, env.as_deref()))?;
+            builder.set("api_key", key.into());
+        } else if let Some(name) = builder.stored_api_key_name(provider_name, factory.as_ref())
+            && let Some(key) =
+                lookup(CredentialLookup::Scoped(name), &mut use_oauth_resolver).await?
+        {
+            record_auth_source(AuthSource::ApiKey);
+            builder.set("api_key", key.into());
         }
     }
 
@@ -432,6 +433,110 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn credential_sources_follow_the_selected_endpoint() {
+        let factory = adapted_factory(
+            Some("OPENAI_API_KEY"),
+            r#"{"properties":{"api_key":{},"base_url":{},"model":{}}}"#,
+        );
+        let mut binding = ProviderBinding {
+            logical_name: "openai".into(),
+            factory,
+            implementation_id: None,
+            static_config: serde_json::json!({}),
+        };
+        let initial = LLMParams::new();
+        for custom in [false, true] {
+            if custom {
+                binding.static_config = serde_json::json!({"base_url":"http://127.0.0.1:8080/v1"});
+            }
+            for mode in [
+                ProviderConfigMode::CatalogListing,
+                ProviderConfigMode::Runtime {
+                    model: "test",
+                    params: None,
+                    api_key_override: None,
+                    session_id: "test",
+                },
+            ] {
+                let resolved =
+                    resolve_with_credentials(&binding, &initial, mode, async |source, oauth| {
+                        match source {
+                            CredentialLookup::Ambient { env, .. } => {
+                                assert!(!custom);
+                                assert_eq!(env, Some("OPENAI_API_KEY"));
+                                *oauth = true;
+                                Ok(Some("oauth-sentinel".into()))
+                            }
+                            CredentialLookup::Scoped(_) => {
+                                assert!(custom);
+                                Ok(None)
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(resolved.use_oauth_resolver, !custom);
+                let cfg: Value = serde_json::from_str(&resolved.pruned_config_str).unwrap();
+                assert_eq!(
+                    cfg.get("api_key").and_then(Value::as_str),
+                    (!custom).then_some("oauth-sentinel")
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn request_credentials_follow_the_selected_endpoint() {
+        let binding = ProviderBinding {
+            logical_name: "local".into(),
+            factory: adapted_factory(
+                Some("OPENAI_API_KEY"),
+                r#"{"properties":{"base_url":{},"api_key":{},"model":{}}}"#,
+            ),
+            implementation_id: None,
+            static_config: serde_json::json!({"api_key":"official-only"}),
+        };
+        let initial = LLMParams::new()
+            .provider("local")
+            .model("test")
+            .base_url("https://example.invalid/a")
+            .api_key("profile-only");
+        let (_, _, saved) = crate::session::store::extract_llm_config_values(&initial).unwrap();
+        assert!(saved.as_ref().unwrap().get("api_key").is_none());
+        for (params, expected) in [
+            (saved.unwrap(), Some("profile-only")),
+            (serde_json::json!({}), Some("profile-only")),
+            (
+                serde_json::json!({"base_url":"https://example.invalid/b"}),
+                None,
+            ),
+            (
+                serde_json::json!({"base_url":"https://example.invalid/b", "api_key":"session-only"}),
+                Some("session-only"),
+            ),
+        ] {
+            let mode = ProviderConfigMode::Runtime {
+                model: "alternate",
+                params: Some(&params),
+                api_key_override: None,
+                session_id: "test",
+            };
+            let resolved = resolve_with_credentials(&binding, &initial, mode, async |source, _| {
+                assert!(matches!(source, CredentialLookup::Scoped(_)));
+                Ok(None)
+            })
+            .await
+            .unwrap();
+            let cfg: Value = serde_json::from_str(&resolved.pruned_config_str).unwrap();
+            assert_eq!(
+                cfg["base_url"].as_str(),
+                params["base_url"].as_str().or(initial.base_url.as_deref())
+            );
+            assert_eq!(cfg.get("api_key").and_then(Value::as_str), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn catalog_listing_applies_active_base_url_override() {
         let registry = registry_with_provider(
             "[[providers]]\nname = \"xiaomi\"\npath = \"dummy\"\n\n[providers.config]\nbase_url = \"https://example.invalid/v1\"\napi_key = \"bogus\"\n",
@@ -455,6 +560,8 @@ mod tests {
                 resolved.builder_config["base_url"],
                 "https://override.invalid/v1"
             );
+            assert_eq!(resolved.builder_config.get("api_key"), None);
+            assert!(!resolved.use_oauth_resolver);
         }
     }
 

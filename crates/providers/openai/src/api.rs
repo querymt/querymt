@@ -1004,9 +1004,10 @@ pub fn openai_stt_request<C: OpenAIProviderConfig>(
 }
 
 pub fn openai_parse_stt<C: OpenAIProviderConfig>(
-    _cfg: &C,
+    cfg: &C,
     resp: Response<Vec<u8>>,
 ) -> Result<SttResponse, LLMError> {
+    check_endpoint_auth(cfg, &resp)?;
     handle_http_error!(resp);
 
     if let Ok(json_resp) = serde_json::from_slice::<OpenAISttJsonResponse>(resp.body()) {
@@ -1069,9 +1070,10 @@ pub fn openai_tts_request<C: OpenAIProviderConfig>(
 }
 
 pub fn openai_parse_tts<C: OpenAIProviderConfig>(
-    _cfg: &C,
+    cfg: &C,
     resp: Response<Vec<u8>>,
 ) -> Result<TtsResponse, LLMError> {
+    check_endpoint_auth(cfg, &resp)?;
     handle_http_error!(resp);
 
     let mime_type = resp
@@ -1086,29 +1088,26 @@ pub fn openai_parse_tts<C: OpenAIProviderConfig>(
     })
 }
 
-fn is_openai_host(base_url: &Url) -> bool {
-    matches!(base_url.host_str(), Some("api.openai.com"))
+fn endpoint_auth_error() -> LLMError {
+    LLMError::AuthError("Endpoint rejected authentication. Set `api_key` for this provider in its configuration. If `auth_type` is `none`, remove that setting to send the key.".into())
 }
 
-fn token_hint(token: &str) -> String {
-    let len = token.chars().count();
-    if len <= 10 {
-        return "<redacted>".to_string();
+pub(crate) fn check_endpoint_auth<C: OpenAIProviderConfig>(
+    cfg: &C,
+    response: &Response<Vec<u8>>,
+) -> Result<(), LLMError> {
+    if matches!(response.status().as_u16(), 401 | 403)
+        && !querymt::params::is_openai_api_url(cfg.base_url())
+        && determine_effective_auth(cfg.api_key(), cfg.auth_type(), cfg.base_url())
+            .is_ok_and(|auth| auth == AuthType::NoAuth)
+    {
+        return Err(endpoint_auth_error());
     }
-    let prefix: String = token.chars().take(6).collect();
-    let suffix: String = token
-        .chars()
-        .rev()
-        .take(4)
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect();
-    format!("{prefix}...{suffix}")
+    Ok(())
 }
 
 fn determine_auth_type(token: &str, explicit: Option<&AuthType>, base_url: &Url) -> AuthType {
-    if !is_openai_host(base_url) {
+    if !querymt::params::is_openai_api_url(base_url) {
         return AuthType::ApiKey;
     }
 
@@ -1139,7 +1138,7 @@ fn determine_effective_auth(
 ) -> Result<AuthType, LLMError> {
     // Allow explicitly disabling auth for non-OpenAI hosts.
     if matches!(explicit, Some(AuthType::NoAuth)) {
-        if is_openai_host(base_url) {
+        if querymt::params::is_openai_api_url(base_url) {
             return Err(LLMError::AuthError(
                 "OpenAI (api.openai.com) requires authentication".to_string(),
             ));
@@ -1148,15 +1147,18 @@ fn determine_effective_auth(
     }
 
     // Official OpenAI host: always require a token.
-    if is_openai_host(base_url) {
+    if querymt::params::is_openai_api_url(base_url) {
         if token.is_empty() {
-            return Err(LLMError::AuthError("Missing OpenAI auth token".to_string()));
+            return Err(LLMError::AuthError(
+                "OpenAI requires authentication. Set `OPENAI_API_KEY` or the provider's `api_key`."
+                    .into(),
+            ));
         }
         return Ok(determine_auth_type(token, explicit, base_url));
     }
 
     // OpenAI-compatible/self-hosted endpoints.
-    if token.is_empty() {
+    if token.trim().is_empty() {
         return Ok(AuthType::NoAuth);
     }
 
@@ -1178,7 +1180,7 @@ fn maybe_add_auth_header(
         AuthType::NoAuth => Ok(builder),
         _ => {
             if token.is_empty() {
-                return Err(LLMError::AuthError("Missing OpenAI auth token".to_string()));
+                return Err(LLMError::AuthError("OpenAI requires authentication. Set `OPENAI_API_KEY` or the provider's `api_key`.".into()));
             }
             builder = builder.header(AUTHORIZATION, format!("Bearer {}", token));
             Ok(builder)
@@ -1216,9 +1218,10 @@ pub fn openai_embed_request<C: OpenAIProviderConfig>(
 }
 
 pub fn openai_parse_embed<C: OpenAIProviderConfig>(
-    _cfg: &C,
+    cfg: &C,
     resp: Response<Vec<u8>>,
 ) -> Result<Vec<Vec<f32>>, LLMError> {
+    check_endpoint_auth(cfg, &resp)?;
     let json_resp: OpenAIEmbeddingResponse = serde_json::from_slice(resp.body())?;
     let embeddings = json_resp.data.into_iter().map(|d| d.embedding).collect();
     Ok(embeddings)
@@ -2991,15 +2994,6 @@ pub fn openai_list_models_request(
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 
     let effective_auth = determine_effective_auth(&api_key, auth_type.as_ref(), base_url)?;
-    if !api_key.is_empty() {
-        println!(
-            "OpenAI auth debug (list models): host={}, auth_type={:?}, effective_auth={:?}, token_hint={}",
-            base_url.host_str().unwrap_or("<none>"),
-            auth_type,
-            effective_auth,
-            token_hint(&api_key)
-        );
-    }
 
     let model_list_url = base_url.join("models")?;
     let builder = Request::builder()
@@ -3012,6 +3006,9 @@ pub fn openai_list_models_request(
 }
 
 pub fn openai_parse_list_models(response: &Response<Vec<u8>>) -> Result<Vec<String>, LLMError> {
+    if matches!(response.status().as_u16(), 401 | 403) {
+        return Err(endpoint_auth_error());
+    }
     let error_response = response.clone();
     handle_http_error!(error_response);
 
@@ -4963,7 +4960,7 @@ mod tests {
         let err = openai_parse_list_models(&response).expect_err("401 response should error");
         match err {
             LLMError::AuthError(message) => {
-                assert_eq!(message, "Invalid auth token");
+                assert!(message.contains("`api_key`"));
             }
             other => panic!("expected AuthError, got {other}"),
         }

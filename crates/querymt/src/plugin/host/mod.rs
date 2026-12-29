@@ -284,7 +284,7 @@ impl PluginRegistry {
         &self,
         provider_cfg: &ProviderConfig,
     ) -> Result<Arc<dyn LLMProviderFactory>, LLMError> {
-        log::debug!("Processing plugin: {:?}", provider_cfg);
+        log::debug!("Processing provider plugin '{}'", provider_cfg.name);
 
         let provider_plugin;
         if provider_cfg.path.starts_with("oci://") {

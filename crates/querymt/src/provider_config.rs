@@ -47,6 +47,86 @@ impl ProviderConfigBuilder {
         }
     }
 
+    /// An alias can replace the plugin name, but still advertises its key name.
+    pub fn uses_openai_credentials(factory: &dyn LLMProviderFactory) -> bool {
+        factory.name() == "openai"
+            || factory
+                .as_http()
+                .and_then(|http| http.api_key_name())
+                .as_deref()
+                == Some("OPENAI_API_KEY")
+    }
+
+    /// Whether this provider explicitly omits authentication.
+    pub fn no_auth(&self, factory: &dyn LLMProviderFactory) -> bool {
+        Self::uses_openai_credentials(factory) && self.get_str("auth_type") == Some("none")
+    }
+
+    /// Check the logical provider and final destination before consulting shared credentials.
+    pub fn allows_ambient_auth(&self, provider: &str, factory: &dyn LLMProviderFactory) -> bool {
+        if Self::uses_openai_credentials(factory) {
+            provider == "openai"
+                && !self.no_auth(factory)
+                && self.config.get("base_url").is_none_or(|base| {
+                    endpoint(base)
+                        .as_ref()
+                        .is_some_and(crate::params::is_openai_api_url)
+                })
+        } else {
+            provider == factory.name()
+        }
+    }
+
+    /// Keyring entry for this logical provider and configured endpoint, if it supports API keys.
+    pub fn stored_api_key_name(
+        &self,
+        provider: &str,
+        factory: &dyn LLMProviderFactory,
+    ) -> Option<String> {
+        let env = factory.as_http()?.api_key_name()?;
+        if self.allows_ambient_auth(provider, factory) {
+            return Some(env);
+        }
+        if self.no_auth(factory) {
+            return None;
+        }
+        let base = match self.config.get("base_url") {
+            Some(value) => endpoint(value)?,
+            None if Self::uses_openai_credentials(factory) => {
+                url::Url::parse("https://api.openai.com/v1/").ok()?
+            }
+            None => return Some(format!("provider_api_key:{provider}:{env}")),
+        };
+        use sha2::{Digest, Sha256};
+        let endpoint_id = hex::encode(Sha256::digest(base.as_str()));
+        Some(format!("provider_api_key:{provider}:{env}:{endpoint_id}"))
+    }
+
+    /// Credentials belong to the endpoint where they were configured. Drop them
+    /// before merging a different destination, not after adding its own key.
+    pub fn merge_provider_overrides(
+        &mut self,
+        factory: &dyn LLMProviderFactory,
+        overrides: &Value,
+    ) {
+        if let Some(base) = overrides.get("base_url")
+            && Self::uses_openai_credentials(factory)
+        {
+            let same = endpoint(base).is_some_and(|url| {
+                self.config.get("base_url").map_or_else(
+                    || crate::params::is_openai_api_url(&url),
+                    |previous| endpoint(previous).as_ref() == Some(&url),
+                )
+            });
+            if !same {
+                let config = self.ensure_object();
+                config.remove("api_key");
+                config.remove("auth_type");
+            }
+        }
+        self.merge_value(overrides, ConfigOverrideMode::Overwrite);
+    }
+
     pub fn merge_value(&mut self, value: &Value, mode: ConfigOverrideMode) {
         let Some(src) = value.as_object() else {
             return;
@@ -121,15 +201,26 @@ impl ProviderConfigBuilder {
     }
 }
 
+// Match the OpenAI plugin's directory semantics without equating distinct paths.
+fn endpoint(value: &Value) -> Option<url::Url> {
+    let mut url = url::Url::parse(value.as_str()?).ok()?;
+    if !url.path().ends_with('/') {
+        url.set_path(&format!("{}/", url.path()));
+    }
+    Some(url)
+}
+
 pub fn provider_static_config_json(
     registry: &PluginRegistry,
     provider_name: &str,
 ) -> Result<Value, LLMError> {
+    let added = registry.added_provider(provider_name);
     Ok(registry
         .config
         .providers
         .iter()
         .find(|p| p.name == provider_name)
+        .or(added.as_ref())
         .and_then(|p| p.config.as_ref())
         .map(serde_json::to_value)
         .transpose()?
@@ -139,12 +230,15 @@ pub fn provider_static_config_json(
 
 fn apply_api_key_env_fallback(
     builder: &mut ProviderConfigBuilder,
+    provider: &str,
     factory: &dyn LLMProviderFactory,
+    lookup: impl FnOnce(&str) -> Option<String>,
 ) {
     if !builder.contains_non_empty_str("api_key")
+        && builder.allows_ambient_auth(provider, factory)
         && let Some(http_factory) = factory.as_http()
         && let Some(env_var_name) = http_factory.api_key_name()
-        && let Ok(api_key) = env::var(&env_var_name)
+        && let Some(api_key) = lookup(&env_var_name)
         && !api_key.trim().is_empty()
     {
         builder.set_if_missing("api_key", Value::String(api_key));
@@ -157,16 +251,28 @@ pub fn resolve_registry_provider_config(
     factory: &dyn LLMProviderFactory,
 ) -> Result<ResolvedProviderConfig, LLMError> {
     let mut builder = ProviderConfigBuilder::from_registry_provider(registry, provider_name)?;
-    apply_api_key_env_fallback(&mut builder, factory);
+    apply_api_key_env_fallback(&mut builder, provider_name, factory, |name| {
+        env::var(name).ok()
+    });
     builder.prune_for_factory(factory)
 }
 
 pub fn resolve_binding_provider_config(
     binding: &ProviderBinding,
 ) -> Result<ResolvedProviderConfig, LLMError> {
+    resolve_binding_with_overrides(binding, &Value::Null)
+}
+
+pub(crate) fn resolve_binding_with_overrides(
+    binding: &ProviderBinding,
+    overrides: &Value,
+) -> Result<ResolvedProviderConfig, LLMError> {
     let mut builder = ProviderConfigBuilder::from_binding(binding);
     let factory = binding.factory.as_ref();
-    apply_api_key_env_fallback(&mut builder, factory);
+    builder.merge_provider_overrides(factory, overrides);
+    apply_api_key_env_fallback(&mut builder, &binding.logical_name, factory, |name| {
+        env::var(name).ok()
+    });
     builder.prune_for_factory(factory)
 }
 
@@ -223,6 +329,10 @@ mod tests {
             "dummy"
         }
 
+        fn api_key_name(&self) -> Option<String> {
+            Some("OPENAI_API_KEY".into())
+        }
+
         fn config_schema(&self) -> String {
             self.schema.to_string()
         }
@@ -267,6 +377,58 @@ mod tests {
         let cfg = provider_static_config_json(&registry, "xiaomi").expect("config");
         assert_eq!(cfg["base_url"], "https://example.invalid/v1");
         assert_eq!(cfg["api_key"], "bogus");
+    }
+
+    #[test]
+    fn openai_environment_lookup_uses_the_canonical_endpoint() {
+        let factory = adapted_factory("{}");
+        for (base, official) in [
+            (None, true),
+            (Some("https://API.OPENAI.COM:443/v1"), true),
+            (Some("http://api.openai.com/v1"), false),
+            (Some("https://api.openai.com:8443/v1"), false),
+            (Some("https://api.openai.com/other"), false),
+            (Some("https://api.openai.com.example.invalid/v1"), false),
+            (Some("not a url"), false),
+        ] {
+            let mut cfg = ProviderConfigBuilder::empty();
+            if let Some(base) = base {
+                cfg.set("base_url", base.into());
+            }
+            apply_api_key_env_fallback(&mut cfg, "openai", factory.as_ref(), |name| {
+                assert!(official, "unexpected lookup for {base:?}");
+                assert_eq!(name, "OPENAI_API_KEY");
+                Some("env-sentinel".into())
+            });
+            assert_eq!(cfg.get_str("api_key"), official.then_some("env-sentinel"));
+        }
+    }
+
+    #[test]
+    fn builder_uses_credentials_for_the_selected_endpoint() {
+        let binding = ProviderBinding {
+            logical_name: "local".into(),
+            implementation_id: None,
+            factory: adapted_factory(
+                r#"{"properties":{"api_key":{},"base_url":{},"auth_type":{}}}"#,
+            ),
+            static_config: serde_json::json!({"base_url":"https://example.invalid/a", "api_key":"key-a", "auth_type":"api_key"}),
+        };
+        let resolve = |builder| {
+            resolve_binding_with_overrides(&binding, &serde_json::to_value(builder).unwrap())
+                .unwrap()
+                .pruned_config
+        };
+        let same = crate::builder::LLMBuilder::new().base_url("https://example.invalid/a/");
+        assert_eq!(resolve(same)["api_key"], "key-a");
+        let other = || {
+            crate::builder::LLMBuilder::new()
+                .parameter("base_url", "https://example.invalid/b".into())
+        };
+        let keyless = resolve(other());
+        assert!(keyless.get("api_key").is_none());
+        assert!(keyless.get("auth_type").is_none());
+        assert_eq!(resolve(other().api_key("key-b"))["api_key"], "key-b");
     }
 
     #[test]

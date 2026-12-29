@@ -166,6 +166,15 @@ where
         .collect())
 }
 
+/// Only the canonical API endpoint may use ambient OpenAI credentials. Compare
+/// parsed URLs so host case and the default HTTPS port are normalized.
+pub fn is_openai_api_url(url: &url::Url) -> bool {
+    matches!(
+        url.as_str(),
+        "https://api.openai.com/v1" | "https://api.openai.com/v1/"
+    )
+}
+
 /// Pure configuration parameters for LLM providers.
 ///
 /// This struct contains only serializable configuration data without

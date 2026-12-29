@@ -559,14 +559,13 @@ async fn run(
                 let _span = ::tracing::info_span!("cli.models").entered();
                 // Load all plugins since we need to list models from all providers
                 registry.load_all_plugins().await;
-                for factory in registry.list() {
-                    print!("{}: ", factory.name());
-                    let mut cfg =
-                        ProviderConfigBuilder::from_registry_provider(&registry, factory.name())?;
-                    if let Some(http_factory) = factory.as_http()
+                for (name, factory) in registry.list_bindings() {
+                    print!("{name}: ");
+                    let mut cfg = ProviderConfigBuilder::from_registry_provider(&registry, &name)?;
+                    if factory.as_http().is_some()
                         && !cfg.contains_non_empty_str("api_key")
                         && let Some(api_key) =
-                            get_provider_api_key(factory.name(), http_factory).await
+                            get_provider_api_key(&name, factory.as_ref(), &cfg).await
                     {
                         cfg.set("api_key", api_key.into());
                     }
@@ -574,7 +573,7 @@ async fn run(
                     if !resolved_cfg.pruned_keys.is_empty() {
                         log::debug!(
                             "qmt models pruned unsupported config keys for provider '{}': {}",
-                            factory.name(),
+                            name,
                             resolved_cfg.pruned_keys.join(", ")
                         );
                     }
@@ -584,7 +583,7 @@ async fn run(
                         Ok(models) if !models.is_empty() => {
                             println!();
                             for model in models {
-                                println!("  - {}/{}", factory.name(), model);
+                                println!("  - {name}/{model}");
                             }
                         }
                         Ok(_) => {
@@ -635,11 +634,11 @@ async fn run(
                 if let Some(m) = opt_model {
                     builder = builder.model(m);
                 }
-                if let Some(key) = get_api_key(&prov_name, &args, &registry).await {
-                    builder = builder.api_key(key);
-                }
                 if let Some(url) = &args.base_url {
                     builder = builder.base_url(url.clone());
+                }
+                if let Some(key) = get_api_key(&prov_name, &args, &registry, &builder).await {
+                    builder = builder.api_key(key);
                 }
                 if let Some(ef) = encoding_format {
                     builder = builder.embedding_encoding_format(ef);
@@ -773,9 +772,6 @@ async fn run(
     for sys in &args.system {
         builder = builder.system(sys.clone());
     }
-    if let Some(key) = get_api_key(&prov_name, &args, &registry).await {
-        builder = builder.api_key(key);
-    }
     if let Some(url) = &args.base_url {
         builder = builder.base_url(url.clone());
     }
@@ -803,6 +799,10 @@ async fn run(
         for (k, v) in &args.options {
             builder = builder.parameter(k.clone(), v.clone());
         }
+    }
+
+    if let Some(key) = get_api_key(&prov_name, &args, &registry, &builder).await {
+        builder = builder.api_key(key);
     }
 
     // Validate provider-specific requirements

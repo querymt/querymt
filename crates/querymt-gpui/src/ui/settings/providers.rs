@@ -532,10 +532,11 @@ impl QmtApp {
         let (can_set_key, can_clear_key) = (v.can_set_key, v.can_clear_key);
         let pkey: SharedString = pr.provider.clone().into();
         let show_set = can_set_key
-            && pr
-                .env_var_name
-                .as_deref()
-                .is_some_and(|v| !v.trim().is_empty());
+            && pr.can_store_api_key.unwrap_or_else(|| {
+                pr.env_var_name
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty())
+            });
         let show_clear = show_set && can_clear_key && pr.has_stored_api_key;
         let oauth_connected = pr.oauth_status.as_deref() == Some("connected");
         let mut actions: Vec<AnyElement> = Vec::new();

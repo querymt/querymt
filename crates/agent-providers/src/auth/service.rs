@@ -178,6 +178,9 @@ pub struct AuthProviderStatus {
     /// `None` if the provider has no OAuth support.
     pub oauth_status: Option<OAuthStatus>,
     pub has_stored_api_key: bool,
+    /// Whether a key can be managed for this provider in settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_store_api_key: Option<bool>,
     pub has_env_api_key: bool,
     pub env_var_name: Option<String>,
     pub supports_oauth: bool,
@@ -409,23 +412,23 @@ impl OAuthService {
                 continue;
             }
 
-            let factory = registry.get(&provider_name).await;
-            let env_var_name = factory
-                .as_ref()
-                .and_then(|factory| factory.as_http())
-                .and_then(|factory| factory.api_key_name());
-            provider_configs.push((provider_name, env_var_name));
+            let settings = provider_key_settings(&self.config, &provider_name).await;
+            provider_configs.push((provider_name, settings));
         }
 
         let providers = tokio::task::spawn_blocking(move || {
             let store = crate::auth::SecretStore::new()
                 .map_err(|error| format!("Failed to open secret store: {error}"))?;
             let mut providers = Vec::new();
-            for (provider_name, env_var_name) in provider_configs {
+            for (provider_name, settings) in provider_configs {
+                let env_var_name = settings.env_name;
                 #[cfg(feature = "oauth")]
                 let (supports_oauth, oauth_status, display_name_from_oauth) = {
-                    match crate::auth::get_oauth_provider(&provider_name, None) {
-                        Ok(oauth_provider) => {
+                    match settings
+                        .ambient
+                        .then(|| crate::auth::get_oauth_provider(&provider_name, None))
+                    {
+                        Some(Ok(oauth_provider)) => {
                             let status = match store.get_oauth_tokens(&provider_name) {
                                 Some(tokens) if tokens.is_expired() => Some(OAuthStatus::Expired),
                                 Some(_) => Some(OAuthStatus::Connected),
@@ -437,7 +440,7 @@ impl OAuthService {
                                 Some(oauth_provider.display_name().to_string()),
                             )
                         }
-                        Err(_) => (false, None, None),
+                        _ => (false, None, None),
                     }
                 };
                 #[cfg(not(feature = "oauth"))]
@@ -447,7 +450,7 @@ impl OAuthService {
                     Option<String>,
                 ) = (false, None, None);
 
-                let has_stored_api_key = match env_var_name.as_deref() {
+                let has_stored_api_key = match settings.stored_name.as_deref() {
                 Some(name) => store
                     .try_get(name)
                     .map_err(|error| {
@@ -481,6 +484,9 @@ impl OAuthService {
                     display_name,
                     oauth_status,
                     has_stored_api_key,
+                    can_store_api_key: Some(
+                        settings.stored_name.is_some() && !settings.configured_key,
+                    ),
                     has_env_api_key,
                     env_var_name,
                     supports_oauth,
@@ -879,12 +885,13 @@ impl OAuthService {
             };
         }
 
-        let Some(name) = resolve_api_key_name(&self.config, &provider_name).await else {
+        let settings = provider_key_settings(&self.config, &provider_name).await;
+        let Some(name) = settings.stored_name.filter(|_| !settings.configured_key) else {
             return AuthMutationResult {
                 provider: provider_name.clone(),
                 success: false,
                 message: format!(
-                    "Provider '{}' does not have a known API key name",
+                    "Provider '{}' does not use a stored API key. Check its `api_key` and `auth_type` settings.",
                     provider_name
                 ),
             };
@@ -901,18 +908,14 @@ impl OAuthService {
             }
         };
 
-        let stored_name = name.clone();
         let api_key = api_key.to_owned();
-        match store
-            .run(move |store| store.set(stored_name, api_key))
-            .await
-        {
+        match store.run(move |store| store.set(name, api_key)).await {
             Ok(()) => {
                 self.invalidate_auth_caches().await;
                 AuthMutationResult {
                     provider: provider_name.clone(),
                     success: true,
-                    message: format!("API key stored for {} ({})", provider_name, name),
+                    message: format!("API key stored for {provider_name}"),
                 }
             }
             Err(err) => AuthMutationResult {
@@ -945,12 +948,13 @@ impl OAuthService {
             };
         }
 
-        let Some(name) = resolve_api_key_name(&self.config, &provider_name).await else {
+        let settings = provider_key_settings(&self.config, &provider_name).await;
+        let Some(name) = settings.stored_name.filter(|_| !settings.configured_key) else {
             return AuthMutationResult {
                 provider: provider_name.clone(),
                 success: false,
                 message: format!(
-                    "Provider '{}' does not have a known API key name",
+                    "Provider '{}' does not use a stored API key. Check its `api_key` and `auth_type` settings.",
                     provider_name
                 ),
             };
@@ -967,14 +971,13 @@ impl OAuthService {
             }
         };
 
-        let stored_name = name.clone();
-        match store.run(move |store| store.delete(&stored_name)).await {
+        match store.run(move |store| store.delete(&name)).await {
             Ok(()) => {
                 self.invalidate_auth_caches().await;
                 AuthMutationResult {
                     provider: provider_name.clone(),
                     success: true,
-                    message: format!("API key cleared for {} ({})", provider_name, name),
+                    message: format!("API key cleared for {provider_name}"),
                 }
             }
             Err(err) => AuthMutationResult {
@@ -1172,8 +1175,7 @@ fn auth_provider_names(registry: &querymt::plugin::host::PluginRegistry) -> Vec<
             names.push(provider.name.clone());
         }
     }
-    for factory in registry.list() {
-        let name = factory.name().to_string();
+    for (name, _) in registry.list_bindings() {
         if seen.insert(name.clone()) {
             names.push(name);
         }
@@ -1189,10 +1191,11 @@ fn validate_provider_configured(config: &KernelContext, provider: &str) -> Resul
         .providers
         .iter()
         .any(|configured| configured.name == provider)
+        || registry.added_provider(provider).is_some()
         || registry
-            .list()
+            .list_bindings()
             .iter()
-            .any(|factory| factory.name() == provider);
+            .any(|(name, _)| name == provider);
     if is_known {
         Ok(())
     } else {
@@ -1200,15 +1203,31 @@ fn validate_provider_configured(config: &KernelContext, provider: &str) -> Resul
     }
 }
 
-/// Resolve the secret-store key name for a provider's API token via the plugin
-/// factory's `api_key_name()`. Returns `None` for unknown or OAuth-only providers.
-async fn resolve_api_key_name(config: &KernelContext, provider: &str) -> Option<String> {
-    let registry = config.provider.plugin_registry();
-    let factory = registry.get(provider).await;
-    factory
-        .as_ref()
-        .and_then(|f| f.as_http())
-        .and_then(|h| h.api_key_name())
+/// Credential sources and key settings for a provider binding.
+#[derive(Default)]
+struct ProviderKeySettings {
+    stored_name: Option<String>,
+    env_name: Option<String>,
+    #[cfg(feature = "oauth")]
+    ambient: bool,
+    configured_key: bool,
+}
+
+async fn provider_key_settings(config: &KernelContext, provider: &str) -> ProviderKeySettings {
+    let Ok(binding) = config.provider.provider_resolver().resolve(provider).await else {
+        return ProviderKeySettings::default();
+    };
+    let builder = config.provider.endpoint_config(&binding);
+    let factory = binding.factory.as_ref();
+    let ambient = builder.allows_ambient_auth(provider, factory);
+    let stored_name = builder.stored_api_key_name(provider, factory);
+    ProviderKeySettings {
+        env_name: if ambient { stored_name.clone() } else { None },
+        stored_name,
+        #[cfg(feature = "oauth")]
+        ambient,
+        configured_key: !ambient && builder.contains_non_empty_str("api_key"),
+    }
 }
 
 #[cfg(feature = "oauth")]

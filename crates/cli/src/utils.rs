@@ -2,7 +2,7 @@ use colored::*;
 use log::{Level, log_enabled};
 use querymt::ToolCall;
 use querymt::chat::{ChatMessage, MediaKind, MediaPart, MediaSource};
-use querymt::plugin::HTTPLLMProviderFactory;
+use querymt::{plugin::LLMProviderFactory, provider_config::ProviderConfigBuilder};
 use querymt_provider_common::audio_file_mime;
 use rustyline::{Config, Editor, error::ReadlineError};
 use serde_json::Value;
@@ -42,21 +42,31 @@ fn display_colored_prompt() -> String {
 ///
 /// Attempts to retrieve the API key in the following order:
 /// 1. OAuth access token from the keyring (if valid/not expired)
-/// 2. API key stored in the keyring under the env var name
-/// 3. Environment variable (e.g., ANTHROPIC_API_KEY)
-pub async fn get_provider_api_key<P: HTTPLLMProviderFactory + ?Sized>(
+/// 2. API key stored for this provider
+/// 3. Environment variable, if allowed for this provider
+pub async fn get_provider_api_key(
     provider_name: &str,
-    factory: &P,
+    factory: &dyn LLMProviderFactory,
+    cfg: &ProviderConfigBuilder,
 ) -> Option<String> {
+    let ambient = cfg.allows_ambient_auth(provider_name, factory);
+    let api_key_name = cfg.stored_api_key_name(provider_name, factory);
+    if !ambient && api_key_name.is_none() {
+        return None;
+    }
     let store = SecretStore::new_async().await.ok()?;
     let provider_name = provider_name.to_owned();
-    let api_key_name = factory.api_key_name();
     store
         .run(move |store| {
-            Ok(store.get_valid_access_token(&provider_name).or_else(|| {
-                let name = api_key_name?;
-                store.get(&name).or_else(|| std::env::var(name).ok())
-            }))
+            Ok(ambient
+                .then(|| store.get_valid_access_token(&provider_name))
+                .flatten()
+                .or_else(|| {
+                    let name = api_key_name?;
+                    store
+                        .get(&name)
+                        .or_else(|| ambient.then(|| std::env::var(name).ok()).flatten())
+                }))
         })
         .await
         .ok()

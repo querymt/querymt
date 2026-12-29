@@ -1,6 +1,6 @@
 use querymt::dynamic::PluginRegistryDynamicExt;
 use querymt::plugin::host::PluginRegistry;
-use querymt::provider_config::provider_static_config_json;
+use querymt::provider_config::ProviderConfigBuilder;
 
 use crate::cli_args::CliArgs;
 use crate::secret_store::SecretStore;
@@ -27,18 +27,6 @@ pub async fn get_provider_info(args: &CliArgs) -> Option<(String, Option<String>
     None
 }
 
-fn provider_has_explicit_api_key(registry: &PluginRegistry, provider: &str) -> bool {
-    provider_static_config_json(registry, provider)
-        .ok()
-        .and_then(|cfg| {
-            cfg.get("api_key")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .map(str::to_string)
-        })
-        .is_some_and(|s| !s.is_empty())
-}
-
 /// Try to resolve an API key from CLI args, OAuth tokens, secret store, or environment
 ///
 /// Priority order:
@@ -51,23 +39,49 @@ pub async fn get_api_key(
     provider: &str,
     args: &CliArgs,
     registry: &PluginRegistry,
+    builder: &querymt::LLMBuilder<querymt::BoundRegistry<'_>>,
 ) -> Option<String> {
-    // 1. Check CLI args first (highest priority)
     if let Some(key) = &args.api_key {
         return Some(key.clone());
     }
+    let factory = registry.get(provider).await?;
+    fallback_key(provider, registry, builder, factory.as_ref(), async || {
+        lookup_key(provider, factory.as_ref()).await
+    })
+    .await
+}
 
-    // 2. Respect provider-specific static configuration from providers.toml.
-    // If an API key is explicitly set there, do not override it from OAuth/secret/env.
-    if provider_has_explicit_api_key(registry, provider) {
-        log::debug!(
-            "Provider '{}' has explicit api_key in providers config; skipping external key fallback",
-            provider
-        );
+async fn fallback_key(
+    provider: &str,
+    registry: &PluginRegistry,
+    builder: &querymt::LLMBuilder<querymt::BoundRegistry<'_>>,
+    factory: &dyn querymt::plugin::LLMProviderFactory,
+    lookup: impl AsyncFnOnce() -> Option<String>,
+) -> Option<String> {
+    // Resolve credentials against the endpoint selected by CLI and recipe options.
+    let mut cfg = ProviderConfigBuilder::from_registry_provider(registry, provider).ok()?;
+    cfg.merge_provider_overrides(factory, &serde_json::to_value(builder).ok()?);
+    if cfg.contains_non_empty_str("api_key") || cfg.no_auth(factory) {
         return None;
     }
+    if cfg.allows_ambient_auth(provider, factory) {
+        return lookup().await;
+    }
+    let name = cfg.stored_api_key_name(provider, factory)?;
+    SecretStore::new_async()
+        .await
+        .ok()?
+        .run(move |store| store.try_get(&name))
+        .await
+        .ok()
+        .flatten()
+}
 
-    // 3. Check for OAuth tokens (prefer OAuth over API keys when no explicit config key exists)
+async fn lookup_key(
+    provider: &str,
+    factory: &dyn querymt::plugin::LLMProviderFactory,
+) -> Option<String> {
+    // Prefer OAuth over API keys when no explicit config key exists.
     if let Ok(oauth_provider) = querymt_utils::oauth::get_oauth_provider(provider, None)
         && let Ok(mut store) = SecretStore::new_async().await
     {
@@ -80,9 +94,8 @@ pub async fn get_api_key(
         }
     }
 
-    // 4. Fall back to API key from secret store or environment
-    if let Some(factory) = registry.get(provider).await
-        && let Some(http_factory) = factory.as_http()
+    // Fall back to API key from secret store or environment.
+    if let Some(http_factory) = factory.as_http()
         && let Some(name) = http_factory.api_key_name()
     {
         let stored_name = name.clone();
@@ -107,4 +120,52 @@ pub async fn get_provider_registry(args: &CliArgs) -> Result<PluginRegistry, LLM
         .map_err(|e| LLMError::GenericError(format!("{:?}", e)))?;
 
     Ok(PluginRegistry::from_path(cfg_path)?.with_dynamic_loaders())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use querymt::plugin::{Fut, LLMProviderFactory};
+
+    struct Fixture;
+
+    impl LLMProviderFactory for Fixture {
+        fn name(&self) -> &str {
+            "openai"
+        }
+        fn config_schema(&self) -> String {
+            "{}".into()
+        }
+        fn from_config(&self, _: &str) -> Result<Box<dyn querymt::LLMProvider>, LLMError> {
+            unreachable!()
+        }
+        fn list_models<'a>(&'a self, _: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_cli_fallback_respects_final_base_url() {
+        let registry = PluginRegistry::empty();
+        let builder = || registry.builder("openai");
+        let custom = "http://127.0.0.1:8080/v1";
+        let stored = async || Some("stored-sentinel".to_string());
+        assert_eq!(
+            fallback_key("openai", &registry, &builder(), &Fixture, stored)
+                .await
+                .as_deref(),
+            Some("stored-sentinel")
+        );
+        for direct in [
+            builder().base_url(custom),
+            builder()
+                .base_url("https://api.openai.com/v1")
+                .parameter("base_url", custom.into()),
+        ] {
+            assert_eq!(
+                fallback_key("openai", &registry, &direct, &Fixture, stored).await,
+                None
+            );
+        }
+    }
 }

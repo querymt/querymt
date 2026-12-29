@@ -226,7 +226,9 @@ impl api::OpenAIProviderConfig for OpenAI {
 
 impl HTTPChatProvider for OpenAI {
     fn classify_chat_error(&self, response: &Response<Vec<u8>>) -> LLMError {
-        api::classify_openai_http_error(response)
+        api::check_endpoint_auth(self, response)
+            .err()
+            .unwrap_or_else(|| api::classify_openai_http_error(response))
     }
 
     fn prepare_chat_request(
@@ -2830,6 +2832,72 @@ mod tests {
             }
             other => panic!("expected incomplete outcome, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn endpoint_credentials_on_prepared_requests() {
+        use querymt::{
+            HTTPLLMProvider, embedding::http::HTTPEmbeddingProvider,
+            plugin::HTTPLLMProviderFactory, stt::SttRequest, tts::TtsRequest,
+        };
+        let messages = [ChatMessage::user().text("hello").build()];
+        let call = ChatCall::new(&messages);
+        for (key, mode, expected) in [
+            (None, None, None),
+            (Some("endpoint-key"), None, Some("Bearer endpoint-key")),
+            (Some("endpoint-key"), Some("none"), None),
+        ] {
+            let mut cfg =
+                serde_json::json!({"model":"test", "base_url":"http://127.0.0.1:8080/v1"});
+            if let Some(key) = key {
+                cfg["api_key"] = key.into();
+            }
+            if let Some(mode) = mode {
+                cfg["auth_type"] = mode.into();
+            }
+            let mut provider: OpenAI = serde_json::from_value(cfg.clone()).unwrap();
+            let chat = provider.prepare_chat_request(&call, false).unwrap().request;
+            provider.api_mode = ApiMode::Responses;
+            for request in [
+                chat,
+                provider.prepare_chat_request(&call, true).unwrap().request,
+                provider.embed_request(&["hello".into()]).unwrap(),
+                provider
+                    .stt_request(&SttRequest::new().audio(vec![0]))
+                    .unwrap(),
+                provider
+                    .tts_request(&TtsRequest::new().text("hello"))
+                    .unwrap(),
+                super::OpenAIFactory
+                    .list_models_request(&cfg.to_string())
+                    .unwrap(),
+            ] {
+                assert_eq!(request.uri().host(), Some("127.0.0.1"));
+                assert_eq!(
+                    request
+                        .headers()
+                        .get(http::header::AUTHORIZATION)
+                        .map(|h| h.to_str().unwrap()),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_endpoint_requires_authorization() {
+        use querymt::plugin::HTTPLLMProviderFactory;
+        assert!(matches!(
+            super::OpenAIFactory.list_models_request("{}"),
+            Err(LLMError::AuthError(_))
+        ));
+        let request = super::OpenAIFactory
+            .list_models_request(r#"{"api_key":"sk-official"}"#)
+            .unwrap();
+        assert_eq!(
+            request.headers()[http::header::AUTHORIZATION],
+            "Bearer sk-official"
+        );
     }
 
     #[test]
