@@ -1,6 +1,6 @@
 use crate::session::error::SessionError;
 use querymt::LLMParams;
-use querymt::error::LLMError;
+use querymt::error::{LLMError, ProviderErrorKind, ProviderFailure};
 use querymt::plugin::host::ProviderBinding;
 use querymt::provider_config::{
     ProviderConfigBuilder, ResolvedProviderConfig as SharedResolvedProviderConfig,
@@ -196,9 +196,18 @@ async fn resolve_with_credentials(
                     } else {
                         "No API key found"
                     };
-                    return Err(LLMError::AuthError(format!(
+                    let message = format!(
                         "{reason} for provider '{provider_name}'. Set `api_key` for this provider in its configuration."
-                    )).into());
+                    );
+                    let error = if matches!(mode, ProviderConfigMode::CatalogListing) {
+                        LLMError::ProviderResponseError(Box::new(ProviderFailure::new(
+                            ProviderErrorKind::Authentication,
+                            message,
+                        )))
+                    } else {
+                        LLMError::AuthError(message)
+                    };
+                    return Err(error.into());
                 }
                 _ => {}
             }
@@ -536,21 +545,30 @@ mod tests {
         } else {
             Ok(None)
         };
+        let catalog = matches!(mode, ProviderConfigMode::CatalogListing);
         let result =
             resolve_with_credentials(binding, &LLMParams::new(), mode, async |source, _| {
                 assert!(matches!(source, CredentialLookup::Scoped(_)));
                 fake_store
             })
             .await;
-        match (result, expected) {
-            (Err(SessionError::ProviderError(LLMError::AuthError(message))), Some(expected)) => {
-                assert!(message.contains(expected));
-                assert!(message.contains("'regional'") && message.contains("`api_key`"));
-                assert!(!message.contains("OPENAI_API_KEY") && !message.contains("fixture error"));
+        let Some(expected) = expected else {
+            assert!(result.unwrap().builder_config.get("api_key").is_none());
+            return;
+        };
+        let message = match result {
+            Err(SessionError::ProviderError(LLMError::ProviderResponseError(failure)))
+                if catalog =>
+            {
+                assert_eq!(failure.kind(), ProviderErrorKind::Authentication);
+                failure.message().to_owned()
             }
-            (Ok(resolved), None) => assert!(resolved.builder_config.get("api_key").is_none()),
-            _ => panic!("expected a scoped credential result"),
-        }
+            Err(SessionError::ProviderError(LLMError::AuthError(message))) if !catalog => message,
+            _ => panic!("expected a scoped credential diagnostic"),
+        };
+        assert!(message.contains(expected));
+        assert!(message.contains("'regional'") && message.contains("`api_key`"));
+        assert!(!message.contains("OPENAI_API_KEY") && !message.contains("fixture error"));
     }
 
     #[tokio::test]
