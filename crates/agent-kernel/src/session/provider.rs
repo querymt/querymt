@@ -420,14 +420,6 @@ impl SessionProvider {
         &self.initial_config
     }
 
-    /// Endpoint and authentication settings for a local provider binding.
-    pub fn endpoint_config(
-        &self,
-        binding: &ProviderBinding,
-    ) -> querymt::provider_config::ProviderConfigBuilder {
-        super::provider_config::endpoint_config(binding, &self.initial_config)
-    }
-
     /// Base parameters for a model selection.
     ///
     /// Selecting exactly the profile's provider and model keeps the profile's

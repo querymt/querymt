@@ -53,40 +53,6 @@ fn apply_initial_overrides(
     }
 }
 
-pub(super) fn endpoint_config(
-    binding: &ProviderBinding,
-    initial: &LLMParams,
-) -> ProviderConfigBuilder {
-    let mut builder = ProviderConfigBuilder::from_binding(binding);
-    if !active_provider_matches(initial, &binding.logical_name) {
-        return builder;
-    }
-    let factory = binding.factory.as_ref();
-    let custom = |name: &str| initial.custom.as_ref()?.get(name)?.as_str();
-    let mut endpoint = serde_json::json!({});
-    let base = initial.base_url.as_deref().or_else(|| custom("base_url"));
-    if let Some(base) = base {
-        endpoint["base_url"] = base.into();
-    }
-    if ProviderConfigBuilder::uses_openai_credentials(factory) {
-        if let Some(auth) = custom("auth_type") {
-            endpoint["auth_type"] = auth.into();
-        }
-        // The key belongs to the URL selected by this profile and provider binding.
-        if (base.is_some() || builder.contains_non_empty_str("base_url"))
-            && let Some(key) = initial
-                .api_key
-                .as_deref()
-                .or_else(|| custom("api_key"))
-                .filter(|key| !key.trim().is_empty())
-        {
-            endpoint["api_key"] = key.into();
-        }
-    }
-    builder.merge_provider_overrides(factory, &endpoint);
-    builder
-}
-
 fn missing_credentials_error(provider_name: &str, env_var_name: Option<&str>) -> SessionError {
     let msg = if let Some(env_name) = env_var_name {
         format!(
@@ -120,13 +86,13 @@ pub(crate) async fn resolve_provider_config(
                 .await
             }
             CredentialLookup::Scoped(key) => {
-                let Ok(store) = querymt_utils::secret_store::SecretStore::new_async().await else {
-                    return Ok(None);
-                };
-                Ok(store
+                let unreadable = |_| SessionError::Other("Credential store is unreadable".into());
+                querymt_utils::secret_store::SecretStore::new_async()
+                    .await
+                    .map_err(unreadable)?
                     .run(move |store| store.try_get(&key))
                     .await
-                    .unwrap_or_default())
+                    .map_err(unreadable)
             }
         },
     )
@@ -144,9 +110,10 @@ async fn resolve_with_credentials(
     mode: ProviderConfigMode<'_>,
     lookup: impl AsyncFnOnce(CredentialLookup<'_>, &mut bool) -> Result<Option<String>, SessionError>,
 ) -> Result<ResolvedProviderConfig, SessionError> {
-    let mut builder = endpoint_config(binding, initial_config);
-    let factory = &binding.factory;
+    let mut builder = ProviderConfigBuilder::from_binding(binding);
+    let factory = binding.factory.as_ref();
     let provider_name = binding.logical_name.as_str();
+    builder.merge_provider_overrides(factory, Some((provider_name, initial_config)), &Value::Null);
     let mut use_oauth_resolver = false;
     let mut output_caps = None;
     let mut explicit_key = None;
@@ -162,7 +129,7 @@ async fn resolve_with_credentials(
             builder.set("model", model.into());
             explicit_key = api_key_override;
             if let Some(params_value) = params {
-                builder.merge_provider_overrides(factory.as_ref(), params_value);
+                builder.merge_provider_overrides(factory, None, params_value);
             }
 
             // Only parse the models.dev cache when it can change the caps.
@@ -196,7 +163,7 @@ async fn resolve_with_credentials(
 
     if let Some(http) = factory.as_http() {
         use crate::session::provider::{AuthSource, record_auth_source};
-        if builder.no_auth(factory.as_ref()) {
+        if builder.no_auth(factory) {
             if let Some(config) = builder.value_mut().as_object_mut() {
                 config.remove("api_key");
             }
@@ -205,7 +172,7 @@ async fn resolve_with_credentials(
             builder.set("api_key", key.into());
         } else if builder.contains_non_empty_str("api_key") {
             record_auth_source(AuthSource::Config);
-        } else if builder.allows_ambient_auth(provider_name, factory.as_ref()) {
+        } else if builder.allows_ambient_auth(provider_name, factory) {
             let env = http.api_key_name();
             let source = CredentialLookup::Ambient {
                 name: provider_name,
@@ -215,12 +182,26 @@ async fn resolve_with_credentials(
                 .await?
                 .ok_or_else(|| missing_credentials_error(provider_name, env.as_deref()))?;
             builder.set("api_key", key.into());
-        } else if let Some(name) = builder.stored_api_key_name(provider_name, factory.as_ref())
-            && let Some(key) =
-                lookup(CredentialLookup::Scoped(name), &mut use_oauth_resolver).await?
-        {
-            record_auth_source(AuthSource::ApiKey);
-            builder.set("api_key", key.into());
+        } else if let Some(name) = builder.stored_api_key_name(provider_name, factory) {
+            let required = builder.get_str("auth_type") == Some("api_key")
+                || builder.allows_ambient_auth("openai", factory);
+            match lookup(CredentialLookup::Scoped(name), &mut use_oauth_resolver).await {
+                Ok(Some(key)) if !key.trim().is_empty() => {
+                    record_auth_source(AuthSource::ApiKey);
+                    builder.set("api_key", key.into());
+                }
+                result if required => {
+                    let reason = if result.is_err() {
+                        "Could not read the credential store"
+                    } else {
+                        "No API key found"
+                    };
+                    return Err(LLMError::AuthError(format!(
+                        "{reason} for provider '{provider_name}'. Set `api_key` for this provider in its configuration."
+                    )).into());
+                }
+                _ => {}
+            }
         }
     }
 
@@ -230,7 +211,7 @@ async fn resolve_with_credentials(
         pruned_config_str,
         pruned_keys,
         ..
-    } = builder.prune_for_factory(factory.as_ref())?;
+    } = builder.prune_for_factory(factory)?;
 
     // Trust implementation identity, not a logical alias or a custom factory's name.
     // Derive only scalar metadata while the final pruned Value is already available.
@@ -464,18 +445,7 @@ mod tests {
             ] {
                 let resolved =
                     resolve_with_credentials(&binding, &initial, mode, async |source, oauth| {
-                        match source {
-                            CredentialLookup::Ambient { env, .. } => {
-                                assert!(!custom);
-                                assert_eq!(env, Some("OPENAI_API_KEY"));
-                                *oauth = true;
-                                Ok(Some("oauth-sentinel".into()))
-                            }
-                            CredentialLookup::Scoped(_) => {
-                                assert!(custom);
-                                Ok(None)
-                            }
-                        }
+                        fixture_credentials(&source, oauth, custom)
                     })
                     .await
                     .unwrap();
@@ -486,6 +456,100 @@ mod tests {
                     (!custom).then_some("oauth-sentinel")
                 );
             }
+        }
+    }
+
+    fn fixture_credentials(
+        source: &CredentialLookup<'_>,
+        oauth: &mut bool,
+        custom: bool,
+    ) -> Result<Option<String>, SessionError> {
+        match source {
+            CredentialLookup::Ambient { env, .. } => {
+                assert!(!custom);
+                assert_eq!(*env, Some("OPENAI_API_KEY"));
+                *oauth = true;
+                Ok(Some("oauth-sentinel".into()))
+            }
+            CredentialLookup::Scoped(_) => {
+                assert!(custom);
+                Ok(None)
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_key_diagnostics_follow_the_auth_requirement() {
+        for (base, auth, unavailable, expected) in [
+            (
+                "https://example.invalid/v1",
+                "api_key",
+                true,
+                Some("Could not read the credential store"),
+            ),
+            (
+                "https://example.invalid/v1",
+                "api_key",
+                false,
+                Some("No API key found"),
+            ),
+            (
+                "https://api.openai.com/v1",
+                "",
+                false,
+                Some("No API key found"),
+            ),
+            ("https://example.invalid/v1", "", true, None),
+            ("https://example.invalid/v1", "", false, None),
+        ] {
+            let binding = ProviderBinding {
+                logical_name: "regional".into(),
+                factory: adapted_factory(
+                    Some("OPENAI_API_KEY"),
+                    r#"{"properties":{"api_key":{}}}"#,
+                ),
+                implementation_id: None,
+                static_config: serde_json::json!({"base_url": base, "auth_type": auth}),
+            };
+            for mode in [
+                ProviderConfigMode::CatalogListing,
+                ProviderConfigMode::Runtime {
+                    model: "test",
+                    params: None,
+                    api_key_override: None,
+                    session_id: "test",
+                },
+            ] {
+                check_scoped_key_diagnostic(&binding, mode, unavailable, expected).await;
+            }
+        }
+    }
+
+    async fn check_scoped_key_diagnostic(
+        binding: &ProviderBinding,
+        mode: ProviderConfigMode<'_>,
+        unavailable: bool,
+        expected: Option<&str>,
+    ) {
+        let fake_store = if unavailable {
+            Err(SessionError::Other("fixture error".into()))
+        } else {
+            Ok(None)
+        };
+        let result =
+            resolve_with_credentials(binding, &LLMParams::new(), mode, async |source, _| {
+                assert!(matches!(source, CredentialLookup::Scoped(_)));
+                fake_store
+            })
+            .await;
+        match (result, expected) {
+            (Err(SessionError::ProviderError(LLMError::AuthError(message))), Some(expected)) => {
+                assert!(message.contains(expected));
+                assert!(message.contains("'regional'") && message.contains("`api_key`"));
+                assert!(!message.contains("OPENAI_API_KEY") && !message.contains("fixture error"));
+            }
+            (Ok(resolved), None) => assert!(resolved.builder_config.get("api_key").is_none()),
+            _ => panic!("expected a scoped credential result"),
         }
     }
 

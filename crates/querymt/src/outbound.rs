@@ -349,7 +349,7 @@ pub(crate) async fn call_provider_outbound(
     }
     if matches!(status.as_u16(), 401 | 403) {
         return Err(crate::error::LLMError::AuthError(format!(
-            "Endpoint requires authentication (HTTP {status}). Set `api_key` for this provider. Use `auth_type = \"api_key\"` to require the key."
+            "Endpoint requires authentication (HTTP {status}). Set `api_key` for this provider. Remove `auth_type = \"none\"` to send the key; use `auth_type = \"api_key\"` to require it."
         )));
     }
     Err(crate::error::classify_http_status(

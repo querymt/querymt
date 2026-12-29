@@ -1894,7 +1894,7 @@ mod tests {
                         .unwrap()
                         .unwrap();
                 let auth_error = matches!(&result, Err(LLMError::AuthError(_)));
-                let actionable = matches!(result, Err(LLMError::AuthError(message)) if message.contains("`api_key`"));
+                let actionable = matches!(result, Err(LLMError::AuthError(message)) if message.contains("`api_key`") && message.contains("Remove `auth_type = \"none\"`"));
                 println!(
                     "wasm-{factory_name}-{path}-{status}: destination={destination} authorized={authorized} auth_error={auth_error} guidance={actionable}"
                 );

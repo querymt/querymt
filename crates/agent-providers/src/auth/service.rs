@@ -880,15 +880,15 @@ impl OAuthService {
         }
 
         let settings = provider_key_settings(&self.config, &provider_name).await;
-        let Some(name) = settings.stored_name.filter(|_| !settings.configured_key) else {
-            return AuthMutationResult {
-                provider: provider_name.clone(),
-                success: false,
-                message: format!(
-                    "Provider '{}' does not use a stored API key. Check its `api_key` and `auth_type` settings.",
-                    provider_name
-                ),
-            };
+        let name = match settings.key_for_storage(&provider_name) {
+            Ok(name) => name,
+            Err(message) => {
+                return AuthMutationResult {
+                    provider: provider_name,
+                    success: false,
+                    message,
+                };
+            }
         };
 
         let store = match crate::auth::SecretStore::new_async().await {
@@ -943,15 +943,15 @@ impl OAuthService {
         }
 
         let settings = provider_key_settings(&self.config, &provider_name).await;
-        let Some(name) = settings.stored_name.filter(|_| !settings.configured_key) else {
-            return AuthMutationResult {
-                provider: provider_name.clone(),
-                success: false,
-                message: format!(
-                    "Provider '{}' does not use a stored API key. Check its `api_key` and `auth_type` settings.",
-                    provider_name
-                ),
-            };
+        let name = match settings.key_for_storage(&provider_name) {
+            Ok(name) => name,
+            Err(message) => {
+                return AuthMutationResult {
+                    provider: provider_name,
+                    success: false,
+                    message,
+                };
+            }
         };
 
         let store = match crate::auth::SecretStore::new_async().await {
@@ -1205,14 +1205,33 @@ struct ProviderKeySettings {
     #[cfg(feature = "oauth")]
     ambient: bool,
     configured_key: bool,
+    key_supported: bool,
+}
+
+impl ProviderKeySettings {
+    fn key_for_storage(self, provider: &str) -> Result<String, String> {
+        if !self.key_supported {
+            return Err(format!(
+                "Provider '{provider}' does not have a known API key name"
+            ));
+        }
+        self.stored_name.filter(|_| !self.configured_key).ok_or_else(|| {
+            format!("Provider '{provider}' does not use a stored API key. Check its `api_key` and `auth_type` settings.")
+        })
+    }
 }
 
 async fn provider_key_settings(config: &KernelContext, provider: &str) -> ProviderKeySettings {
     let Ok(binding) = config.provider.provider_resolver().resolve(provider).await else {
         return ProviderKeySettings::default();
     };
-    let builder = config.provider.endpoint_config(&binding);
     let factory = binding.factory.as_ref();
+    let mut builder = querymt::provider_config::ProviderConfigBuilder::from_binding(&binding);
+    builder.merge_provider_overrides(
+        factory,
+        Some((provider, config.provider.initial_config())),
+        &serde_json::Value::Null,
+    );
     let ambient = builder.allows_ambient_auth(provider, factory);
     let stored_name = builder.stored_api_key_name(provider, factory);
     ProviderKeySettings {
@@ -1221,6 +1240,10 @@ async fn provider_key_settings(config: &KernelContext, provider: &str) -> Provid
         #[cfg(feature = "oauth")]
         ambient,
         configured_key: !ambient && builder.contains_non_empty_str("api_key"),
+        key_supported: factory
+            .as_http()
+            .and_then(|http| http.api_key_name())
+            .is_some(),
     }
 }
 

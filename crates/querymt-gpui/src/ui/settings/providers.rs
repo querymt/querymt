@@ -14,21 +14,11 @@ fn key_actions(provider: &ProviderAuth, can_set: bool, can_clear: bool) -> (bool
     (show_set, can_clear && provider.has_stored_api_key)
 }
 
-#[cfg(test)]
-mod key_action_tests {
-    use super::{ProviderAuth, key_actions};
-
-    #[test]
-    fn settings_offer_key_entry_for_custom_providers() {
-        let mut provider = ProviderAuth {
-            provider: "custom".into(),
-            ..Default::default()
-        };
-        assert_eq!(key_actions(&provider, true, true), (true, false));
-        provider.has_stored_api_key = true;
-        assert_eq!(key_actions(&provider, true, true), (true, true));
-        assert_eq!(key_actions(&provider, false, false), (false, false));
-    }
+fn key_entry_hint(provider: &ProviderAuth, can_set: bool) -> Option<&'static str> {
+    (key_actions(provider, can_set, false).0
+        && !provider.has_stored_api_key
+        && provider.env_var_name.is_none())
+    .then_some("If this provider accepts a stored key, leave api_key unset and remove auth_type = \"none\" from its configuration before saving here.")
 }
 
 /// What the Providers page shows, copied from the primary agent's runtime
@@ -765,6 +755,9 @@ impl QmtApp {
                                 ),
                         )
                     })
+                    .when_some(key_entry_hint(pr, v.can_set_key), |el, hint| {
+                        el.child(detail_row(false).child(label("Storing an API key", div().child(hint))))
+                    })
                     .when(!actions.is_empty(), |el| {
                         el.child(h_flex().flex_wrap().gap(kit::rpx(7.2)).px(kit::rpx(12.)).py(kit::rpx(11.2)).border_t_1().border_color(subtle_border).children(actions))
                     })
@@ -977,5 +970,29 @@ impl QmtApp {
                     },
                 )),
             )
+    }
+}
+
+#[cfg(test)]
+mod key_action_tests {
+    use super::{ProviderAuth, key_actions, key_entry_hint};
+
+    #[test]
+    fn settings_offer_key_entry_for_custom_providers() {
+        let mut provider = ProviderAuth {
+            provider: "custom".into(),
+            ..Default::default()
+        };
+        assert_eq!(key_actions(&provider, true, true), (true, false));
+        let hint = key_entry_hint(&provider, true).unwrap();
+        assert!(hint.contains("api_key") && hint.contains("auth_type") && hint.contains("none"));
+        assert!(key_entry_hint(&provider, false).is_none());
+        provider.has_stored_api_key = true;
+        assert_eq!(key_actions(&provider, true, true), (true, true));
+        assert!(key_entry_hint(&provider, true).is_none());
+        assert_eq!(key_actions(&provider, false, false), (false, false));
+        provider.has_stored_api_key = false;
+        provider.env_var_name = Some("EXAMPLE_API_KEY".into());
+        assert!(key_entry_hint(&provider, true).is_none());
     }
 }

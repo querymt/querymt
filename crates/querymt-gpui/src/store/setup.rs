@@ -203,6 +203,12 @@ impl AgentsStore {
                 model.node_id.is_none()
                     && !model.provider.is_empty()
                     && !rt.models_state.model_errors.contains_key(&model.provider)
+                    && rt.auth_state.providers.iter().any(|provider| {
+                        provider.provider == model.provider
+                            && provider.env_var_name.is_none()
+                            && !provider.supports_oauth
+                            && provider.oauth_status.is_none()
+                    })
             })
         {
             Check::new(Providers, Ok, None, None)
@@ -507,6 +513,24 @@ mod tests {
             ready
         });
         assert_eq!(outcomes, [true, false]);
+    }
+
+    #[test]
+    fn a_catalog_does_not_replace_a_provider_sign_in() {
+        let mut rt = auth_agent();
+        rt.auth_state.providers = vec![ProviderAuth {
+            provider: "account".into(),
+            oauth_status: Some("expired".into()),
+            ..Default::default()
+        }];
+        rt.models_state.models = super::super::parse_models(
+            &json!({"models": [{"id": "account/m", "provider": "account"}]}),
+        );
+        let s = store(ConnState::Connected, rt);
+        assert_eq!(
+            s.readiness().check(CheckId::Providers).status,
+            CheckStatus::Warning
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ use rustyline::{Config, Editor, error::ReadlineError};
 use serde_json::Value;
 use std::io::{Write, stdout};
 
+use crate::provider::lookup_scoped_key;
 use crate::secret_store::SecretStore;
 
 #[derive(Clone, Debug)]
@@ -48,29 +49,25 @@ pub async fn get_provider_api_key(
     provider_name: &str,
     factory: &dyn LLMProviderFactory,
     cfg: &ProviderConfigBuilder,
-) -> Option<String> {
-    let ambient = cfg.allows_ambient_auth(provider_name, factory);
-    let api_key_name = cfg.stored_api_key_name(provider_name, factory);
-    if !ambient && api_key_name.is_none() {
-        return None;
+) -> Result<Option<String>, querymt::error::LLMError> {
+    if !cfg.allows_ambient_auth(provider_name, factory) {
+        return lookup_scoped_key(provider_name, cfg, factory).await;
     }
-    let store = SecretStore::new_async().await.ok()?;
+    let Ok(store) = SecretStore::new_async().await else {
+        return Ok(None);
+    };
+    let api_key_name = cfg.stored_api_key_name(provider_name, factory);
     let provider_name = provider_name.to_owned();
-    store
+    Ok(store
         .run(move |store| {
-            Ok(ambient
-                .then(|| store.get_valid_access_token(&provider_name))
-                .flatten()
-                .or_else(|| {
-                    let name = api_key_name?;
-                    store
-                        .get(&name)
-                        .or_else(|| ambient.then(|| std::env::var(name).ok()).flatten())
-                }))
+            Ok(store.get_valid_access_token(&provider_name).or_else(|| {
+                let name = api_key_name?;
+                store.get(&name).or_else(|| std::env::var(name).ok())
+            }))
         })
         .await
         .ok()
-        .flatten()
+        .flatten())
 }
 
 /// parse raw `key=val` into `(String, Value)`

@@ -48,7 +48,7 @@ impl ProviderConfigBuilder {
     }
 
     /// An alias can replace the plugin name, but still advertises its key name.
-    pub fn uses_openai_credentials(factory: &dyn LLMProviderFactory) -> bool {
+    fn uses_openai_credentials(factory: &dyn LLMProviderFactory) -> bool {
         factory.name() == "openai"
             || factory
                 .as_http()
@@ -73,7 +73,7 @@ impl ProviderConfigBuilder {
                         .is_some_and(crate::params::is_openai_api_url)
                 })
         } else {
-            provider == factory.name()
+            true
         }
     }
 
@@ -92,23 +92,49 @@ impl ProviderConfigBuilder {
         }
         let base = match self.config.get("base_url") {
             Some(value) => endpoint(value)?,
-            None if Self::uses_openai_credentials(factory) => {
-                url::Url::parse("https://api.openai.com/v1/").ok()?
-            }
-            None => return Some(format!("provider_api_key:{provider}:{env}")),
+            None => url::Url::parse("https://api.openai.com/v1/").ok()?,
         };
         use sha2::{Digest, Sha256};
         let endpoint_id = hex::encode(Sha256::digest(base.as_str()));
         Some(format!("provider_api_key:{provider}:{env}:{endpoint_id}"))
     }
 
-    /// Credentials belong to the endpoint where they were configured. Drop them
-    /// before merging a different destination, not after adding its own key.
+    /// Apply the selected provider's profile endpoint, then any request overrides.
     pub fn merge_provider_overrides(
         &mut self,
         factory: &dyn LLMProviderFactory,
+        profile: Option<(&str, &crate::LLMParams)>,
         overrides: &Value,
     ) {
+        if let Some((provider, profile)) = profile
+            && profile.provider.as_deref() == Some(provider)
+        {
+            let custom = |name: &str| profile.custom.as_ref()?.get(name)?.as_str();
+            let mut selected = serde_json::json!({});
+            let base = profile.base_url.as_deref().or_else(|| custom("base_url"));
+            if let Some(base) = base {
+                selected["base_url"] = base.into();
+            }
+            if Self::uses_openai_credentials(factory) {
+                if let Some(auth) = custom("auth_type") {
+                    selected["auth_type"] = auth.into();
+                }
+                if (base.is_some() || self.contains_non_empty_str("base_url"))
+                    && let Some(key) = profile
+                        .api_key
+                        .as_deref()
+                        .or_else(|| custom("api_key"))
+                        .filter(|key| !key.trim().is_empty())
+                {
+                    selected["api_key"] = key.into();
+                }
+            }
+            self.merge_endpoint_overrides(factory, &selected);
+        }
+        self.merge_endpoint_overrides(factory, overrides);
+    }
+
+    fn merge_endpoint_overrides(&mut self, factory: &dyn LLMProviderFactory, overrides: &Value) {
         if let Some(base) = overrides.get("base_url")
             && Self::uses_openai_credentials(factory)
         {
@@ -269,7 +295,7 @@ pub(crate) fn resolve_binding_with_overrides(
 ) -> Result<ResolvedProviderConfig, LLMError> {
     let mut builder = ProviderConfigBuilder::from_binding(binding);
     let factory = binding.factory.as_ref();
-    builder.merge_provider_overrides(factory, overrides);
+    builder.merge_provider_overrides(factory, None, overrides);
     apply_api_key_env_fallback(&mut builder, &binding.logical_name, factory, |name| {
         env::var(name).ok()
     });
@@ -322,6 +348,7 @@ mod tests {
 
     struct DummyFactory {
         schema: &'static str,
+        key_name: &'static str,
     }
 
     impl HTTPLLMProviderFactory for DummyFactory {
@@ -330,7 +357,7 @@ mod tests {
         }
 
         fn api_key_name(&self) -> Option<String> {
-            Some("OPENAI_API_KEY".into())
+            Some(self.key_name.into())
         }
 
         fn config_schema(&self) -> String {
@@ -355,7 +382,10 @@ mod tests {
 
     fn adapted_factory(schema: &'static str) -> Arc<dyn LLMProviderFactory> {
         Arc::new(crate::plugin::adapters::HTTPFactoryAdapter::new(Arc::new(
-            DummyFactory { schema },
+            DummyFactory {
+                schema,
+                key_name: "OPENAI_API_KEY",
+            },
         )))
     }
 
@@ -377,6 +407,31 @@ mod tests {
         let cfg = provider_static_config_json(&registry, "xiaomi").expect("config");
         assert_eq!(cfg["base_url"], "https://example.invalid/v1");
         assert_eq!(cfg["api_key"], "bogus");
+    }
+
+    #[tokio::test]
+    async fn static_provider_alias_uses_its_factory_key() {
+        let registry = PluginRegistry::empty();
+        let factory = Arc::new(crate::plugin::adapters::HTTPFactoryAdapter::new(Arc::new(
+            DummyFactory {
+                schema: r#"{"properties":{"api_key":{}}}"#,
+                key_name: "EXAMPLE_API_KEY",
+            },
+        )));
+        registry.register_static_as("regional", factory);
+        let factory = registry.get("regional").await.unwrap();
+        assert_eq!(factory.name(), "dummy");
+        let mut cfg = ProviderConfigBuilder::from_registry_provider(&registry, "regional").unwrap();
+        apply_api_key_env_fallback(&mut cfg, "regional", factory.as_ref(), |name| {
+            assert_eq!(name, "EXAMPLE_API_KEY");
+            Some("env-sentinel".into())
+        });
+        assert_eq!(cfg.get_str("api_key"), Some("env-sentinel"));
+        assert_eq!(
+            cfg.stored_api_key_name("regional", factory.as_ref())
+                .as_deref(),
+            Some("EXAMPLE_API_KEY")
+        );
     }
 
     #[test]

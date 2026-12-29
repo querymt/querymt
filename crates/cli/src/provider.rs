@@ -40,11 +40,13 @@ pub async fn get_api_key(
     args: &CliArgs,
     registry: &PluginRegistry,
     builder: &querymt::LLMBuilder<querymt::BoundRegistry<'_>>,
-) -> Option<String> {
+) -> Result<Option<String>, LLMError> {
     if let Some(key) = &args.api_key {
-        return Some(key.clone());
+        return Ok(Some(key.clone()));
     }
-    let factory = registry.get(provider).await?;
+    let Some(factory) = registry.get(provider).await else {
+        return Ok(None);
+    };
     fallback_key(provider, registry, builder, factory.as_ref(), async || {
         lookup_key(provider, factory.as_ref()).await
     })
@@ -57,24 +59,53 @@ async fn fallback_key(
     builder: &querymt::LLMBuilder<querymt::BoundRegistry<'_>>,
     factory: &dyn querymt::plugin::LLMProviderFactory,
     lookup: impl AsyncFnOnce() -> Option<String>,
-) -> Option<String> {
+) -> Result<Option<String>, LLMError> {
     // Resolve credentials against the endpoint selected by CLI and recipe options.
-    let mut cfg = ProviderConfigBuilder::from_registry_provider(registry, provider).ok()?;
-    cfg.merge_provider_overrides(factory, &serde_json::to_value(builder).ok()?);
+    let mut cfg = ProviderConfigBuilder::from_registry_provider(registry, provider)?;
+    cfg.merge_provider_overrides(factory, None, &serde_json::to_value(builder)?);
     if cfg.contains_non_empty_str("api_key") || cfg.no_auth(factory) {
-        return None;
+        return Ok(None);
     }
     if cfg.allows_ambient_auth(provider, factory) {
-        return lookup().await;
+        return Ok(lookup().await);
     }
-    let name = cfg.stored_api_key_name(provider, factory)?;
+    lookup_scoped_key(provider, &cfg, factory).await
+}
+
+pub(crate) async fn lookup_scoped_key(
+    provider: &str,
+    cfg: &ProviderConfigBuilder,
+    factory: &dyn querymt::plugin::LLMProviderFactory,
+) -> Result<Option<String>, LLMError> {
+    let Some(name) = cfg.stored_api_key_name(provider, factory) else {
+        return Ok(None);
+    };
+    let required =
+        cfg.get_str("auth_type") == Some("api_key") || cfg.allows_ambient_auth("openai", factory);
+    scoped_key_result(provider, required, read_stored_key(name).await)
+}
+
+fn scoped_key_result(
+    provider: &str,
+    required: bool,
+    result: std::io::Result<Option<String>>,
+) -> Result<Option<String>, LLMError> {
+    let reason = match result {
+        Ok(Some(key)) if !key.trim().is_empty() => return Ok(Some(key)),
+        _ if !required => return Ok(None),
+        Err(_) => "Could not read the credential store",
+        Ok(_) => "No API key found",
+    };
+    Err(LLMError::AuthError(format!(
+        "{reason} for provider '{provider}'. Set `api_key` for this provider in its configuration."
+    )))
+}
+
+async fn read_stored_key(name: String) -> std::io::Result<Option<String>> {
     SecretStore::new_async()
-        .await
-        .ok()?
+        .await?
         .run(move |store| store.try_get(&name))
         .await
-        .ok()
-        .flatten()
 }
 
 async fn lookup_key(
@@ -144,6 +175,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn scoped_key_result_respects_the_auth_requirement() {
+        let empty = || Ok(None);
+        let unavailable = || Err(std::io::Error::other("fixture error"));
+        for (result, expected) in [
+            (empty(), "No API key found"),
+            (unavailable(), "Could not read the credential store"),
+        ] {
+            let Err(LLMError::AuthError(message)) = scoped_key_result("regional", true, result)
+            else {
+                panic!("expected a scoped credential diagnostic");
+            };
+            assert!(message.contains(expected));
+            assert!(message.contains("'regional'") && message.contains("`api_key`"));
+            assert!(!message.contains("fixture error"));
+        }
+        assert_eq!(scoped_key_result("regional", false, empty()).unwrap(), None);
+        assert_eq!(
+            scoped_key_result("regional", false, unavailable()).unwrap(),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn direct_cli_fallback_respects_final_base_url() {
         let registry = PluginRegistry::empty();
@@ -153,6 +207,7 @@ mod tests {
         assert_eq!(
             fallback_key("openai", &registry, &builder(), &Fixture, stored)
                 .await
+                .unwrap()
                 .as_deref(),
             Some("stored-sentinel")
         );
@@ -163,7 +218,9 @@ mod tests {
                 .parameter("base_url", custom.into()),
         ] {
             assert_eq!(
-                fallback_key("openai", &registry, &direct, &Fixture, stored).await,
+                fallback_key("openai", &registry, &direct, &Fixture, stored)
+                    .await
+                    .unwrap(),
                 None
             );
         }

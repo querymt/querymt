@@ -562,12 +562,15 @@ async fn run(
                 for (name, factory) in registry.list_bindings() {
                     print!("{name}: ");
                     let mut cfg = ProviderConfigBuilder::from_registry_provider(&registry, &name)?;
-                    if factory.as_http().is_some()
-                        && !cfg.contains_non_empty_str("api_key")
-                        && let Some(api_key) =
-                            get_provider_api_key(&name, factory.as_ref(), &cfg).await
-                    {
-                        cfg.set("api_key", api_key.into());
+                    if factory.as_http().is_some() && !cfg.contains_non_empty_str("api_key") {
+                        match get_provider_api_key(&name, factory.as_ref(), &cfg).await {
+                            Ok(Some(api_key)) => cfg.set("api_key", api_key.into()),
+                            Ok(None) => {}
+                            Err(e) => {
+                                println!("error listing models: {e}");
+                                continue;
+                            }
+                        }
                     }
                     let resolved_cfg = cfg.prune_for_factory(factory.as_ref())?;
                     if !resolved_cfg.pruned_keys.is_empty() {
@@ -637,7 +640,7 @@ async fn run(
                 if let Some(url) = &args.base_url {
                     builder = builder.base_url(url.clone());
                 }
-                if let Some(key) = get_api_key(&prov_name, &args, &registry, &builder).await {
+                if let Some(key) = get_api_key(&prov_name, &args, &registry, &builder).await? {
                     builder = builder.api_key(key);
                 }
                 if let Some(ef) = encoding_format {
@@ -801,7 +804,7 @@ async fn run(
         }
     }
 
-    if let Some(key) = get_api_key(&prov_name, &args, &registry, &builder).await {
+    if let Some(key) = get_api_key(&prov_name, &args, &registry, &builder).await? {
         builder = builder.api_key(key);
     }
 
