@@ -9,39 +9,31 @@ use futures_util::{Stream, StreamExt};
 use querymt_agent_kernel::acp::protocol::MessageMcpRequest;
 use querymt_agent_kernel::agent::local_session::WeakLocalSession;
 use querymt_agent_kernel::agent::native_mcp::{NativeMcpFailure, NativeMcpSetup};
-use serde::Serialize;
 use serde_json::Value;
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{Notify, mpsc, watch};
-use tokio::time::Instant;
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-// Item limits times the frame limit bound the serialized backlog, plus one
-// frame each for capture and the physical writer. Hop cancellation has its
-// own reserve and never interleaves bytes with a frame already in progress.
-const FRAME_BYTES: usize = 2 * 1024 * 1024;
+// The write staging queues backpressure SDK capture, not SDK admission.
+// Hop cancellation has its own reserve and cannot interleave frame bytes.
+const MCP_FRAME_BYTES: usize = 2 * 1024 * 1024;
 const DATA_QUEUE: usize = 16;
 const CONTROL_QUEUE: usize = 8;
-const INCOMING_QUEUE: usize = 16;
-const INCOMING_CONTROL: usize = 8;
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 const CANCEL_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const CANCEL_METHOD: &str = "$/cancel_request";
 
 #[derive(Clone, Default)]
 struct Dispatches(Arc<Mutex<HashMap<RawJsonRpcId, Dispatch>>>);
 
-// SDK queue length does not count requests already dequeued by the SDK, such
-// as requests whose responder is retained by a deferred handler.
+// Only setup responses have state to commit at the writer boundary.
 #[derive(Default)]
 struct InboundRequests {
-    pending: Mutex<HashMap<RawJsonRpcId, (Instant, Option<SetupResponse>)>>,
-    changed: Notify,
+    pending: Mutex<HashMap<RawJsonRpcId, SetupResponse>>,
 }
 
 enum SetupResponse {
@@ -95,63 +87,22 @@ impl SetupResponse {
 }
 
 impl InboundRequests {
-    fn admit(&self, request: &RawJsonRpcRequest) -> io::Result<()> {
-        let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
-        if pending.len() >= INCOMING_QUEUE {
-            return Err(io::Error::other("ACP inbound request limit exceeded"));
+    fn track_setup(&self, request: &RawJsonRpcRequest) {
+        if let Some(setup) = SetupResponse::for_request(request) {
+            // Correlate setup metadata without policing SDK request IDs.
+            self.pending
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .entry(request.id.clone())
+                .or_insert(setup);
         }
-        match pending.entry(request.id.clone()) {
-            Entry::Occupied(_) => return Err(io::Error::other("ACP inbound request ID is active")),
-            Entry::Vacant(slot) => slot.insert((
-                Instant::now() + RESPONSE_TIMEOUT,
-                SetupResponse::for_request(request),
-            )),
-        };
-        self.changed.notify_one();
-        Ok(())
-    }
-
-    fn flushed(&self, id: &RawJsonRpcId) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .remove(id);
-        self.changed.notify_one();
     }
 
     fn setup_response(&self, id: &RawJsonRpcId) -> Option<SetupResponse> {
         self.pending
             .lock()
             .unwrap_or_else(|err| err.into_inner())
-            .get_mut(id)?
-            .1
-            .take()
-    }
-
-    async fn expire(&self) -> io::Result<()> {
-        loop {
-            let oldest = self
-                .pending
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .values()
-                .map(|(deadline, _)| *deadline)
-                .min();
-            if let Some(deadline) = oldest {
-                if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "ACP response deadline exceeded",
-                    ));
-                }
-                tokio::select! {
-                    _ = tokio::time::sleep_until(deadline) => {},
-                    _ = self.changed.notified() => {},
-                }
-            } else {
-                self.changed.notified().await;
-            }
-        }
+            .remove(id)
     }
 }
 
@@ -249,38 +200,11 @@ impl NativeStdioTransport {
         // Only SDK capture owns the data lane; reverse replies must not prevent drain.
         let replies = data_tx.downgrade();
         let deliver = |frame| {
-            let limit = INCOMING_QUEUE
-                + if is_control(&frame) {
-                    INCOMING_CONTROL
-                } else {
-                    0
-                };
-            if tx.len() >= limit {
-                return Err(io::Error::other("ACP input backlog exceeded"));
-            }
             if let TransportFrame::Single(RawJsonRpcMessage::Request(request)) = &frame {
-                inbound.admit(request)?;
                 if request.method.as_ref() == super::MESSAGE_METHOD {
-                    // The SDK handles this method in the other direction only.
-                    let id = request.id.clone();
-                    let reply = RawJsonRpcResponse::new(
-                        id.clone(),
-                        Err(Box::new(RawJsonRpcError::new(
-                            -32600,
-                            "MCP-over-ACP requests must originate from the agent",
-                        ))),
-                    );
-                    return replies
-                        .upgrade()
-                        .ok_or(io::ErrorKind::BrokenPipe)?
-                        .try_send(WriteFrame {
-                            bytes: serialize_frame(TransportFrame::Single(reply.into()))?,
-                            native: None,
-                            cancel_flushed: None,
-                            response_id: Some(id),
-                        })
-                        .map_err(|_| io::Error::other("ACP output backlog exceeded"));
+                    return reject_reverse_request(&replies, &request.id);
                 }
+                inbound.track_setup(request);
             }
             tx.unbounded_send(frame)
                 .map_err(|_| io::ErrorKind::BrokenPipe.into())
@@ -289,9 +213,8 @@ impl NativeStdioTransport {
             biased;
             _ = lifetime.cancelled() => Ok(()),
             result = read_frames(reader, &dispatches, &deliver) => { lifetime.cancel(); result },
-            result = inbound.expire() => { lifetime.cancel(); result },
-            result = write_frames(writer, data_rx, control_rx, &inbound, &deliver) => { lifetime.cancel(); result },
-            result = capture_frames(rx, &dispatches, data_tx, control_tx, &inbound, &initialized) => { lifetime.cancel(); result },
+            result = write_frames(writer, data_rx, control_rx, &deliver) => { lifetime.cancel(); result },
+            result = capture_frames(rx, &dispatches, data_tx, control_tx, &deliver, &inbound, &initialized) => { lifetime.cancel(); result },
         }
     }
 }
@@ -320,7 +243,7 @@ impl NativeStdioLink {
                     .pending
                     .lock()
                     .unwrap_or_else(|err| err.into_inner());
-                matches!(pending.get(responder.id()), Some((_, Some(SetupResponse::Declare { servers, .. }))) if !servers.is_empty())
+                matches!(pending.get(responder.id()), Some(SetupResponse::Declare { servers, .. }) if !servers.is_empty())
             };
             if needs_actor {
                 let actor = agent
@@ -333,14 +256,11 @@ impl NativeStdioLink {
                     .pending
                     .lock()
                     .unwrap_or_else(|err| err.into_inner());
-                if let Some((
-                    _,
-                    Some(SetupResponse::Declare {
-                        actor: staged,
-                        provisional: setup,
-                        ..
-                    }),
-                )) = pending.get_mut(responder.id())
+                if let Some(SetupResponse::Declare {
+                    actor: staged,
+                    provisional: setup,
+                    ..
+                }) = pending.get_mut(responder.id())
                 {
                     *staged = actor.map(Box::new);
                     *setup = provisional.take();
@@ -464,25 +384,49 @@ async fn read_frames(
     let mut bytes = Vec::new();
     while read_frame(&mut reader, &mut bytes).await? {
         let line = String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(&bytes));
-        if line.len() > FRAME_BYTES {
-            return Err(io::Error::other("decoded ACP frame exceeds size limit"));
-        }
-        let frame = TransportFrame::parse_json(&line);
-        let premature = match &frame {
+        let mut frame = TransportFrame::parse_json(&line);
+        let dispatch = match &frame {
             TransportFrame::Single(RawJsonRpcMessage::Response(reply)) => dispatches
                 .0
                 .lock()
                 .unwrap_or_else(|err| err.into_inner())
                 .get(reply.id())
-                .is_some_and(|dispatch| {
-                    matches!(
-                        *dispatch.state.borrow(),
-                        WriteState::Queued | WriteState::Started
-                    )
-                }),
-            _ => false,
+                .cloned(),
+            _ => None,
         };
+        let premature = dispatch.as_ref().is_some_and(|dispatch| {
+            matches!(
+                *dispatch.state.borrow(),
+                WriteState::Queued | WriteState::Started
+            )
+        });
         if !premature {
+            if line.len() > MCP_FRAME_BYTES {
+                match &frame {
+                    TransportFrame::Single(RawJsonRpcMessage::Response(reply))
+                        if dispatch.is_some() =>
+                    {
+                        frame = TransportFrame::Single(
+                            RawJsonRpcResponse::new(
+                                reply.id().clone(),
+                                Err(Box::new(RawJsonRpcError::new(
+                                    -32004,
+                                    "MCP frame limit exceeded",
+                                ))),
+                            )
+                            .into(),
+                        );
+                    }
+                    TransportFrame::Single(RawJsonRpcMessage::Notification(notice))
+                        if notice.method.as_ref() == super::MESSAGE_METHOD =>
+                    {
+                        bytes.clear();
+                        tokio::task::consume_budget().await;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             deliver(frame)?;
         }
         bytes.clear();
@@ -502,9 +446,6 @@ async fn read_frame(
         }
         let end = buf.iter().position(|byte| *byte == b'\n');
         let len = end.unwrap_or(buf.len());
-        if bytes.len() + len > FRAME_BYTES {
-            return Err(io::Error::other("ACP input frame exceeds size limit"));
-        }
         bytes.extend_from_slice(&buf[..len]);
         reader.consume(len + usize::from(end.is_some()));
         if end.is_some() {
@@ -518,18 +459,10 @@ fn is_hop_cancel(frame: &TransportFrame) -> bool {
         if notice.method.as_ref() == CANCEL_METHOD)
 }
 
-fn is_control(frame: &TransportFrame) -> bool {
-    matches!(
-        frame,
-        TransportFrame::Single(RawJsonRpcMessage::Response(_))
-    ) || is_hop_cancel(frame)
-}
-
 struct WriteFrame {
     bytes: Vec<u8>,
     native: Option<(RawJsonRpcId, Dispatch)>,
     cancel_flushed: Option<watch::Sender<WriteState>>,
-    response_id: Option<RawJsonRpcId>,
 }
 
 async fn capture_frames(
@@ -537,6 +470,7 @@ async fn capture_frames(
     dispatches: &Dispatches,
     data: mpsc::Sender<WriteFrame>,
     control: mpsc::Sender<WriteFrame>,
+    deliver: impl Fn(TransportFrame) -> io::Result<()>,
     inbound: &InboundRequests,
     initialized: &AtomicBool,
 ) -> io::Result<()> {
@@ -548,8 +482,9 @@ async fn capture_frames(
             &data
         };
         let permit = lane
-            .try_reserve()
-            .map_err(|_| io::Error::other("ACP output backlog exceeded"))?;
+            .reserve()
+            .await
+            .map_err(|_| io::ErrorKind::BrokenPipe)?;
         let native = match &mut frame {
             TransportFrame::Single(RawJsonRpcMessage::Request(request))
                 if request.method.as_ref() == super::MESSAGE_METHOD =>
@@ -579,10 +514,6 @@ async fn capture_frames(
             }
             _ => None,
         };
-        let response_id = match &frame {
-            TransportFrame::Single(RawJsonRpcMessage::Response(reply)) => Some(reply.id().clone()),
-            _ => None,
-        };
         let setup = match &frame {
             TransportFrame::Single(RawJsonRpcMessage::Response(RawJsonRpcResponse::Result {
                 id,
@@ -604,6 +535,10 @@ async fn capture_frames(
                 },
                 setup => setup,
             }),
+            TransportFrame::Single(RawJsonRpcMessage::Response(reply)) => {
+                inbound.setup_response(reply.id());
+                None
+            }
             _ => None,
         };
         if let Some(SetupResponse::Declare {
@@ -641,11 +576,24 @@ async fn capture_frames(
             }
             _ => None,
         };
+        let bytes = serialize_frame(frame)?;
+        if let Some((id, _)) = &native
+            && bytes.len() - 1 > MCP_FRAME_BYTES
+        {
+            let reply = RawJsonRpcResponse::new(
+                id.clone(),
+                Err(Box::new(RawJsonRpcError::new(
+                    -32004,
+                    "MCP frame limit exceeded",
+                ))),
+            );
+            deliver(TransportFrame::Single(reply.into()))?;
+            continue;
+        }
         permit.send(WriteFrame {
-            bytes: serialize_frame(frame)?,
+            bytes,
             native,
             cancel_flushed,
-            response_id,
         });
         // Both successful setup responses and native calls use this FIFO.
         // No attributed request can overtake the response that enables it.
@@ -684,36 +632,52 @@ fn live_actor(actor: &WeakLocalSession) -> bool {
     actor.upgrade().is_some_and(|actor| actor.is_alive())
 }
 
+fn reject_reverse_request(
+    replies: &mpsc::WeakSender<WriteFrame>,
+    id: &RawJsonRpcId,
+) -> io::Result<()> {
+    // Invalid reverse carriers cannot close the ordinary ACP connection.
+    let Some(replies) = replies.upgrade() else {
+        return Ok(());
+    };
+    let Ok(permit) = replies.try_reserve() else {
+        return Ok(());
+    };
+    let reject = |id| {
+        let reply = RawJsonRpcResponse::new(
+            id,
+            Err(Box::new(RawJsonRpcError::new(
+                -32600,
+                "MCP-over-ACP requests must originate from the agent",
+            ))),
+        );
+        serialize_frame(TransportFrame::Single(reply.into()))
+    };
+    let mut bytes = reject(id.clone())?;
+    if bytes.len() - 1 > MCP_FRAME_BYTES {
+        bytes = reject(RawJsonRpcId::Null)?;
+    }
+    permit.send(WriteFrame {
+        bytes,
+        native: None,
+        cancel_flushed: None,
+    });
+    Ok(())
+}
+
 fn serialize_frame(frame: TransportFrame) -> io::Result<Vec<u8>> {
-    struct Budget(Vec<u8>);
-    impl io::Write for Budget {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            if self.0.len() + buf.len() > FRAME_BYTES {
-                return Err(io::Error::other("ACP output frame exceeds size limit"));
-            }
-            self.0.extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut output = Budget(Vec::new());
-    match frame {
-        TransportFrame::Single(message) => {
-            message.serialize(&mut serde_json::Serializer::new(&mut output))?;
-        }
-        _ => return Err(io::Error::other("unexpected malformed ACP output")),
-    }
-    output.0.push(b'\n');
-    Ok(output.0)
+    let TransportFrame::Single(message) = frame else {
+        return Err(io::Error::other("unexpected malformed ACP output"));
+    };
+    let mut output = serde_json::to_vec(&message)?;
+    output.push(b'\n');
+    Ok(output)
 }
 
 async fn write_frames(
     mut writer: impl AsyncWrite + Unpin,
     mut data: mpsc::Receiver<WriteFrame>,
     mut control: mpsc::Receiver<WriteFrame>,
-    inbound: &InboundRequests,
     deliver: impl Fn(TransportFrame) -> io::Result<()>,
 ) -> io::Result<()> {
     loop {
@@ -752,9 +716,6 @@ async fn write_frames(
         writer.flush().await?;
         if let Some(state) = frame.cancel_flushed {
             state.send_replace(WriteState::CancelFlushed);
-        }
-        if let Some(id) = frame.response_id {
-            inbound.flushed(&id);
         }
     }
 }

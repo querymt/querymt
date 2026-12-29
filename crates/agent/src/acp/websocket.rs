@@ -61,7 +61,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::task::{Context, Poll};
-use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::time::Duration;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
@@ -139,7 +139,7 @@ impl EmbeddedAcpServer {
             .register_connection(conn_id.clone(), false)
             .await;
 
-        let (tx, data, control, writer) = JsonWriter::new();
+        let (tx, data, control, writer) = JsonWriter::with_capacity(JSON_DATA_CAPACITY - 1);
         let (output, rx) = mpsc::channel::<String>(1);
         let pending_requests = Arc::new(Mutex::new(HashMap::new()));
         let connection_cancel = CancellationToken::new();
@@ -232,16 +232,12 @@ impl EmbeddedAcpConnection {
 
     /// Route a client request or response into the existing ACP WebSocket engine.
     pub async fn receive_json(&self, json: &str) -> Result<(), serde_json::Error> {
-        if json.len() > JSON_FRAME_LIMIT {
-            self.connection.connection_cancel.cancel();
-            return Err(serde::de::Error::custom("ACP frame limit exceeded"));
-        }
         if self.connection.connection_cancel.is_cancelled() {
             return Err(serde::de::Error::custom("ACP connection closed"));
         }
         let inbound = serde_json::from_str::<InboundWsMessage>(json)?;
         self.native
-            .receive(inbound, &self.state, || RpcDispatchContext {
+            .receive(inbound, json.len(), &self.state, || RpcDispatchContext {
                 session_hooks: self.session_hooks.clone(),
                 session_bridge: Some(self.session_bridge.clone()),
                 elicitation_recovery: Some(self.state.elicitation_recovery.clone()),
@@ -294,8 +290,6 @@ pub(crate) type PendingWsRequestMap = Arc<Mutex<HashMap<String, PendingWsRequest
 const WEBSOCKET_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 struct PendingWsResponse {
-    // Routing removes the map entry before the waiter consumes its reply.
-    _slot: tokio::sync::OwnedSemaphorePermit,
     request_key: String,
     response_rx: oneshot::Receiver<Result<serde_json::Value, serde_json::Value>>,
 }
@@ -313,13 +307,9 @@ enum InboundWsMessage {
     },
 }
 
-const JSON_FRAME_LIMIT: usize = 2 * 1024 * 1024;
-const JSON_DATA_CAPACITY: usize = 32;
+const MCP_JSON_FRAME_LIMIT: usize = 2 * 1024 * 1024;
+const JSON_DATA_CAPACITY: usize = 100;
 const JSON_CONTROL_CAPACITY: usize = 16;
-const JSON_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
-const JSON_RPC_CAPACITY: usize = 16;
-const JSON_CANCEL_CAPACITY: usize = 4;
-const JSON_CALLBACK_CAPACITY: usize = 64;
 
 struct JsonFrame {
     json: String,
@@ -363,7 +353,6 @@ impl JsonFrame {
 #[derive(Clone)]
 pub(crate) struct JsonSender {
     inner: JsonSenderInner,
-    callbacks: Arc<Semaphore>,
 }
 
 #[derive(Clone)]
@@ -378,16 +367,12 @@ impl From<mpsc::Sender<String>> for JsonSender {
     fn from(tx: mpsc::Sender<String>) -> Self {
         Self {
             inner: JsonSenderInner::Direct(tx),
-            callbacks: Arc::new(Semaphore::new(JSON_CALLBACK_CAPACITY)),
         }
     }
 }
 
 impl JsonSender {
     async fn send(&self, json: String) -> Result<(), mpsc::error::SendError<String>> {
-        if json.len() > JSON_FRAME_LIMIT {
-            return Err(mpsc::error::SendError(json));
-        }
         match &self.inner {
             JsonSenderInner::Writer(tx) => tx
                 .send(json.into())
@@ -402,7 +387,7 @@ impl JsonSender {
 struct JsonWriter {
     data: mpsc::Receiver<JsonFrame>,
     control: mpsc::Receiver<String>,
-    flush_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    flushing: bool,
 }
 
 impl JsonWriter {
@@ -412,11 +397,21 @@ impl JsonWriter {
         mpsc::Sender<String>,
         Self,
     ) {
-        let (data_tx, data) = mpsc::channel(JSON_DATA_CAPACITY);
+        Self::with_capacity(JSON_DATA_CAPACITY)
+    }
+
+    fn with_capacity(
+        capacity: usize,
+    ) -> (
+        JsonSender,
+        mpsc::Sender<JsonFrame>,
+        mpsc::Sender<String>,
+        Self,
+    ) {
+        let (data_tx, data) = mpsc::channel(capacity);
         let (control_tx, control) = mpsc::channel(JSON_CONTROL_CAPACITY);
         let sender = JsonSender {
             inner: JsonSenderInner::Writer(data_tx.clone()),
-            callbacks: Arc::new(Semaphore::new(JSON_CALLBACK_CAPACITY)),
         };
         (
             sender,
@@ -425,7 +420,7 @@ impl JsonWriter {
             Self {
                 data,
                 control,
-                flush_deadline: None,
+                flushing: false,
             },
         )
     }
@@ -442,21 +437,15 @@ impl JsonWriter {
         mut sink: Pin<&mut S>,
         cx: &mut Context<'_>,
     ) -> Poll<Result<(), S::Error>> {
-        if let Some(deadline) = self.flush_deadline.as_mut() {
-            if std::future::Future::poll(deadline.as_mut(), cx).is_ready() {
-                return Poll::Ready(Ok(()));
-            }
+        if self.flushing {
             std::task::ready!(sink.as_mut().poll_flush(cx))?;
-            self.flush_deadline = None;
+            self.flushing = false;
         }
         // Use the physical sink, not SplitSink's single-item staging slot.
         std::task::ready!(sink.as_mut().poll_ready(cx))?;
         while let Some(frame) = std::task::ready!(self.poll_frame(cx)) {
-            if frame.json.len() > JSON_FRAME_LIMIT {
-                break;
-            }
             if frame.publish(|json| sink.as_mut().start_send(Message::Text(json.into())))? {
-                self.flush_deadline = Some(Box::pin(tokio::time::sleep(JSON_WRITE_TIMEOUT)));
+                self.flushing = true;
                 cx.waker().wake_by_ref();
                 return Poll::Pending;
             }
@@ -465,14 +454,13 @@ impl JsonWriter {
     }
 
     async fn embedded(mut self, output: mpsc::Sender<String>) {
-        while let Ok(Ok(permit)) = tokio::time::timeout(JSON_WRITE_TIMEOUT, output.reserve()).await
-        {
+        while let Ok(permit) = output.reserve().await {
             let frame = tokio::select! {
                 biased;
                 _ = output.closed() => break,
                 frame = poll_fn(|cx| self.poll_frame(cx)) => frame,
             };
-            let Some(frame) = frame.filter(|frame| frame.json.len() <= JSON_FRAME_LIMIT) else {
+            let Some(frame) = frame else {
                 break;
             };
             let _: Result<_, std::convert::Infallible> = frame.publish(|json| {
@@ -501,8 +489,6 @@ struct NativeJsonLink {
     data: mpsc::Sender<JsonFrame>,
     control: mpsc::Sender<String>,
     order: StdMutex<NativeJsonOrder>,
-    requests: Arc<Semaphore>,
-    cancellations: Arc<Semaphore>,
     workers: StdMutex<TaskTracker>,
 }
 
@@ -517,8 +503,6 @@ impl NativeJsonConnection {
             data,
             control,
             order: StdMutex::default(),
-            requests: Arc::new(Semaphore::new(JSON_RPC_CAPACITY)),
-            cancellations: Arc::new(Semaphore::new(JSON_CANCEL_CAPACITY)),
             workers: StdMutex::new(TaskTracker::new()),
         });
         let driver = Arc::new(NativeMcpDriver::new(
@@ -536,29 +520,42 @@ impl NativeJsonConnection {
     async fn receive(
         &self,
         inbound: InboundWsMessage,
+        wire_size: usize,
         state: &WsServerState,
         context: impl FnOnce() -> RpcDispatchContext,
     ) {
         match inbound {
             InboundWsMessage::Request(request) => {
-                if !self.handle_carrier(&request) {
+                if !self.handle_carrier(&request, wire_size) {
                     self.spawn_rpc(state.clone(), request, context());
                 }
             }
             InboundWsMessage::Response { id, result, error } => {
-                route_websocket_response(&self.link.edge.pending_requests, id, result, error).await;
+                route_websocket_response_sized(
+                    &self.link.edge.pending_requests,
+                    id,
+                    result,
+                    error,
+                    wire_size,
+                )
+                .await;
             }
         }
     }
 
-    fn handle_carrier(&self, request: &RpcMessage) -> bool {
+    fn handle_carrier(&self, request: &RpcMessage, wire_size: usize) -> bool {
         if request.method != MESSAGE_METHOD {
             return false;
         }
         if let Some(id) = &request.id {
-            self.reject(id, -32600, "Invalid Request");
-        } else if let Ok(notification) =
-            serde_json::from_value::<MessageMcpNotification>(request.params.clone())
+            if wire_size > MCP_JSON_FRAME_LIMIT {
+                self.reject(id, -32004, "MCP frame limit exceeded");
+            } else {
+                self.reject(id, -32600, "Invalid Request");
+            }
+        } else if wire_size <= MCP_JSON_FRAME_LIMIT
+            && let Ok(notification) =
+                serde_json::from_value::<MessageMcpNotification>(request.params.clone())
         {
             self.driver.notification(notification);
         }
@@ -566,12 +563,17 @@ impl NativeJsonConnection {
     }
 
     fn reject(&self, id: &Value, code: i32, message: &str) {
-        let json = serde_json::json!({"jsonrpc": "2.0", "id": id,
+        let serialize = |id: &Value| {
+            serde_json::json!({"jsonrpc": "2.0", "id": id,
             "error": {"code": code, "message": message}})
-        .to_string();
-        if json.len() > JSON_FRAME_LIMIT || self.link.control.try_send(json).is_err() {
-            self.link.edge.connection_cancel.cancel();
+            .to_string()
+        };
+        let mut json = serialize(id);
+        if json.len() > MCP_JSON_FRAME_LIMIT {
+            json = serialize(&Value::Null);
         }
+        // Invalid reverse carriers cannot close the ordinary ACP connection.
+        let _ = self.link.control.try_send(json);
     }
 
     fn spawn_rpc(&self, state: WsServerState, request: RpcMessage, context: RpcDispatchContext) {
@@ -580,22 +582,8 @@ impl NativeJsonConnection {
         if cancel.is_cancelled() {
             return;
         }
-        let lane = if request.method == "session/cancel" {
-            &self.link.cancellations
-        } else {
-            &self.link.requests
-        };
-        let Ok(permit) = lane.clone().try_acquire_owned() else {
-            if let Some(id) = &request.id {
-                self.reject(id, -32004, "ACP connection overloaded");
-            } else if request.method == "session/cancel" {
-                cancel.cancel();
-            }
-            return;
-        };
         let native = self.clone();
         workers.spawn(async move {
-            let _permit = permit;
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {},
@@ -663,14 +651,6 @@ impl NativeJsonConnection {
             )
             .await;
         }
-    }
-
-    fn notification_frame(cancel: &CancellationToken, json: String) -> Option<JsonFrame> {
-        if json.len() > JSON_FRAME_LIMIT {
-            cancel.cancel();
-            return None;
-        }
-        Some(json.into())
     }
 
     async fn dispatch(
@@ -768,10 +748,9 @@ impl NativeJsonConnection {
             biased;
             _ = cancel.cancelled() => {},
             _ = queue_rpc_output_with_frames(state.agent.as_ref(), &self.link.data, output,
-                |json| Self::notification_frame(cancel, json), |permit, json| {
+                |json| Some(json.into()), |permit, json| {
                 let mut order = self.link.order.lock().unwrap_or_else(|e| e.into_inner());
-                if cancel.is_cancelled() || json.len() > JSON_FRAME_LIMIT {
-                    cancel.cancel();
+                if cancel.is_cancelled() {
                     return false;
                 }
                 if let JsonSetup::Declare { session: Some(session), .. } = &setup && actor.is_some() {
@@ -848,7 +827,7 @@ impl NativeMcpLink for NativeJsonLink {
             let key = response_id_key(&Value::String(id.clone()));
             let json = serde_json::to_string(&websocket_request(&id, MESSAGE_METHOD, &req))
                 .map_err(|_| NativeMcpFailure::InvalidCarrier)?;
-            if json.len() > JSON_FRAME_LIMIT {
+            if json.len() > MCP_JSON_FRAME_LIMIT {
                 return Err(NativeMcpFailure::Overloaded);
             }
             let permit = self
@@ -938,11 +917,22 @@ fn response_id_key(id: &serde_json::Value) -> String {
     serde_json::to_string(id).unwrap_or_else(|_| "null".to_string())
 }
 
+#[cfg(test)]
 pub(crate) async fn route_websocket_response(
     pending_requests: &PendingWsRequestMap,
     id: serde_json::Value,
     result: Option<serde_json::Value>,
     error: Option<serde_json::Value>,
+) -> bool {
+    route_websocket_response_sized(pending_requests, id, result, error, 0).await
+}
+
+async fn route_websocket_response_sized(
+    pending_requests: &PendingWsRequestMap,
+    id: Value,
+    result: Option<Value>,
+    error: Option<Value>,
+    wire_size: usize,
 ) -> bool {
     let key = response_id_key(&id);
     let mut pending = pending_requests.lock().await;
@@ -957,9 +947,13 @@ pub(crate) async fn route_websocket_response(
         return false;
     };
 
-    let response = match error {
-        Some(error) => Err(error),
-        None => Ok(result.unwrap_or(serde_json::Value::Null)),
+    let response = if pending.write.is_some() && wire_size > MCP_JSON_FRAME_LIMIT {
+        Err(serde_json::json!({"code": -32004, "message": "MCP frame limit exceeded"}))
+    } else {
+        match error {
+            Some(error) => Err(error),
+            None => Ok(result.unwrap_or(Value::Null)),
+        }
     };
     if pending.response_tx.send(response).is_err() {
         log::debug!(
@@ -994,11 +988,6 @@ async fn send_websocket_request<T: serde::Serialize>(
     method: &'static str,
     params: &T,
 ) -> Result<PendingWsResponse, Error> {
-    let slot = tx
-        .callbacks
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| Error::internal_error().data("ACP callback limit exceeded"))?;
     let request_id =
         next_websocket_request_id(request_counter, conn_id).ok_or_else(Error::internal_error)?;
     let request_key = response_id_key(&serde_json::Value::String(request_id.clone()));
@@ -1023,7 +1012,6 @@ async fn send_websocket_request<T: serde::Serialize>(
     }
 
     Ok(PendingWsResponse {
-        _slot: slot,
         request_key,
         response_rx,
     })
@@ -1797,12 +1785,10 @@ async fn websocket_handler(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
 ) -> Response {
     let secure_recovery_transport = is_loopback_websocket_peer(Some(peer));
-    ws.max_frame_size(JSON_FRAME_LIMIT)
-        .max_message_size(JSON_FRAME_LIMIT)
-        .on_upgrade(move |socket| {
-            handle_websocket_connection(socket, state, secure_recovery_transport)
-        })
-        .into_response()
+    ws.on_upgrade(move |socket| {
+        handle_websocket_connection(socket, state, secure_recovery_transport)
+    })
+    .into_response()
 }
 
 pub(crate) fn is_loopback_websocket_peer(peer: Option<std::net::SocketAddr>) -> bool {
@@ -1906,7 +1892,7 @@ async fn handle_websocket_connection(
                 Ok(Message::Text(text)) => match serde_json::from_str(&text) {
                     Ok(inbound) => {
                         native
-                            .receive(inbound, &state, || RpcDispatchContext {
+                            .receive(inbound, text.len(), &state, || RpcDispatchContext {
                                 session_hooks: None,
                                 session_bridge: Some(session_bridge.clone()),
                                 elicitation_recovery: Some(state.elicitation_recovery.clone()),
@@ -2718,47 +2704,42 @@ mod json_writer_tests {
     }
 
     #[tokio::test]
-    async fn saturated_consumer_releases_capacity_rejects_oversized_replay() {
-        let rig = querymt_agent_kernel::test_utils::mcp_resume_rig::Rig::new(&[]).await;
-        let (_, data, _, writer) = JsonWriter::new();
-        let output = crate::acp::shared::RpcDispatchOutput {
-            notifications: vec![json!({"payload": "x".repeat(JSON_FRAME_LIMIT)})],
-            response: None,
-            notify_before_response: true,
-            load_release: None,
-        };
-        let cancel = CancellationToken::new();
-        queue_rpc_output_with_frames(
-            rig.handle.as_ref(),
-            &data,
-            output,
-            |json| NativeJsonConnection::notification_frame(&cancel, json),
-            |_, _| unreachable!(),
-        )
-        .await;
-        assert!(cancel.is_cancelled());
-        assert!(
-            writer.data.is_empty(),
-            "oversized replay entered data queue"
-        );
+    async fn ordinary_json_output_keeps_draining_large_frames() {
+        let (tx, _, _, writer) = JsonWriter::new();
+        let (wire, mut rx) = mpsc::channel(1);
+        let _writer = AbortOnDropHandle::new(tokio::spawn(writer.embedded(wire)));
+        for frame in [
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "update": {"sessionUpdate": "tool_call_update", "rawOutput": "x".repeat(5 * 1024 * 1024)}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 1, "result": "y".repeat(5 * 1024 * 1024)}),
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {}}),
+        ] {
+            let json = frame.to_string();
+            tx.send(json.clone()).await.unwrap();
+            assert_eq!(
+                timeout(Duration::from_secs(5), rx.recv()).await.unwrap(),
+                Some(json)
+            );
+        }
     }
 
     #[tokio::test]
-    async fn saturated_consumer_releases_capacity_after_callback_read() {
+    async fn ordinary_callbacks_are_not_limited_by_unread_replies() {
         let (tx, _, _, mut writer) = JsonWriter::new();
         let pending = PendingWsRequestMap::default();
         let counter = AtomicU64::new(1);
         let send = || send_websocket_request(&tx, &pending, &counter, "test", "callback", &());
         let mut unread = Vec::new();
-        for _ in 0..JSON_CALLBACK_CAPACITY {
+        for _ in 0..65 {
             unread.push(send().await.unwrap());
             let frame = writer.data.recv().await.unwrap();
             let id = serde_json::from_str::<Value>(&frame.json).unwrap()["id"].take();
             assert!(route_websocket_response(&pending, id, Some(json!({})), None).await);
         }
-        assert!(send().await.is_err(), "unread replies still occupy slots");
-        unread.pop().unwrap().response_rx.await.unwrap().unwrap();
-        assert!(send().await.is_ok());
+        for reply in unread {
+            assert_eq!(reply.response_rx.await.unwrap().unwrap(), json!({}));
+        }
     }
 
     #[tokio::test]

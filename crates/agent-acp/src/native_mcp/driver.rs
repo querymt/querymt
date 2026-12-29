@@ -1817,11 +1817,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saturated_consumer_releases_capacity_with_deferred_sdk_responses() {
+    async fn native_replies_flow_with_twenty_ordinary_sdk_requests_open() {
         let mut wire = Wire::connect_with_held_responses(true).await;
         let caller = wire.call(None);
         let request = read_frame(&mut wire.frames).await;
-        for id in 0..16 {
+        for id in 0..20 {
             wire.send(json!({"jsonrpc":"2.0", "id": format!("held-{id}"),
                 "method":"initialize", "params":{"protocolVersion":1}}))
                 .await;
@@ -1837,19 +1837,9 @@ mod tests {
             "deferred handlers must not block native replies"
         );
         let caller = wire.call(None);
-        read_frame(&mut wire.frames).await;
-        wire.send(
-            json!({"jsonrpc":"2.0", "id":"excess", "method":"initialize",
-            "params":{"protocolVersion":1}}),
-        )
-        .await;
-        assert!(
-            matches!(
-                tokio::time::timeout(Duration::from_secs(2), caller).await,
-                Ok(Ok(Err(NativeMcpFailure::Disconnected)))
-            ),
-            "requests retained by SDK handlers must exhaust admission even with empty writer queues"
-        );
+        let request = read_frame(&mut wire.frames).await;
+        wire.reply(&request, json!({})).await;
+        assert!(call_result(caller).await.is_ok());
         wire.stop().await;
     }
 
@@ -1944,25 +1934,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saturated_consumer_releases_capacity_after_oversized_input() {
+    async fn oversized_native_reply_fails_only_its_call() {
         let mut wire = Wire::connect().await;
         let caller = wire.call(None);
-        read_frame(&mut wire.frames).await;
-        // A peer need not terminate the line or close its half of the duplex
-        // connection before the physical input budget takes effect.
-        let bytes = vec![b' '; 3 * 1024 * 1024];
-        let write = tokio::time::timeout(Duration::from_secs(2), wire.writer.write_all(&bytes))
-            .await
-            .expect("an oversized line must not stall the transport");
-        assert_eq!(write.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
-        assert!(matches!(
-            call_result(caller).await,
-            Err(NativeMcpFailure::Disconnected)
-        ));
-        assert!(matches!(
-            call_result(wire.call(None)).await,
-            Err(NativeMcpFailure::Disconnected)
-        ));
+        let request = read_frame(&mut wire.frames).await;
+        wire.reply(&request, json!({"large": "x".repeat(3 * 1024 * 1024)}))
+            .await;
+        assert!(matches!(call_result(caller).await,
+            Err(NativeMcpFailure::Binding(error)) if error.code == -32004));
+        wire.barrier().await;
+        let sibling = wire.call(None);
+        let request = read_frame(&mut wire.frames).await;
+        wire.reply(&request, json!({"marker": "alive"})).await;
+        assert!(matches!(call_result(sibling).await, Ok(value) if value["marker"] == "alive"));
         wire.stop().await;
     }
 

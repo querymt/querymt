@@ -4099,6 +4099,150 @@ mod independent_provider {
     }
 
     #[tokio::test]
+    async fn ordinary_websocket_accepts_ten_mib_prompt_attachment() {
+        large_prompt_attachment(true).await;
+    }
+
+    #[tokio::test]
+    async fn ordinary_embedded_accepts_ten_mib_prompt_attachment() {
+        large_prompt_attachment(false).await;
+    }
+
+    async fn ordinary_session(rig: &Rig, peer: &mut NativeJsonPeer) -> Value {
+        peer.request("init", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        peer.result("init").await;
+        peer.request(
+            "new",
+            "session/new",
+            json!({"cwd": rig.dir(), "mcpServers": []}),
+        )
+        .await;
+        let session = peer.result("new").await.0["sessionId"].clone();
+        assert!(session.is_string());
+        session
+    }
+
+    async fn large_prompt_attachment(websocket: bool) {
+        use base64::Engine as _;
+        let rig = Rig::new(&[]).await;
+        let (mut peer, _unused, _server) = pair(&rig, websocket).await;
+        let session = ordinary_session(&rig, &mut peer).await;
+        let data = base64::engine::general_purpose::STANDARD.encode(vec![0; 10 * 1024 * 1024]);
+        peer.request(
+            "large-prompt",
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [
+                {"type": "text", "text": "Receive an attachment"},
+                {"type": "image", "data": data, "mimeType": "image/png"}
+            ]}),
+        )
+        .await;
+        assert_eq!(
+            peer.result("large-prompt").await.0["stopReason"],
+            "end_turn"
+        );
+    }
+
+    #[tokio::test]
+    async fn ordinary_websocket_delivers_large_tool_output_and_later_updates() {
+        large_tool_output(true).await;
+    }
+
+    #[tokio::test]
+    async fn ordinary_embedded_delivers_large_tool_output_and_later_updates() {
+        large_tool_output(false).await;
+    }
+
+    async fn large_tool_output(websocket: bool) {
+        let rig = Rig::new(&[]).await;
+        let (mut peer, _unused, _server) = pair(&rig, websocket).await;
+        let session = ordinary_session(&rig, &mut peer).await;
+        let text = "r".repeat(5 * 1024 * 1024);
+        rig.config
+            .event_sink
+            .emit_durable(
+                session.as_str().unwrap(),
+                AgentEventKind::ToolCallEnd {
+                    tool_call_id: "large-output".into(),
+                    tool_name: "fixture".into(),
+                    result: text.clone(),
+                    is_error: false,
+                    image_preview: None,
+                },
+            )
+            .await
+            .unwrap();
+        let (large, _) = peer
+            .until(|m| m["params"]["update"]["toolCallId"] == "large-output")
+            .await;
+        assert_eq!(
+            large["params"]["update"]["content"][0]["content"]["text"].as_str(),
+            Some(text.as_str())
+        );
+        peer.request(
+            "fetch",
+            "_querymt/session/toolContent",
+            json!({"sessionId": session,
+            "toolCallId": "large-output", "part": "result"}),
+        )
+        .await;
+        assert_eq!(
+            peer.result("fetch").await.0["content"].as_str(),
+            Some(text.as_str())
+        );
+        peer.start_prompt("next", &session).await;
+        let (result, updates) = peer.result("next").await;
+        assert_eq!(result["stopReason"], "end_turn");
+        assert!(
+            updates.iter().any(
+                |m| m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+                    && m["params"]["update"]["content"]["text"] == "done"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_websocket_mcp_reply_does_not_close_connection() {
+        oversized_mcp_reply(true).await;
+    }
+
+    #[tokio::test]
+    async fn oversized_embedded_mcp_reply_does_not_close_connection() {
+        oversized_mcp_reply(false).await;
+    }
+
+    async fn oversized_mcp_reply(websocket: bool) {
+        let rig = Rig::build_with(&[], |builder| builder, crate::local_handle).await;
+        let (mut a, mut b, _server) = pair(&rig, websocket).await;
+        let (session, _) = setup(&rig, &mut a, &mut b).await;
+        rig.provider.call_next("bad", "provider_probe", json!({}));
+        a.start_prompt("bad-prompt", &session).await;
+        let (call, _) = b.until(|m| m["method"] == "mcp/message").await;
+        assert_eq!(call["params"]["method"], "tools/call");
+        b.reply(
+            &call,
+            json!({"content": [{"type": "text", "text": "x".repeat(3 * 1024 * 1024)}]}),
+        )
+        .await;
+        let (result, frames) = a.result("bad-prompt").await;
+        assert_eq!(result["stopReason"], "end_turn");
+        assert_failed_once(&frames, "bad");
+        b.request("still-open", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        b.result("still-open").await;
+        rig.provider.call_next("good", "provider_probe", json!({}));
+        a.start_prompt("good-prompt", &session).await;
+        let (call, _) = b.until(|m| m["method"] == "mcp/message").await;
+        b.reply(
+            &call,
+            json!({"content": [{"type": "text", "text": "still available"}]}),
+        )
+        .await;
+        assert_eq!(a.result("good-prompt").await.0["stopReason"], "end_turn");
+    }
+
+    #[tokio::test]
     async fn attachment_refusal_reports_only_tool_policy() {
         let rig = Rig::build_with(
             &[],

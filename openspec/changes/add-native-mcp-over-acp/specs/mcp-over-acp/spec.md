@@ -84,7 +84,7 @@ Only ID-less provider `mcp/message` notifications with matching connection, stri
 - **THEN** only matching live `notifications/progress` with the original active token and increasing progress affect their tool; no notification gets a response
 
 ### Requirement: Bound work through cleanup
-QueryMT SHALL limit frame and decoded sizes, queued bytes and items, active work, registrations and wait times. Accounting SHALL cover deferred, serializing and unread data until released. Cancellation, shutdown and unrelated dispatch SHALL stay responsive under saturation. An operation that cannot safely continue SHALL fail explicitly. Local terminal delivery SHALL occur once, independently of supervised cleanup.
+QueryMT SHALL bound MCP-over-ACP message and decoded sizes, queues, active work, registrations and waits, without imposing new limits on ordinary ACP. Budgets SHALL account for deferred, serializing and unread data until released. Cancellation, shutdown and unrelated dispatch SHALL remain responsive. Operations that cannot safely continue SHALL fail explicitly. Local terminal delivery SHALL occur once, independently of supervised cleanup.
 
 #### Scenario: Saturated consumer releases capacity
 - **WHEN** a slow reader holds responses while more operations and oversized messages arrive

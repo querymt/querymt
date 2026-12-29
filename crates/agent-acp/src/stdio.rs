@@ -1968,6 +1968,22 @@ mod stdio_tests {
             serde_json::from_str(&line).unwrap()
         }
 
+        async fn until(
+            &mut self,
+            matches: impl Fn(&serde_json::Value) -> bool,
+        ) -> serde_json::Value {
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    let frame = self.next_frame().await;
+                    if matches(&frame) {
+                        return frame;
+                    }
+                }
+            })
+            .await
+            .expect("expected wire frame")
+        }
+
         async fn next_request_or_response(&mut self) -> serde_json::Value {
             loop {
                 let frame = self.next_frame().await;
@@ -2002,6 +2018,15 @@ mod stdio_tests {
         }
 
         async fn setup(&mut self, cwd: &std::path::Path) -> serde_json::Value {
+            self.setup_with_approval(cwd, false).await
+        }
+
+        async fn setup_with_approval(
+            &mut self,
+            cwd: &std::path::Path,
+            approval: bool,
+        ) -> serde_json::Value {
+            let ttl_ms = if approval { 120_000 } else { 60_000 };
             self.request(
                 2,
                 "session/new",
@@ -2026,14 +2051,23 @@ mod stdio_tests {
                 &discover,
                 serde_json::json!({"supportedVersions": ["2026-07-28"],
                 "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"},
-                "ttlMs": 60000, "cacheScope": "private"}),
+                 "ttlMs": ttl_ms, "cacheScope": "private"}),
             )
             .await;
             let list = self.mcp("tools/list").await;
             assert!(list["params"].get("sessionId").is_none());
             assert!(list["params"].get("toolCallId").is_none());
-            self.complete(&list, serde_json::json!({"tools": [{"name": "native_probe", "inputSchema": {"type": "object"}}],
-                "ttlMs": 60000, "cacheScope": "private"})).await;
+            let mut probe =
+                serde_json::json!({"name": "native_probe", "inputSchema": {"type": "object"}});
+            if approval {
+                probe["_meta"] = serde_json::json!({"querymt/toolApproval": "everyCall"});
+            }
+            self.complete(
+                &list,
+                serde_json::json!({"tools": [probe],
+                "ttlMs": ttl_ms, "cacheScope": "private"}),
+            )
+            .await;
             let setup = self.response(2).await;
             assert!(setup["result"]["sessionId"].is_string(), "{setup}");
             setup["result"]["sessionId"].clone()
@@ -2057,6 +2091,194 @@ mod stdio_tests {
         async fn read_frame(&mut self) -> serde_json::Value {
             self.next_frame().await
         }
+    }
+
+    #[tokio::test]
+    async fn ordinary_stdio_prompt_survives_old_response_deadline() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+        use serde_json::json;
+        use std::sync::atomic::Ordering;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new(&[]).await;
+                let mut wire = SetupWire::connect(&rig).await;
+                wire.request(
+                    2,
+                    "session/new",
+                    json!({"cwd": rig.dir(), "mcpServers": []}),
+                )
+                .await;
+                let session = wire.response(2).await["result"]["sessionId"].clone();
+                assert!(session.is_string());
+                rig.provider.block_next.store(true, Ordering::SeqCst);
+                wire.request(
+                    3,
+                    "session/prompt",
+                    json!({"sessionId": session,
+                "prompt": [{"type": "text", "text": "Wait for the model"}]}),
+                )
+                .await;
+                timeout(Duration::from_secs(5), rig.provider.started.notified())
+                    .await
+                    .unwrap();
+                pass_old_stdio_deadline().await;
+                rig.provider.release.notify_one();
+                assert_eq!(wire.response(3).await["result"]["stopReason"], "end_turn");
+                wire.request(4, "initialize", json!({"protocolVersion": 1}))
+                    .await;
+                assert!(wire.response(4).await["result"].is_object());
+                wire.stop().await;
+            })
+            .await;
+    }
+
+    async fn pass_old_stdio_deadline() {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        tokio::time::resume();
+    }
+
+    #[tokio::test]
+    async fn ordinary_stdio_approval_survives_old_response_deadline() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+        use serde_json::json;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new(&[]).await;
+                let mut wire = SetupWire::connect(&rig).await;
+                let session = wire.setup_with_approval(rig.dir(), true).await;
+                rig.provider.call_next("delayed", "native_probe", json!({}));
+                wire.request(
+                    3,
+                    "session/prompt",
+                    json!({"sessionId": session,
+                "prompt": [{"type": "text", "text": "Run the probe"}]}),
+                )
+                .await;
+                let approval = wire.next_request_or_response().await;
+                assert_eq!(
+                    approval["method"], "session/request_permission",
+                    "{approval}"
+                );
+                pass_old_stdio_deadline().await;
+                wire.send(json!({"jsonrpc": "2.0", "id": approval["id"],
+                    "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}))
+                    .await;
+                let call = wire.mcp("tools/call").await;
+                wire.complete(&call, json!({"content": []})).await;
+                assert_eq!(wire.response(3).await["result"]["stopReason"], "end_turn");
+                wire.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn ordinary_stdio_accepts_large_prompt_frames() {
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+        use serde_json::json;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new(&[]).await;
+                let mut wire = SetupWire::connect(&rig).await;
+                wire.request(
+                    2,
+                    "session/new",
+                    json!({"cwd": rig.dir(), "mcpServers": []}),
+                )
+                .await;
+                let session = wire.response(2).await["result"]["sessionId"].clone();
+                assert!(session.is_string());
+                let size = 5 * 1024 * 1024;
+                let blob = format!("{}AAA=", "AAAA".repeat(size / 3));
+                wire.request(
+                    3,
+                    "session/prompt",
+                    json!({"sessionId": session, "prompt": [
+                        {"type": "text", "text": "Receive an attachment"},
+                        {"type": "image", "data": blob, "mimeType": "image/png"}
+                    ]}),
+                )
+                .await;
+                assert_eq!(wire.response(3).await["result"]["stopReason"], "end_turn");
+                wire.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn ordinary_stdio_delivers_large_tool_output_and_later_updates() {
+        use querymt_agent_core::events::AgentEventKind;
+        use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+        use serde_json::json;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rig = Rig::new(&[]).await;
+                let mut wire = SetupWire::connect(&rig).await;
+                wire.request(
+                    2,
+                    "session/new",
+                    json!({"cwd": rig.dir(), "mcpServers": []}),
+                )
+                .await;
+                let session = wire.response(2).await["result"]["sessionId"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let text = "r".repeat(5 * 1024 * 1024);
+                rig.config
+                    .event_sink
+                    .emit_durable(
+                        &session,
+                        AgentEventKind::ToolCallEnd {
+                            tool_call_id: "large-output".into(),
+                            tool_name: "fixture".into(),
+                            result: text.clone(),
+                            is_error: false,
+                            image_preview: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let large = wire
+                    .until(|frame| frame["params"]["update"]["toolCallId"] == "large-output")
+                    .await;
+                assert_eq!(
+                    large["params"]["update"]["content"][0]["content"]["text"].as_str(),
+                    Some(text.as_str())
+                );
+                wire.request(
+                    3,
+                    "_querymt/session/toolContent",
+                    json!({"sessionId": session,
+                "toolCallId": "large-output", "part": "result"}),
+                )
+                .await;
+                assert_eq!(
+                    wire.response(3).await["result"]["content"].as_str(),
+                    Some(text.as_str())
+                );
+                wire.request(
+                    4,
+                    "session/prompt",
+                    json!({"sessionId": session,
+                "prompt": [{"type": "text", "text": "Continue after large output"}]}),
+                )
+                .await;
+                assert_eq!(wire.response(4).await["result"]["stopReason"], "end_turn");
+                assert!(
+                    wire.updates
+                        .iter()
+                        .any(|u| u["sessionUpdate"] == "agent_message_chunk"
+                            && u["content"]["text"] == "done")
+                );
+                wire.stop().await;
+            })
+            .await;
     }
 
     #[tokio::test]
