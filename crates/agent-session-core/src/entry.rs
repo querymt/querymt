@@ -92,6 +92,10 @@ pub struct ToolCallEntry {
     /// ACP tool call content, kept as received.
     #[typeshare(serialized_as = "any")]
     pub content: Vec<serde_json::Value>,
+    /// Text from a live progress-shaped update. The client must still check the tool source.
+    #[typeshare(skip)]
+    #[serde(skip)]
+    pub progress_text: Option<String>,
     /// Full size in bytes when the result in this view is only a prefix.
     #[typeshare(serialized_as = "Option<number>")]
     pub result_full_bytes: Option<u64>,

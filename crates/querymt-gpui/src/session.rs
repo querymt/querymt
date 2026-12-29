@@ -253,6 +253,7 @@ pub struct ToolCall {
     pub kind: String,
     pub status: String,
     pub input: Option<Value>,
+    pub(crate) progress_text: Option<String>,
     /// The result text; written through [`ToolCall::set_output`] so the
     /// view derived from it is computed once, never per frame.
     output: String,

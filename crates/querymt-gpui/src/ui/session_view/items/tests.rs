@@ -328,11 +328,11 @@ fn copy_copies_the_shown_output(cx: &mut gpui_kit::TestAppContext) {
 #[test]
 fn a_running_command_row_reads_running_the_command() {
     assert_eq!(
-        crate::ui::session_view::activity(&sending()).0,
+        crate::ui::session_view::activity(&sending(), None).0,
         "Running /worktree…"
     );
     assert_ne!(
-        crate::ui::session_view::activity(&replying("[]", None)).0,
+        crate::ui::session_view::activity(&replying("[]", None), None).0,
         "Running /worktree…"
     );
 }
@@ -349,7 +349,7 @@ fn an_active_compaction_still_reads_compacting_context() {
         "status": "in_progress" }),
     );
     assert_eq!(
-        crate::ui::session_view::activity(&view).0,
+        crate::ui::session_view::activity(&view, None).0,
         crate::session::COMPACTING_LABEL
     );
 }
@@ -362,7 +362,7 @@ fn a_local_compact_prompt_reads_sending_until_the_compaction_starts() {
         &[json!({ "type": "text", "text": "/compact keep X" })],
     );
     assert_eq!(
-        crate::ui::session_view::activity(&view).0,
+        crate::ui::session_view::activity(&view, None).0,
         "Sending prompt…"
     );
 }

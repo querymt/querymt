@@ -1,7 +1,10 @@
 use super::*;
 
 /// What the agent is doing right now, for the activity bar.
-pub(super) fn activity(view: &SessionView) -> (String, Option<String>) {
+pub(super) fn activity(
+    view: &SessionView,
+    inventory: Option<&crate::store::mcp_tools::ToolInventory>,
+) -> (String, Option<String>) {
     // The runtime only knows the turn is busy; the compaction knows why.
     if view.active_compaction().is_some() {
         return (COMPACTING_LABEL.into(), None);
@@ -13,7 +16,9 @@ pub(super) fn activity(view: &SessionView) -> (String, Option<String>) {
                     .iter()
                     .filter(|e| matches!(e, WorkEntry::Tool(c) if c.running()))
                     .count();
-                let preview = compact(&tool_preview(call, &view.cwd));
+                let preview = tools::tool_progress(call, inventory)
+                    .map(compact)
+                    .unwrap_or_else(|| compact(&tool_preview(call, &view.cwd)));
                 let title = if more > 1 {
                     format!("{} (+{} active)", tool_label(call), more - 1)
                 } else {

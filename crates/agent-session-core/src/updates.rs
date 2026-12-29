@@ -11,7 +11,7 @@ use querymt_agent_protocol_types::events::SlashCommandRecord;
 use querymt_agent_protocol_types::protocol::{
     AvailableCommand, AvailableCommandInput, CompactionStatus, CompactionSummaryChunk,
     CompactionUpdate, ContentBlock, ContentChunk, MaybeUndefined, Plan, PlanRemoved, PlanUpdate,
-    PlanUpdateContent, SessionUpdate, ToolCall, ToolCallContent, ToolCallUpdate,
+    PlanUpdateContent, SessionUpdate, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate,
 };
 use querymt_agent_protocol_types::replay::{
     ACCOUNTING_META_KEY, CONTEXT_INVALIDATED_META_KEY, DELEGATION_META_KEY,
@@ -376,6 +376,7 @@ impl SessionCore {
             raw_input: call.raw_input.clone(),
             raw_output: call.raw_output.clone(),
             content: content_values(&call.content),
+            progress_text: None,
             result_full_bytes: None,
             arguments_full_bytes: None,
             child_session_id: None,
@@ -425,6 +426,7 @@ impl SessionCore {
                     raw_input: None,
                     raw_output: None,
                     content: Vec::new(),
+                    progress_text: None,
                     result_full_bytes: None,
                     arguments_full_bytes: None,
                     child_session_id: None,
@@ -461,8 +463,35 @@ impl SessionCore {
             if let Some(value) = &fields.title {
                 call.title.clone_from(value);
             }
+            if matches!(
+                fields.status,
+                Some(ToolCallStatus::Completed | ToolCallStatus::Failed)
+            ) || fields.raw_output.is_some()
+            {
+                call.progress_text = None;
+            }
             if let Some(value) = &fields.content {
                 call.content = content_values(value);
+                // Match the live progress update, not a result or a call description.
+                call.progress_text = match value.as_slice() {
+                    [ToolCallContent::Content(content)]
+                        if fields.status == Some(ToolCallStatus::InProgress)
+                            && fields.kind.is_some()
+                            && fields.title.is_none()
+                            && fields.name.is_none()
+                            && fields.locations.is_none()
+                            && fields.raw_input.is_none()
+                            && fields.raw_output.is_none() =>
+                    {
+                        match &content.content {
+                            ContentBlock::Text(text) if !text.text.trim().is_empty() => {
+                                Some(text.text.clone())
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
             }
             if let Some(value) = &fields.raw_input {
                 call.raw_input = Some(value.clone());

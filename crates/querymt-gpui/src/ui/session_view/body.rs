@@ -54,8 +54,10 @@ impl SessionPane {
             turn_end,
             copied: self.items.copied.clone(),
             block_scrolls: self.transcript.block_scrolls.clone(),
-            diff_card_h,
-            diff_cards: self.items.diff_cards.clone(),
+            diff_cards: super::render_ctx::DiffCards {
+                views: self.items.diff_cards.clone(),
+                heights: diff_card_h,
+            },
             cwd: view.cwd.clone(),
             turn_user,
             undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
@@ -68,6 +70,7 @@ impl SessionPane {
             delegations: view.delegations.clone(),
             stream_fade: store.prefs().stream_fade.unwrap_or(true),
             md: self.transcript.md.clone(),
+            tool_inventory: store.tools(&skey).inventory().cloned(),
             references: Some(md::ReferenceLinks {
                 store: self.store.downgrade(),
                 pane: cx.entity().downgrade(),
@@ -816,7 +819,8 @@ impl SessionPane {
             cx,
         );
         let empty = view.items.is_empty() && requests.is_empty();
-        let (act_title, act_preview) = activity(view);
+        let rc = self.render_ctx(open, p, window, cx);
+        let (act_title, act_preview) = activity(view, rc.tool_inventory.as_deref());
         // Untruncated shell command of the running tool, for the bar's tooltip.
         let act_full = match view.items.last().map(|i| &i.kind) {
             Some(ItemKind::Work(entries)) => match entries.last() {
@@ -828,7 +832,6 @@ impl SessionPane {
             _ => None,
         };
 
-        let rc = self.render_ctx(open, p, window, cx);
         self.transcript.sync(&key, &view.items, &rc);
         if !self.transcript.scroll_hooked {
             self.transcript.scroll_hooked = true;
