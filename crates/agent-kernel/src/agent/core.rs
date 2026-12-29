@@ -756,31 +756,28 @@ impl McpToolState {
             if !Arc::ptr_eq(&route, &catalog.route) || route.lifetime.is_cancelled() {
                 continue;
             }
-            let (tools, hints) = if valid {
+            let (mut tools, hints) = if valid {
                 result.unwrap_or_default()
             } else {
                 // Neither the old snapshot nor the in-flight response belongs to the new policy.
                 Default::default()
             };
             catalog.page_hints = hints;
-            if !catalog
-                .tools
-                .iter()
-                .map(|tool| {
-                    (
-                        &tool.descriptor,
-                        &tool.output_definition,
-                        tool.requires_approval,
-                    )
-                })
-                .eq(tools.iter().map(|tool| {
-                    (
-                        &tool.descriptor,
-                        &tool.output_definition,
-                        tool.requires_approval,
-                    )
-                }))
-            {
+            use crate::agent::native_mcp::NativeTool;
+            let same_definition = |a: &NativeTool, b: &NativeTool| {
+                a.descriptor == b.descriptor
+                    && a.output_definition == b.output_definition
+                    && a.requires_approval == b.requires_approval
+            };
+            let mut pairs = catalog.tools.iter().zip(&tools);
+            if catalog.tools.len() != tools.len() || !pairs.all(|(a, b)| same_definition(a, b)) {
+                for tool in &mut tools {
+                    if let Some(previous) =
+                        catalog.tools.iter().find(|old| same_definition(old, tool))
+                    {
+                        *tool = previous.clone();
+                    }
+                }
                 catalog.tools = tools;
                 changed = true;
             }

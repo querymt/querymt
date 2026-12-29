@@ -222,8 +222,9 @@ pub fn map_native_call_result(
     let structured = structured_content
         .as_ref()
         .or(structured_present.then_some(&Value::Null));
-    if let Some(schema) = output_schema
-        && !structured.map_or(is_error, |value| schema.is_valid(value))
+    if !is_error
+        && let Some(schema) = output_schema
+        && !structured.is_some_and(|value| schema.is_valid(value))
     {
         return Err(Error::InvalidStructuredContent);
     }
@@ -938,6 +939,27 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(texts(&parts), [r#"{"temp":21}"#]);
+    }
+
+    #[test]
+    fn native_error_text_survives_invalid_structured_content() {
+        let schema = jsonschema::draft202012::new(&json!({"type": "object"})).unwrap();
+        let mut response = json!({
+            "isError": true,
+            "content": [{"type": "text", "text": "The server could not open the file"}],
+            "structuredContent": "an error, not a result object"
+        });
+        let Err(NativeToolResultError::Reported { parts }) =
+            map_native_call_result(response.clone(), Some(&schema))
+        else {
+            panic!("expected the server's reported error");
+        };
+        assert_eq!(texts(&parts), ["The server could not open the file"]);
+        response["isError"] = json!(false);
+        assert!(matches!(
+            map_native_call_result(response, Some(&schema)),
+            Err(NativeToolResultError::InvalidStructuredContent)
+        ));
     }
 
     #[test]

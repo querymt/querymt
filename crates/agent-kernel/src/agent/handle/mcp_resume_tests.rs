@@ -482,6 +482,48 @@ mod native_catalog_tests {
     }
 
     #[tokio::test]
+    async fn catalog_refresh_keeps_identity_of_unchanged_tools() {
+        use crate::agent::core::OrderedMcpServer;
+        use std::sync::atomic::Ordering;
+
+        let rig = Rig::new(&[]).await;
+        let (peer, scope) = catalog_scope();
+        let session = rig
+            .handle
+            .new_session_scoped(
+                NewSessionRequest::new(rig.dir())
+                    .mcp_servers(vec![McpServer::Acp(McpServerAcp::new("paged", "paged"))]),
+                Some(&scope),
+            )
+            .await
+            .unwrap()
+            .session_id
+            .to_string();
+        let state = rig.runtime(&session).await.mcp_tool_state.clone();
+        let tools = || {
+            let OrderedMcpServer::Native(_, tools) = state.ordered_servers().pop().unwrap() else {
+                panic!("expected a native catalog");
+            };
+            tools
+        };
+        let before = tools();
+        let unchanged = before
+            .iter()
+            .find(|t| t.descriptor.function.name == "first")
+            .unwrap();
+        let changed = before
+            .iter()
+            .find(|t| t.descriptor.function.name == "second")
+            .unwrap();
+        peer.2.store(true, Ordering::Relaxed);
+        elapse_approval_time(601).await;
+        assert!(state.refresh_native_catalogs().await);
+        assert!(state.native_tool_is_current(unchanged));
+        assert!(!state.native_tool_is_current(changed));
+        assert!(tools().iter().any(|t| Arc::ptr_eq(t, unchanged)));
+    }
+
+    #[tokio::test]
     async fn route_changes_after_approval() {
         let permissions: crate::config::PermissionsConfig =
             serde_json::from_value(json!({"ask": ["paged.second"], "timeout_sec": 5})).unwrap();
@@ -738,6 +780,7 @@ mod native_catalog_tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn identical_strings_on_different_connections() {
         let base = tempfile::tempdir().unwrap();
