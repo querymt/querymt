@@ -4928,6 +4928,50 @@ mod tests {
     }
 
     #[test]
+    fn model_listing_honors_the_selected_endpoint_authentication() {
+        let custom = "https://example.invalid/team/v1/".parse().unwrap();
+        let canonical = "https://api.openai.com/v1/".parse().unwrap();
+        let list = super::openai_list_models_request;
+        let required = serde_json::json!({"auth_type": "api_key", "api_key": "  "});
+        assert!(
+            matches!(list(&custom, &required), Err(LLMError::AuthError(message))
+            if message.contains("`api_key`") && !message.contains("OPENAI_API_KEY"))
+        );
+        let invalid = serde_json::json!({"auth_type": "optional", "api_key": "test-key"});
+        assert!(matches!(
+            list(&custom, &invalid),
+            Err(LLMError::JsonError(_))
+        ));
+        let anonymous = serde_json::json!({"auth_type": "none", "api_key": "test-key"});
+        assert!(matches!(
+            list(&canonical, &anonymous),
+            Err(LLMError::AuthError(_))
+        ));
+
+        let keyed = serde_json::json!({"auth_type": "api_key", "api_key": "test-key"});
+        let request = list(&custom, &keyed).unwrap();
+        assert_eq!(request.uri(), "https://example.invalid/team/v1/models");
+        assert!(request.headers()[http::header::AUTHORIZATION] == "Bearer test-key");
+    }
+
+    #[test]
+    fn anonymous_embedding_rejections_explain_how_to_send_a_key() {
+        for (status, auth) in [(401, serde_json::Value::Null), (403, "none".into())] {
+            let cfg: OpenAI = serde_json::from_value(serde_json::json!({
+                "base_url": "https://example.invalid/v1",
+                "model": "embeddings",
+                "auth_type": auth,
+            }))
+            .unwrap();
+            let response = Response::builder().status(status).body(Vec::new()).unwrap();
+            assert!(
+                matches!(super::openai_parse_embed(&cfg, response), Err(LLMError::AuthError(message))
+                if message.contains("`api_key`") && message.contains("`none`, remove that setting"))
+            );
+        }
+    }
+
+    #[test]
     fn parse_list_models_returns_model_ids_for_success_payload() {
         let response = Response::builder()
             .status(200)

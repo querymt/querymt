@@ -487,6 +487,77 @@ mod tests {
     }
 
     #[test]
+    fn profile_credentials_follow_the_selected_provider_and_endpoint() {
+        let factory = adapted_factory("{}");
+        let static_config = serde_json::json!({"base_url": "https://example.invalid/team/v1"});
+        let resolve = |provider, profile, overrides| {
+            let mut cfg = ProviderConfigBuilder::empty();
+            cfg.merge_value(&static_config, ConfigOverrideMode::Overwrite);
+            cfg.merge_provider_overrides(factory.as_ref(), Some((provider, profile)), overrides);
+            cfg.into_value()
+        };
+        let profile = crate::LLMParams::new()
+            .provider("regional")
+            .parameter("api_key", "profile-key")
+            .parameter("auth_type", "api_key");
+        let inherited = resolve("regional", &profile, &Value::Null);
+        assert_eq!(inherited["base_url"], static_config["base_url"]);
+        assert_eq!(inherited["api_key"], "profile-key");
+        assert_eq!(inherited["auth_type"], "api_key");
+
+        let relocated = profile
+            .clone()
+            .base_url("https://example.invalid/project/v1")
+            .api_key("project-key");
+        let selected = resolve("regional", &relocated, &Value::Null);
+        assert_eq!(selected["base_url"], "https://example.invalid/project/v1");
+        assert_eq!(selected["api_key"], "project-key");
+        assert_eq!(
+            resolve("reporting", &relocated, &Value::Null),
+            static_config
+        );
+
+        let request = serde_json::json!({"base_url": "https://example.invalid/public/v1"});
+        assert_eq!(resolve("regional", &relocated, &request), request);
+    }
+
+    #[test]
+    fn stored_openai_keys_are_scoped_to_the_alias_and_endpoint() {
+        let factory = adapted_factory("{}");
+        let factory = factory.as_ref();
+        let mut cfg = ProviderConfigBuilder::empty();
+        assert_eq!(
+            cfg.stored_api_key_name("openai", factory).as_deref(),
+            Some("OPENAI_API_KEY")
+        );
+        let canonical_alias = cfg.stored_api_key_name("regional", factory).unwrap();
+        assert_ne!(canonical_alias, "OPENAI_API_KEY");
+        cfg.set("base_url", "https://api.openai.com/v1".into());
+        assert_eq!(
+            cfg.stored_api_key_name("regional", factory).as_deref(),
+            Some(canonical_alias.as_str())
+        );
+
+        cfg.set("base_url", "https://example.invalid/team/v1".into());
+        let regional = cfg.stored_api_key_name("regional", factory).unwrap();
+        let reporting = cfg.stored_api_key_name("reporting", factory).unwrap();
+        assert_ne!(regional, reporting);
+        assert_ne!(regional, canonical_alias);
+        cfg.set("base_url", "https://example.invalid/team/v1/".into());
+        assert_eq!(
+            cfg.stored_api_key_name("regional", factory).as_deref(),
+            Some(regional.as_str())
+        );
+        cfg.set("auth_type", "none".into());
+        assert!(cfg.stored_api_key_name("regional", factory).is_none());
+        cfg.set("base_url", "https://api.openai.com/v1".into());
+        apply_api_key_env_fallback(&mut cfg, "openai", factory, |_| {
+            panic!("a no-auth provider does not read shared credentials")
+        });
+        assert!(cfg.get_str("api_key").is_none());
+    }
+
+    #[test]
     fn merge_value_honors_defaults_only_and_overwrite_modes() {
         let mut builder = ProviderConfigBuilder::empty();
         builder.set("base_url", Value::String("https://one.invalid".into()));
