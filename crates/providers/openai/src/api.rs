@@ -1159,6 +1159,11 @@ fn determine_effective_auth(
 
     // OpenAI-compatible/self-hosted endpoints.
     if token.trim().is_empty() {
+        if matches!(explicit, Some(AuthType::ApiKey)) {
+            return Err(LLMError::AuthError(
+                "Set `api_key` for this provider to use `auth_type = \"api_key\"`.".into(),
+            ));
+        }
         return Ok(AuthType::NoAuth);
     }
 
@@ -2989,9 +2994,11 @@ pub fn openai_list_models_request(
         .unwrap_or("")
         .to_string();
 
-    let auth_type = cfg
+    let auth_type: Option<AuthType> = cfg
         .get("auth_type")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()?
+        .flatten();
 
     let effective_auth = determine_effective_auth(&api_key, auth_type.as_ref(), base_url)?;
 
@@ -3006,9 +3013,6 @@ pub fn openai_list_models_request(
 }
 
 pub fn openai_parse_list_models(response: &Response<Vec<u8>>) -> Result<Vec<String>, LLMError> {
-    if matches!(response.status().as_u16(), 401 | 403) {
-        return Err(endpoint_auth_error());
-    }
     let error_response = response.clone();
     handle_http_error!(error_response);
 
@@ -4960,7 +4964,7 @@ mod tests {
         let err = openai_parse_list_models(&response).expect_err("401 response should error");
         match err {
             LLMError::AuthError(message) => {
-                assert!(message.contains("`api_key`"));
+                assert_eq!(message, "Invalid auth token");
             }
             other => panic!("expected AuthError, got {other}"),
         }

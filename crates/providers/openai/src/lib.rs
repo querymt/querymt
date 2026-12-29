@@ -79,8 +79,9 @@ pub enum ApiMode {
 pub struct OpenAI {
     #[serde(default)]
     pub api_key: String,
-    /// Optional: Explicitly specify authentication type.
-    /// This is only honored when the host is api.openai.com; other hosts always use API keys.
+    /// Authentication mode for the OpenAI plugin. On compatible endpoints, omit this
+    /// to send a key only when configured, use `api_key` to require one, or use `none`
+    /// to omit authentication. Use `oauth` for the standard OpenAI API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_type: Option<AuthType>,
     #[schemars(schema_with = "api::url_schema")]

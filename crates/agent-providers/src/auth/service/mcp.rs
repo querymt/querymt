@@ -262,7 +262,6 @@ impl OAuthService {
                     OAuthStatus::NotAuthenticated
                 }),
                 has_stored_api_key: false,
-                can_store_api_key: None,
                 has_env_api_key: false,
                 env_var_name: None,
                 supports_oauth: true,

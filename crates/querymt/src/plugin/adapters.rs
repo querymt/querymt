@@ -1,5 +1,10 @@
 use super::{AccountReport, Fut, LLMProviderFactory, http::HTTPLLMProviderFactory};
-use crate::{LLMProvider, adapters::LLMProviderFromHTTP, error::LLMError, outbound::call_outbound};
+use crate::{
+    LLMProvider,
+    adapters::LLMProviderFromHTTP,
+    error::LLMError,
+    outbound::{call_outbound, call_provider_outbound},
+};
 use futures::future::FutureExt;
 use http::{Request, Response};
 use std::{ops::Deref, sync::Arc};
@@ -12,6 +17,10 @@ impl HTTPFactoryAdapter {
     pub fn new(inner: Arc<dyn HTTPLLMProviderFactory>) -> Self {
         Self { inner }
     }
+}
+
+pub(crate) fn is_openai_http(factory: &dyn HTTPLLMProviderFactory) -> bool {
+    factory.api_key_name().as_deref() == Some("OPENAI_API_KEY")
 }
 
 impl LLMProviderFactory for HTTPFactoryAdapter {
@@ -33,7 +42,9 @@ impl LLMProviderFactory for HTTPFactoryAdapter {
 
     fn from_config(&self, cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
         let sync_provider = self.inner.from_config(cfg)?;
-        let adapter = LLMProviderFromHTTP::new(sync_provider).with_name(self.inner.name());
+        let adapter = LLMProviderFromHTTP::new(sync_provider)
+            .with_name(self.inner.name())
+            .for_openai_endpoint(is_openai_http(self.inner.as_ref()));
         Ok(Box::new(adapter))
     }
 
@@ -48,7 +59,8 @@ impl LLMProviderFactory for HTTPFactoryAdapter {
             }
 
             let req: Request<Vec<u8>> = inner.list_models_request(&cloned_cfg)?;
-            let resp: Response<Vec<u8>> = call_outbound(req).await?;
+            let resp: Response<Vec<u8>> =
+                call_provider_outbound(req, is_openai_http(inner.as_ref())).await?;
 
             inner.parse_list_models(resp)
         }

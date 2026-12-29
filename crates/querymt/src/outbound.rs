@@ -328,6 +328,37 @@ mod http_client {
 
 pub use http_client::imp::{call_outbound, call_outbound_raw, call_outbound_stream_raw};
 
+pub(crate) async fn call_provider_outbound(
+    request: http::Request<Vec<u8>>,
+    openai_compatible: bool,
+) -> Result<http::Response<Vec<u8>>, crate::error::LLMError> {
+    let without_key = openai_compatible
+        && !request.headers().contains_key(http::header::AUTHORIZATION)
+        && url::Url::parse(&request.uri().to_string())
+            .ok()
+            .and_then(|url| url.join(".").ok())
+            .is_some_and(|base| !crate::params::is_openai_api_url(&base));
+    if !without_key {
+        return call_outbound(request).await;
+    }
+
+    let response = call_outbound_raw(request).await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    if matches!(status.as_u16(), 401 | 403) {
+        return Err(crate::error::LLMError::AuthError(format!(
+            "Endpoint requires authentication (HTTP {status}). Set `api_key` for this provider. Use `auth_type = \"api_key\"` to require the key."
+        )));
+    }
+    Err(crate::error::classify_http_status(
+        status.as_u16(),
+        response.headers(),
+        response.body(),
+    ))
+}
+
 #[cfg(test)]
 #[path = "outbound/tests.rs"]
 mod tests;

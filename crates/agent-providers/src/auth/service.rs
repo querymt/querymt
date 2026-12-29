@@ -178,9 +178,6 @@ pub struct AuthProviderStatus {
     /// `None` if the provider has no OAuth support.
     pub oauth_status: Option<OAuthStatus>,
     pub has_stored_api_key: bool,
-    /// Whether a key can be managed for this provider in settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub can_store_api_key: Option<bool>,
     pub has_env_api_key: bool,
     pub env_var_name: Option<String>,
     pub supports_oauth: bool,
@@ -484,9 +481,6 @@ impl OAuthService {
                     display_name,
                     oauth_status,
                     has_stored_api_key,
-                    can_store_api_key: Some(
-                        settings.stored_name.is_some() && !settings.configured_key,
-                    ),
                     has_env_api_key,
                     env_var_name,
                     supports_oauth,

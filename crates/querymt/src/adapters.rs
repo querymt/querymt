@@ -7,7 +7,10 @@ use crate::{
     completion::{CompletionProvider, CompletionRequest, CompletionResponse},
     embedding::EmbeddingProvider,
     error::LLMError,
-    outbound::{OutboundStreamResult, call_outbound, call_outbound_raw, call_outbound_stream_raw},
+    outbound::{
+        OutboundStreamResult, call_outbound, call_outbound_raw, call_outbound_stream_raw,
+        call_provider_outbound,
+    },
     stt, tts,
 };
 use async_trait::async_trait;
@@ -37,17 +40,27 @@ pub struct LLMProviderFromHTTP {
     inner: Box<dyn HTTPLLMProvider>,
     /// Provider name used in error messages.
     name: Option<String>,
+    openai_compatible: bool,
 }
 
 impl LLMProviderFromHTTP {
     pub fn new(inner: Box<dyn HTTPLLMProvider>) -> Self {
-        Self { inner, name: None }
+        Self {
+            inner,
+            name: None,
+            openai_compatible: false,
+        }
     }
 
     /// Names the provider in the errors this adapter raises.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    pub(crate) fn for_openai_endpoint(mut self, openai_compatible: bool) -> Self {
+        self.openai_compatible = openai_compatible;
         self
     }
 
@@ -225,8 +238,7 @@ impl EmbeddingProvider for LLMProviderFromHTTP {
     async fn embed(&self, inputs: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
         self.ensure_credential_fresh().await?;
         let req = self.inner.embed_request(&inputs)?;
-        // call_outbound already classifies non-success statuses.
-        let resp = call_outbound(req).await?;
+        let resp = call_provider_outbound(req, self.openai_compatible).await?;
         self.inner.parse_embed(resp)
     }
 }

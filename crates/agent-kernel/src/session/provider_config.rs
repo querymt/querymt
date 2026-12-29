@@ -72,9 +72,13 @@ pub(super) fn endpoint_config(
         if let Some(auth) = custom("auth_type") {
             endpoint["auth_type"] = auth.into();
         }
-        // Profile keys accompany an explicit profile URL. Session storage omits keys.
-        if base.is_some()
-            && let Some(key) = initial.api_key.as_deref().or_else(|| custom("api_key"))
+        // The key belongs to the URL selected by this profile and provider binding.
+        if (base.is_some() || builder.contains_non_empty_str("base_url"))
+            && let Some(key) = initial
+                .api_key
+                .as_deref()
+                .or_else(|| custom("api_key"))
+                .filter(|key| !key.trim().is_empty())
         {
             endpoint["api_key"] = key.into();
         }

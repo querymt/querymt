@@ -121,9 +121,7 @@ impl Readiness {
 /// Native local providers (llama.cpp, mistral.rs, izwi) that take no
 /// credentials at all: their factory names, plus `mrs`, the name mistral.rs
 /// is commonly configured under (the agent reports configured names too).
-/// Only these count as ready without a sign-in or a key: any other provider
-/// reporting neither (e.g. a configured plugin that failed to load) still
-/// needs setup.
+/// These providers can be set up before they list models.
 const CREDENTIAL_FREE_PROVIDERS: &[&str] = &["llama_cpp", "mistralrs", "mrs", "izwi"];
 
 impl ProviderAuth {
@@ -200,7 +198,13 @@ impl AgentsStore {
             Check::new(Providers, Pending, Some("Checking providers…".into()), None)
         } else if !rt.feature("auth") {
             Check::new(Providers, NotApplicable, None, None)
-        } else if rt.auth_state.providers.iter().any(ProviderAuth::usable) {
+        } else if rt.auth_state.providers.iter().any(ProviderAuth::usable)
+            || rt.models_state.models.iter().any(|model| {
+                model.node_id.is_none()
+                    && !model.provider.is_empty()
+                    && !rt.models_state.model_errors.contains_key(&model.provider)
+            })
+        {
             Check::new(Providers, Ok, None, None)
         } else if let Some(err) = &rt.auth_state.providers_error {
             Check::new(
@@ -479,6 +483,30 @@ mod tests {
             assert_eq!(providers(local).status, CheckStatus::Ok, "{local}");
         }
         assert_eq!(providers("openai").status, CheckStatus::Blocked);
+    }
+
+    #[test]
+    fn configured_provider_can_be_ready_from_its_model_catalog() {
+        let catalog = json!({"models": [{"id": "custom/m", "provider": "custom"}]});
+        let outcomes = [true, false].map(|available| {
+            let mut rt = auth_agent();
+            rt.auth_state.providers = vec![ProviderAuth {
+                provider: "custom".into(),
+                ..Default::default()
+            }];
+            rt.models_state.models = super::super::parse_models(&catalog);
+            if !available {
+                rt.models_state
+                    .model_errors
+                    .insert("custom".into(), "Unavailable".into());
+            }
+            let mut s = store(ConnState::Connected, rt);
+            s.prefs.launch_models.insert("a".into(), "custom/m".into());
+            let ready = s.readiness().complete();
+            println!("catalog available={available}: setup ready={ready}");
+            ready
+        });
+        assert_eq!(outcomes, [true, false]);
     }
 
     #[test]

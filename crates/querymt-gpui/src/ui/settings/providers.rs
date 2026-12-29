@@ -4,6 +4,33 @@
 use super::*;
 use crate::store::AgentsStore;
 
+fn key_actions(provider: &ProviderAuth, can_set: bool, can_clear: bool) -> (bool, bool) {
+    // The agent validates the selected provider's key settings when saving.
+    let show_set = can_set
+        && !provider.needs_no_credentials()
+        && (!provider.supports_oauth
+            || provider.env_var_name.is_some()
+            || provider.has_stored_api_key);
+    (show_set, can_clear && provider.has_stored_api_key)
+}
+
+#[cfg(test)]
+mod key_action_tests {
+    use super::{ProviderAuth, key_actions};
+
+    #[test]
+    fn settings_offer_key_entry_for_custom_providers() {
+        let mut provider = ProviderAuth {
+            provider: "custom".into(),
+            ..Default::default()
+        };
+        assert_eq!(key_actions(&provider, true, true), (true, false));
+        provider.has_stored_api_key = true;
+        assert_eq!(key_actions(&provider, true, true), (true, true));
+        assert_eq!(key_actions(&provider, false, false), (false, false));
+    }
+}
+
 /// What the Providers page shows, copied from the primary agent's runtime
 /// once per frame.
 pub(super) struct ProvView {
@@ -531,13 +558,7 @@ impl QmtApp {
         let (agent, p, sign_in_locked) = (&v.agent, &v.p, v.sign_in_locked);
         let (can_set_key, can_clear_key) = (v.can_set_key, v.can_clear_key);
         let pkey: SharedString = pr.provider.clone().into();
-        let show_set = can_set_key
-            && pr.can_store_api_key.unwrap_or_else(|| {
-                pr.env_var_name
-                    .as_deref()
-                    .is_some_and(|v| !v.trim().is_empty())
-            });
-        let show_clear = show_set && can_clear_key && pr.has_stored_api_key;
+        let (show_set, show_clear) = key_actions(pr, can_set_key, can_clear_key);
         let oauth_connected = pr.oauth_status.as_deref() == Some("connected");
         let mut actions: Vec<AnyElement> = Vec::new();
         if pr.supports_oauth && !oauth_connected {
