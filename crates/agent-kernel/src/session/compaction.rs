@@ -1064,7 +1064,7 @@ impl StreamFailure {
 /// Run `request` unless `cancel` fires first (cancellation wins a tie). On
 /// cancellation, `Err` says whether `request` had been polled: until it is,
 /// a provider request cannot have been sent.
-async fn unless_cancelled<T>(
+pub(crate) async fn unless_cancelled<T>(
     cancel: &CancellationToken,
     request: impl std::future::Future<Output = T>,
 ) -> std::result::Result<T, bool> {

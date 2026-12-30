@@ -506,9 +506,14 @@ impl SessionProvider {
         &self,
         req: ProviderRequest<'_>,
     ) -> SessionResult<ProviderSnapshot> {
-        self.build_provider_snapshot_with_route(req, true)
-            .await
-            .map(|built| built.snapshot)
+        let model = req.model;
+        let mut built = self.build_provider_snapshot_with_route(req, true).await?;
+        built.snapshot.provider = querymt_agent_services::model_images::for_peer_dispatch(
+            built.snapshot.provider,
+            built.implementation.as_deref().unwrap_or_default(),
+            model,
+        );
+        Ok(built.snapshot)
     }
 
     async fn build_provider_snapshot_with_route(

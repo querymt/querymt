@@ -53,6 +53,7 @@ enum Mode {
     Incident,
     StreamingIncident,
     StreamingLimit,
+    BlockedRecovery,
     IncidentThenTool,
     UnrelatedImplementation,
     Context,
@@ -67,7 +68,10 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
     fn capabilities(&self) -> querymt::chat::ChatCapabilities {
         querymt::chat::ChatCapabilities::NONE.with_streaming(matches!(
             self.1,
-            Mode::AfterOutput | Mode::StreamingIncident | Mode::StreamingLimit
+            Mode::AfterOutput
+                | Mode::StreamingIncident
+                | Mode::StreamingLimit
+                | Mode::BlockedRecovery
         ))
     }
 
@@ -75,10 +79,16 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
         &self,
         call: &ChatCall<'_>,
     ) -> Result<querymt::chat::ChatStream, LLMError> {
-        if matches!(self.1, Mode::StreamingIncident | Mode::StreamingLimit) {
+        if matches!(
+            self.1,
+            Mode::StreamingIncident | Mode::StreamingLimit | Mode::BlockedRecovery
+        ) {
             use querymt::chat::{FinishReason, StreamChunk};
             let result = self.chat(call).await;
             self.0.lock().unwrap().last_mut().unwrap().streamed = true;
+            if matches!(self.1, Mode::BlockedRecovery) && result.is_ok() {
+                return std::future::pending().await;
+            }
             let chunks = match result {
                 Err(error) => vec![Err(error)],
                 Ok(output) => vec![
@@ -139,7 +149,8 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
             | Mode::AfterOutput
             | Mode::Incident
             | Mode::StreamingIncident
-            | Mode::IncidentThenTool => seen.is_empty(),
+            | Mode::IncidentThenTool
+            | Mode::BlockedRecovery => seen.is_empty(),
             Mode::RefuseTwice => seen.len() < 2,
             Mode::Auth | Mode::Context | Mode::Transport | Mode::UnrelatedImplementation => false,
         };
@@ -163,7 +174,12 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
             )),
             Mode::Context => Err(invalid("context length exceeds the maximum allowed tokens")),
             Mode::Transport => Err(LLMError::HttpError("synthetic transport failure".into())),
-            Mode::Incident | Mode::StreamingIncident | Mode::IncidentThenTool if rejected => {
+            Mode::Incident
+            | Mode::StreamingIncident
+            | Mode::IncidentThenTool
+            | Mode::BlockedRecovery
+                if rejected =>
+            {
                 Err(invalid(
                     "messages.33.content.1.image.source.base64.data: At least one of the image dimensions exceed max allowed size for many-image requests: 3000 pixels",
                 ))
@@ -810,6 +826,47 @@ async fn proof_chat_image_recovery_uses_one_logical_operation() {
             [a.attempt_id.clone(), b.attempt_id.clone()]
         );
     }
+}
+
+#[tokio::test]
+async fn cancellation_interrupts_blocked_recovery_stream_establishment() {
+    use crate::acp::protocol::CancelNotification;
+    use crate::send_agent::SendAgent;
+    use std::time::Duration;
+
+    let model = ImageLimitModel(Arc::default(), Mode::BlockedRecovery);
+    let (fixture, session) = session_with_model(Route::Chat, &model).await;
+    seed_history(&fixture, &session, 1, true, Route::Chat).await;
+    let cancel = async {
+        while model.0.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        SendAgent::cancel(&fixture.handle, CancelNotification::new(session.clone()))
+            .await
+            .unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (_, ()) = tokio::join!(fixture.prompt(&session, "Describe the picture"), cancel);
+    })
+    .await
+    .expect("cancellation must end the blocked recovery request");
+    assert_eq!(model.0.lock().unwrap().len(), 2);
+    let events = fixture
+        .storage
+        .event_journal()
+        .load_session_stream(&session, None, None)
+        .await
+        .unwrap();
+    let settled: Vec<_> = events
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            AgentEventKind::LlmAttemptSettled { settlement } => Some(settlement),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(settled.len(), 2);
+    assert!(settled[0].attempt.operation_id == settled[1].attempt.operation_id);
+    assert!(settled[1].usage.is_none());
 }
 
 #[tokio::test]

@@ -23,11 +23,172 @@ const MAX_DECODE_BYTES: u64 = 160 * 1024 * 1024;
 // Local codec budget for encoded derivatives, not a provider request body limit.
 const MAX_COPY_BYTES: usize = 4 * 1024 * 1024;
 // Bound the per-image base64 representation, not the combined request.
-const MAX_BASE64_BYTES: usize = 5_000_000;
+const CLAUDE_BASE64_BYTES: usize = 10_000_000;
+const BEDROCK_BASE64_BYTES: usize = 5_000_000;
 
-fn fits_encoded(raw_bytes: usize) -> bool {
-    raw_bytes.div_ceil(3) <= MAX_BASE64_BYTES / 4
+fn fits_encoded(raw_bytes: usize, base64_limit: usize) -> bool {
+    raw_bytes.div_ceil(3) <= base64_limit / 4
 }
+
+fn is_bedrock_endpoint(endpoint: &str) -> bool {
+    let Ok(url) = url::Url::parse(endpoint) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| {
+            let Some(region) = host
+                .strip_prefix("bedrock-runtime.")
+                .and_then(|host| host.strip_suffix(".amazonaws.com"))
+            else {
+                return false;
+            };
+            !region.is_empty()
+                && region
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+}
+/// Apply the local provider's image policy to calls received from a peer.
+/// The provider has already been resolved; the configuration alias is not used.
+pub fn for_peer_dispatch(
+    inner: Arc<dyn querymt::LLMProvider>,
+    implementation: &str,
+    model: &str,
+) -> Arc<dyn querymt::LLMProvider> {
+    let provenance = inner.output_provenance();
+    if recipe(implementation, model).is_none()
+        && provenance
+            .as_ref()
+            .is_none_or(|origin| recipe(&origin.provider, &origin.model).is_none())
+    {
+        return inner;
+    }
+    Arc::new(PeerImages {
+        inner,
+        implementation: implementation.into(),
+        model: model.into(),
+        provenance,
+    })
+}
+
+struct PeerImages {
+    inner: Arc<dyn querymt::LLMProvider>,
+    implementation: String,
+    model: String,
+    provenance: Option<ChatOutputProvenance>,
+}
+
+impl PeerImages {
+    async fn prepare(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Vec<ChatMessage>>, querymt::error::LLMError> {
+        if !call.messages.iter().any(has_image) {
+            return Ok(None);
+        }
+        prepare_recoverable(
+            call.messages.to_vec(),
+            &self.implementation,
+            &self.model,
+            self.provenance.as_ref(),
+            cancel,
+            None,
+        )
+        .await
+        .map(|(messages, _, _)| Some(messages))
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::chat::ChatProvider for PeerImages {
+    fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+        self.inner.capabilities()
+    }
+    fn output_provenance(&self) -> Option<ChatOutputProvenance> {
+        self.provenance.clone()
+    }
+    async fn chat(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+    ) -> Result<ChatOutput, querymt::error::LLMError> {
+        let cancel = CancellationToken::new();
+        let _cancel_on_drop = cancel.clone().drop_guard();
+        let prepared = self.prepare(call, &cancel).await?;
+        self.inner
+            .chat(
+                &querymt::chat::ChatCall::new(prepared.as_deref().unwrap_or(call.messages))
+                    .maybe_tools(call.tools)
+                    .options(call.options),
+            )
+            .await
+    }
+    async fn chat_stream(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatStream, querymt::error::LLMError> {
+        let cancel = CancellationToken::new();
+        let _cancel_on_drop = cancel.clone().drop_guard();
+        let prepared = self.prepare(call, &cancel).await?;
+        self.inner
+            .chat_stream(
+                &querymt::chat::ChatCall::new(prepared.as_deref().unwrap_or(call.messages))
+                    .maybe_tools(call.tools)
+                    .options(call.options),
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::completion::CompletionProvider for PeerImages {
+    async fn complete(
+        &self,
+        request: &querymt::completion::CompletionRequest,
+    ) -> Result<querymt::completion::CompletionResponse, querymt::error::LLMError> {
+        self.inner.complete(request).await
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::embedding::EmbeddingProvider for PeerImages {
+    async fn embed(&self, input: Vec<String>) -> Result<Vec<Vec<f32>>, querymt::error::LLMError> {
+        self.inner.embed(input).await
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::LLMProvider for PeerImages {
+    fn tools(&self) -> Option<&[querymt::chat::Tool]> {
+        self.inner.tools()
+    }
+    fn key_resolver(&self) -> Option<&Arc<dyn querymt::auth::ApiKeyResolver>> {
+        self.inner.key_resolver()
+    }
+    fn tool_server_name(&self, name: &str) -> Option<&str> {
+        self.inner.tool_server_name(name)
+    }
+    async fn call_tool(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Result<Vec<ToolResultPart>, querymt::error::LLMError> {
+        self.inner.call_tool(name, args).await
+    }
+    async fn transcribe(
+        &self,
+        request: &querymt::stt::SttRequest,
+    ) -> Result<querymt::stt::SttResponse, querymt::error::LLMError> {
+        self.inner.transcribe(request).await
+    }
+    async fn speech(
+        &self,
+        request: &querymt::tts::TtsRequest,
+    ) -> Result<querymt::tts::TtsResponse, querymt::error::LLMError> {
+        self.inner.speech(request).await
+    }
+}
+
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 256;
 static CPU: Semaphore = Semaphore::const_new(2);
@@ -40,6 +201,7 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
 struct Recipe {
     edge: u32,
     patches: u32,
+    base64_limit: usize,
 }
 
 fn recipe(provider: &str, model: &str) -> Option<Recipe> {
@@ -66,14 +228,17 @@ fn recipe(provider: &str, model: &str) -> Option<Recipe> {
         Some((4, 7..) | (5.., _)) => Recipe {
             edge: 2576,
             patches: 4784,
+            base64_limit: CLAUDE_BASE64_BYTES,
         },
         Some(_) => Recipe {
             edge: 1568,
             patches: 1568,
+            base64_limit: CLAUDE_BASE64_BYTES,
         },
         None => Recipe {
             edge: 3000,
             patches: u32::MAX,
+            base64_limit: CLAUDE_BASE64_BYTES,
         },
     })
 }
@@ -144,7 +309,14 @@ pub async fn prepare_recoverable(
             (provider, model)
         }
     });
-    let recipe = recipe(provider, model);
+    let recipe = recipe(provider, model).map(|mut recipe| {
+        if let Some(origin) = provenance.filter(|origin| origin.provider == provider)
+            && is_bedrock_endpoint(&origin.endpoint)
+        {
+            recipe.base64_limit = BEDROCK_BASE64_BYTES;
+        }
+        recipe
+    });
     if (recipe.is_none() && rejected.is_none()) || !messages.iter().any(has_image) {
         return Ok((messages, false, ImageRecoveryPlan::default()));
     }
@@ -586,7 +758,7 @@ fn convert(
     }
     let orientation = decoder.orientation().map_err(fail)?;
     if fits(width, height, recipe)
-        && fits_encoded(bytes.len())
+        && fits_encoded(bytes.len(), recipe.base64_limit)
         && orientation == Orientation::NoTransforms
     {
         return Ok(None);
@@ -621,7 +793,7 @@ fn convert(
             .write_to(&mut encoded, output)
             .map_err(|_| "model copy could not be encoded")?;
         let encoded = encoded.into_inner();
-        if encoded.len() <= MAX_COPY_BYTES && fits_encoded(encoded.len()) {
+        if encoded.len() <= MAX_COPY_BYTES && fits_encoded(encoded.len(), recipe.base64_limit) {
             let frame = if first_frame {
                 "; first frame only"
             } else {
@@ -890,10 +1062,63 @@ mod tests {
         assert!(first == cold, "cold bytes/label drift");
     }
 
+    #[tokio::test]
+    async fn fitting_image_uses_the_resolved_endpoints_base64_limit() {
+        let noise = |width, height| {
+            let mut rng = 43_u32;
+            let pixels = image::RgbImage::from_fn(width, height, |_, _| {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                let [r, g, b, _] = rng.to_le_bytes();
+                image::Rgb([r, g, b])
+            });
+            let mut bytes = Cursor::new(Vec::new());
+            DynamicImage::ImageRgb8(pixels)
+                .write_to(&mut bytes, ImageFormat::Png)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let padded = |bytes: usize| bytes.div_ceil(3) * 4;
+        let model = "claude-opus-5-6";
+        let inline_size = |messages: &[ChatMessage]| {
+            let parts = messages[0].input().unwrap();
+            let MediaSource::Inline { data } = parts[1].as_attachment().unwrap().source() else {
+                panic!("expected inline PNG");
+            };
+            padded(data.len())
+        };
+        let between = noise(1600, 1000);
+        assert!((5_000_001..=10_000_000).contains(&padded(between.len())));
+        let original = message(between);
+        let direct = prepare(vec![original.clone()], "anthropic", model, None).await;
+        assert!(
+            direct[0] == original,
+            "fitting source under the API cap must remain unchanged"
+        );
+        let bedrock = ChatOutputProvenance {
+            provider: "anthropic".into(),
+            model: model.into(),
+            protocol: "messages".into(),
+            endpoint: "https://bedrock-runtime.us-east-1.amazonaws.com".into(),
+        };
+        let strict = prepare(vec![original], "anthropic", model, Some(&bedrock)).await;
+        assert!(inline_size(&strict) <= 5_000_000);
+        let over = noise(2000, 1500);
+        assert!(padded(over.len()) > 10_000_000);
+        let direct = prepare(vec![message(over)], "anthropic", model, None).await;
+        assert!(inline_size(&direct) <= 10_000_000);
+    }
+
     #[test]
     fn per_image_base64_budget_accounts_for_final_padding() {
-        assert!(fits_encoded(3_750_000));
-        assert!(!fits_encoded(3_750_001));
+        for (limit, largest) in [
+            (BEDROCK_BASE64_BYTES, 3_750_000),
+            (CLAUDE_BASE64_BYTES, 7_500_000),
+        ] {
+            assert!(fits_encoded(largest, limit));
+            assert!(!fits_encoded(largest + 1, limit));
+        }
     }
 
     #[tokio::test]

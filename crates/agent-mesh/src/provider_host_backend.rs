@@ -889,6 +889,138 @@ mod tests {
         server.abort();
     }
 
+    type ImageObservation = ((u32, u32), usize, Option<u32>);
+
+    #[derive(Clone)]
+    struct ImageProbe {
+        implementation: &'static str,
+        observation: Arc<std::sync::Mutex<Vec<ImageObservation>>>,
+    }
+
+    impl querymt::plugin::LLMProviderFactory for ImageProbe {
+        fn name(&self) -> &str {
+            self.implementation
+        }
+        fn config_schema(&self) -> String {
+            "{}".into()
+        }
+        fn from_config(&self, _: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+            Ok(Box::new(self.clone()))
+        }
+        fn list_models<'a>(
+            &'a self,
+            _: &str,
+        ) -> querymt::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    #[async_trait]
+    impl ChatProvider for ImageProbe {
+        async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+            use querymt::chat::MediaSource;
+            let parts = call.messages[0].input().unwrap();
+            let images: Vec<_> = parts
+                .iter()
+                .filter_map(|part| part.as_attachment())
+                .collect();
+            assert_eq!(images.len(), 1);
+            let MediaSource::Inline { data } = images[0].source() else {
+                panic!("expected inline PNG");
+            };
+            let dimensions = querymt_agent_services::test_helpers::image_dimensions(data);
+            let labels = parts
+                .iter()
+                .filter_map(|part| part.as_text())
+                .filter(|text| text.starts_with("[Image shown at "))
+                .count();
+            self.observation
+                .lock()
+                .unwrap()
+                .push((dimensions, labels, call.options.max_tokens));
+            Ok(ChatOutput::default())
+        }
+        async fn chat_stream(&self, call: &ChatCall<'_>) -> Result<ChatStream, LLMError> {
+            self.chat(call).await?;
+            Ok(terminal_stream(3, 1))
+        }
+    }
+
+    #[async_trait]
+    impl querymt::completion::CompletionProvider for ImageProbe {
+        async fn complete(
+            &self,
+            _: &querymt::completion::CompletionRequest,
+        ) -> Result<querymt::completion::CompletionResponse, LLMError> {
+            unreachable!("chat-only fixture")
+        }
+    }
+
+    #[async_trait]
+    impl querymt::embedding::EmbeddingProvider for ImageProbe {
+        async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
+            unreachable!("chat-only fixture")
+        }
+    }
+
+    impl LLMProvider for ImageProbe {}
+
+    #[tokio::test]
+    async fn hosted_chat_projects_images_using_the_resolved_factory() {
+        use querymt::chat::{
+            ChatInputPart, ChatMessage, GenerationOptions, MediaKind, MediaPart, MediaSource,
+        };
+        use querymt::plugin::host::PluginRegistry;
+        use querymt_agent_kernel::agent::agent_config_builder::AgentConfigBuilder;
+        use querymt_agent_kernel::session::sqlite_storage::SqliteStorage;
+        let registry = Arc::new(PluginRegistry::empty());
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let config = Arc::new(
+            AgentConfigBuilder::new(registry.clone(), storage, querymt::LLMParams::new()).build(),
+        );
+        let backend = provider_backend_from_config(config);
+        let mut message = ChatMessage::user()
+            .text("Summarize the synthetic picture")
+            .build();
+        message.push_input_part(ChatInputPart::attachment(
+            MediaPart::new(
+                MediaKind::Image,
+                Some("image/png".parse().unwrap()),
+                MediaSource::Inline {
+                    data: querymt_agent_services::test_helpers::synthetic_png(3886, 900),
+                },
+            )
+            .unwrap(),
+        ));
+        let messages = [message];
+        let call = ChatCall::new(&messages).options(GenerationOptions::NONE.with_max_tokens(67));
+        for (alias, implementation, expected) in [
+            ("anthropic", "anthropic", ((2576, 597), 1)),
+            ("claude-fixture", "anthropic", ((2576, 597), 1)),
+            ("unrelated-fixture", "openai", ((3886, 900), 0)),
+        ] {
+            let observation = Arc::new(std::sync::Mutex::new(Vec::new()));
+            registry.register_static_as(
+                alias,
+                Arc::new(ImageProbe {
+                    implementation,
+                    observation: observation.clone(),
+                }),
+            );
+            let request = ProviderBuildRequest::new(alias, "claude-opus-5-6");
+            let (provider, _) = backend.prepare_chat(request.clone(), &call).await.unwrap();
+            provider.chat(&call).await.unwrap();
+            let provider = backend.build_provider(request).await.unwrap();
+            let mut stream = provider.chat_stream(&call).await.unwrap();
+            assert!(stream.next().await.is_some());
+            assert_eq!(
+                *observation.lock().unwrap(),
+                [(expected.0, expected.1, Some(67)); 2],
+                "{alias} via {implementation}"
+            );
+        }
+    }
+
     struct ScriptedStream(std::sync::Mutex<Option<Result<ChatStream, LLMError>>>);
 
     #[async_trait]

@@ -1535,19 +1535,31 @@ pub(super) async fn transition_call_llm(
                 let mut response_started = false;
 
                 timing.start();
-                let mut stream = match provider
-                    .chat_stream(
-                        &ChatCall::new(messages_with_cache)
-                            .maybe_tools(call_tools)
-                            .options(options),
-                    )
-                    .await
-                {
-                    Ok(stream) => {
+                let call = ChatCall::new(messages_with_cache)
+                    .maybe_tools(call_tools)
+                    .options(options);
+                let opened = crate::session::compaction::unless_cancelled(
+                    &env.cancellation_token,
+                    provider.chat_stream(&call),
+                )
+                .await;
+                let mut stream = match opened {
+                    Err(sent) => {
+                        if sent {
+                            attempt
+                                .settle_error(&LLMError::Cancelled, false, None)
+                                .await
+                        } else {
+                            attempt.settle_cancelled_before_send().await
+                        }
+                        .map_err(|e| accounting_failure(&e))?;
+                        return Ok(Step::Break(CycleOutcome::Cancelled));
+                    }
+                    Ok(Ok(stream)) => {
                         timing.headers_received(&chat_span);
                         stream
                     }
-                    Err(error) => match super::llm_retry::handle_stream_failure(
+                    Ok(Err(error)) => match super::llm_retry::handle_stream_failure(
                         config,
                         session_id,
                         {
