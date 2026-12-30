@@ -993,7 +993,8 @@ Never build this crate with `--all-features`: the bindings refuse some combinati
 |---|---|---|---|---|
 | `model` | string | required | existing path, or `owner/repo` | A model directory or `.gguf` file, or a Hugging Face repository. An existing path always wins and is loaded without Hugging Face access |
 | `hf_file` | string | unset | non-empty | The GGUF file to take from a repository; unset selects the safetensors snapshot |
-| `hf_revision` | string | `main` | branch, tag or commit | Resolved once per engine load; set a commit for a fixed snapshot |
+| `revision` | string | `main` | branch, tag or commit | Recipe-compatible Hugging Face revision, resolved once per engine load. Pin a commit for reproducible loads |
+| `hf_revision` | string | unset | branch, tag or commit | Draft spelling of `revision`; do not set both |
 | `hf_cache_dir` | path | default hub cache | | The Hugging Face cache to use |
 | `offline` | bool | `false` | | Resolve a repository from the cache only; a cache miss is an error naming `offline` |
 | `device` | string | `auto` | `auto`, `cpu`, `cuda` | See above |
@@ -1020,7 +1021,7 @@ A prompt that reaches the context limit is refused by native and reported as `co
 
 Native reports `tool_calls` whenever it streamed a call, also when the output cap cut the reply. The provider therefore ends a reply as `length` when any call's arguments are not a complete JSON object; calls with complete arguments are still completed, the cut one is not.
 
-**Cancellation.** Dropping a reply stops the generation at the next native event; the drop never waits. Native sends no event while it processes the prompt, so a cancel during a long prefill takes effect at the first token, and the engine keeps computing the aborted prefill for a while afterwards. `VT_SERVER_SSE_PING_S=1` makes native send keep-alive events every second during prefill, so a program that drops the stream stops native within about a second. Through the QueryMT agent this does not help during prefill yet: the host waits for the first reply event before the agent can cancel.
+**Cancellation.** For long prompts, start the host with `VT_SERVER_SSE_PING_S=1`. The first native keep-alive before output opens the stream with response metadata so the agent can cancel before the first token. Without keep-alives the host can wait until the first token. This does not interrupt model loading or waiting for a free slot. Dropping the stream never joins the worker: it requests a stop at the next native callback. Native computation can continue after that callback returns and delay the next request.
 
 **Environment variables** (read by native; set them in the host's environment, the provider never does):
 
@@ -1041,7 +1042,7 @@ path = "/path/to/libqmt_vllm_cpp.so"
 
 [providers.config]
 model = "Qwen/Qwen3-0.6B"
-hf_revision = "c1899de289a04d12100db370d81485cdf75e47ca"
+revision = "c1899de289a04d12100db370d81485cdf75e47ca"
 device = "cpu"
 max_model_len = 8192
 max_num_seqs = 1

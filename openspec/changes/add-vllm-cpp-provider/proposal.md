@@ -10,10 +10,10 @@ A prototype provider was written in October. It is parked in two git stashes, wa
 
 - Add the package `qmt-vllm-cpp` in `crates/providers/vllm-cpp`: a native provider plugin named `vllm_cpp` for native plugin ABI 3, exported with `querymt::export_native_plugin!`, built as `cdylib` and `rlib`.
 - The provider supports text chat, streaming chat, tool calls, cancellation of both chat forms, token usage and a reported context window.
-- It depends on `vllm-cpp` by git revision `f9e264b925e467a00662ac2b27d3001e70d933b1` (draft #48, the top of the ABI 30 stack: version `0.0.3-pre`, native `c68008b`), with features `bundled` and `hf`. The pin is one line; it moves to the merged revision and then to crates.io, without code changes as long as the C API is unchanged.
+- Pin `vllm-cpp` to crates.io `=0.0.3-pre.2` with features `bundled` and `hf`. With operator-enabled keep-alives the first prefill ping opens the stream with non-content metadata so the agent can cancel before the first token.
 - Cargo features: `native` (default), `api`, and one feature per backend: `cuda`, `vulkan`, `metal`, `rocm`. CPU needs no feature.
 - Configuration keys in `[providers.config]` of a `vllm_cpp` provider (all additive, new provider):
-  - model: `model`, `hf_file`, `hf_revision`, `hf_cache_dir`, `offline`;
+  - model: `model`, `hf_file`, `revision` (or draft `hf_revision`), `hf_cache_dir`, `offline`;
   - load: `device`, `max_model_len` (required), `max_num_seqs`, `num_blocks`, `kv_cache_memory_bytes`, `prefix_caching`, `tool_parser`, `reasoning_parser`;
   - generation: `system` (a list of prompts, as the host sends it), `max_tokens`, `temperature`, `top_p`, `chat_template_kwargs` (passed to the chat template unchanged, for example to switch a model's reasoning off).
 - `max_model_len` is required, and the native KV block pool is sized from it and from `max_num_seqs` unless `num_blocks` or `kv_cache_memory_bytes` is set. At this pin the native default pool holds about 8,160 tokens and fails the load of a longer context. `gpu_memory_utilization` is not a key: native does not size anything from it.
@@ -60,10 +60,9 @@ None.
 - **TOML/JSON config (additive)**: the keys listed above, for the new provider `vllm_cpp` only. A direct caller gets an error for an unknown key; the QueryMT host removes unknown keys before the provider sees them, as it does for every provider.
 - **Public Rust API (additive)**: `qmt_vllm_cpp::create_factory` and the config type `VllmCppConfig`.
 - **Provider wire shapes**: none new. The provider emits the existing `StreamChunk` and `ChatOutput` shapes and the existing `ProviderErrorKind` values.
-- **Dependencies**: `vllm-cpp` (git, crate-local, `default-features = false`, features `bundled`, `hf`), which brings `vllm-cpp-sys` (CMake build of the bundled vllm.cpp sources, fetched as a git submodule) and `hf-hub` 0.5 (already in `Cargo.lock`). Not built for `wasm32-wasip1`: this is a native-only provider, like `qmt-llama-cpp`.
+- **Dependencies**: `vllm-cpp` (registry, crate-local, `default-features = false`, features `bundled`, `hf`), which brings `vllm-cpp-sys` (CMake build of the bundled vllm.cpp sources packaged in the crate) and `hf-hub` 0.5 (already in `Cargo.lock`). Not built for `wasm32-wasip1`: this is a native-only provider, like `qmt-llama-cpp`.
 - **Build requirements**: CMake and a C++ compiler. `cuda` needs the CUDA toolkit and `VLLM_CPP_CUDA_ARCHITECTURES`; `rocm` needs a vendor SDK and `VLLM_CPP_HIP_ARCHITECTURES`; `vulkan` needs the Vulkan SDK. `--all-features` cannot build the crate.
 - **Environment variables read by native code** (set by the operator, never by the provider): `VT_SERVER_MAX_NEW_TOKENS` (the output cap; `0` removes it and is the documented setting for agent use) and `VT_SERVER_SSE_PING_S` (keep-alive events that let a cancel take effect during prompt processing).
-- **Merge order**: the provider is not merged to `dev` before the bindings stack #30 to #48 is on the bindings' `main`; the pin then moves to the merged commit.
 - **Not affected**: ACP payloads, typeshare types, the Extism plugin contract, the native plugin ABI, the session DB, Python bindings, `querymt-mobile-ffi`, `querymt-gpui`.
 - **Not breaking**: nothing existing changes behaviour.
 - **Verification limits**: real-model tests download `Qwen/Qwen3-0.6B` (about 1.5 GB) and are ignored unless `QMT_RUN_LIVE_VLLM_CPP=1` is set. CUDA is checked by hand on an RTX 3090. Vulkan, Metal and ROCm are only forwarded as features; this change neither compiles nor runs them.

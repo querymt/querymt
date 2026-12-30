@@ -87,6 +87,7 @@ impl EngineKey {
         let model = if path.exists() {
             for (key, set) in [
                 ("hf_file", cfg.hf_file.is_some()),
+                ("revision", cfg.revision.is_some()),
                 ("hf_revision", cfg.hf_revision.is_some()),
                 ("hf_cache_dir", cfg.hf_cache_dir.is_some()),
             ] {
@@ -108,7 +109,7 @@ impl EngineKey {
             ModelKey::Hub {
                 repo: cfg.model.clone(),
                 file: cfg.hf_file.clone(),
-                revision: cfg.hf_revision.clone(),
+                revision: cfg.revision.as_ref().or(cfg.hf_revision.as_ref()).cloned(),
                 cache_dir: cfg.hf_cache_dir.clone(),
             }
         } else {

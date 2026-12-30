@@ -15,8 +15,8 @@ use std::sync::atomic::Ordering;
 use futures::StreamExt;
 use querymt::LLMProvider;
 use querymt::chat::{
-    ChatCall, ChatMessage, FinishReason, FunctionTool, GenerationOptions, StreamChunk, Tool,
-    ToolResultPart,
+    ChatCall, ChatMessage, ChatMessagePartDelta, FinishReason, FunctionTool, GenerationOptions,
+    StreamChunk, StructuredStreamEvent as Event, Tool, ToolResultPart, chunk_is_terminal,
 };
 use querymt::error::{LLMError, ProviderErrorKind};
 use querymt::plugin::LLMProviderFactory;
@@ -38,7 +38,7 @@ fn enabled(test: &str) -> bool {
 fn config(extra: &Value) -> String {
     let mut cfg = match std::env::var("QMT_VLLM_CPP_MODEL") {
         Ok(path) => json!({"model": path}),
-        Err(_) => json!({"model": MODEL, "hf_revision": REVISION}),
+        Err(_) => json!({"model": MODEL, "revision": REVISION}),
     };
     let device = std::env::var("QMT_VLLM_CPP_DEVICE").unwrap_or_else(|_| "cpu".to_owned());
     let object = cfg.as_object_mut().unwrap();
@@ -96,6 +96,7 @@ async fn collect(
 fn finish(chunks: &[StreamChunk]) -> Option<FinishReason> {
     chunks.iter().find_map(|chunk| match chunk {
         StreamChunk::Done { finish_reason } => Some(*finish_reason),
+        StreamChunk::Structured(Event::ResponseTerminal { finish_reason, .. }) => *finish_reason,
         _ => None,
     })
 }
@@ -104,7 +105,11 @@ fn text(chunks: &[StreamChunk]) -> String {
     chunks
         .iter()
         .filter_map(|chunk| match chunk {
-            StreamChunk::Text(text) => Some(text.as_str()),
+            StreamChunk::Text(text)
+            | StreamChunk::Structured(Event::MessagePartDelta {
+                delta: ChatMessagePartDelta::Text { delta: text },
+                ..
+            }) => Some(text.as_str()),
             _ => None,
         })
         .collect()
@@ -165,20 +170,26 @@ async fn real_model_streams_one_usage_and_one_done() {
     let (chunks, err) = collect(provider.as_ref(), &with_max_tokens(&messages, 64)).await;
     assert!(err.is_none(), "{err:?}");
     assert!(!text(&chunks).is_empty());
+    assert_eq!(chunks.iter().filter(|c| chunk_is_terminal(c)).count(), 1);
     let usages = chunks
         .iter()
-        .filter(|c| matches!(c, StreamChunk::Usage(_)))
+        .filter(|c| {
+            matches!(
+                c,
+                StreamChunk::Usage(_)
+                    | StreamChunk::Structured(Event::ResponseTerminal { usage: Some(_), .. })
+            )
+        })
         .count();
-    let dones = chunks
-        .iter()
-        .filter(|c| matches!(c, StreamChunk::Done { .. }))
-        .count();
-    assert_eq!((usages, dones), (1, 1));
-    assert!(matches!(chunks.last(), Some(StreamChunk::Done { .. })));
-    let usage_at = chunks
-        .iter()
-        .position(|c| matches!(c, StreamChunk::Usage(_)));
-    assert_eq!(usage_at, Some(chunks.len() - 2));
+    assert_eq!(usages, 1);
+    assert!(matches!(
+        chunks.as_slice(),
+        [.., StreamChunk::Usage(_), StreamChunk::Done { .. }]
+            | [
+                ..,
+                StreamChunk::Structured(Event::ResponseTerminal { usage: Some(_), .. })
+            ]
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -47,7 +47,11 @@ The provider SHALL require `model` (string) in `[providers.config]`: a path to a
 - **THEN** opening fails with an error naming `model`, and no network request is made
 
 ### Requirement: Hugging Face options
-For a repository `model`, the provider SHALL accept `hf_file` (string, optional: the GGUF file to take; unset selects the safetensors snapshot), `hf_revision` (string, default `main`: a branch, tag or commit) and `hf_cache_dir` (path, optional: the hub cache; unset uses the default hub cache). Any of these keys together with a `model` that is an existing path SHALL be rejected with an error naming the key.
+For a repository `model`, the provider SHALL accept `hf_file` (string, optional: the GGUF file to take; unset selects the safetensors snapshot), `revision` (string, default `main`: a branch, tag or commit) and `hf_cache_dir` (path, optional: the hub cache; unset uses the default hub cache). The draft spelling `hf_revision` SHALL also be accepted, but not together with `revision`. Any of these keys together with a `model` that is an existing path SHALL be rejected with an error naming the key.
+
+#### Scenario: Recipe and draft revisions survive host pruning
+- **WHEN** a recipe sets `revision` or an existing draft configuration sets `hf_revision`
+- **THEN** the host preserves either setting, the same revision selects the same engine, different revisions select different engines, and setting both keys fails
 
 #### Scenario: Hub options with a local path are rejected
 - **WHEN** `model` is the path of an existing directory and `hf_revision = "main"` is set
@@ -137,7 +141,7 @@ Providers opened from one factory with the same engine identity SHALL share one 
 - **AND** this is verified by a live test that counts the loads of the factory
 
 ### Requirement: Engine identity
-The engine identity SHALL consist of the model reference, `device`, and the load options `max_model_len`, `max_num_seqs`, `num_blocks`, `kv_cache_memory_bytes`, `prefix_caching`, `tool_parser` and `reasoning_parser`. The model reference SHALL be the canonical path of a local `model`, and for a repository the `model`, `hf_file`, `hf_revision` and `hf_cache_dir` values as written. No other key SHALL be part of the identity.
+The engine identity SHALL consist of the model reference, `device`, and the load options `max_model_len`, `max_num_seqs`, `num_blocks`, `kv_cache_memory_bytes`, `prefix_caching`, `tool_parser` and `reasoning_parser`. The model reference SHALL be the canonical path of a local `model`, and for a repository the `model`, `hf_file`, effective `revision` and `hf_cache_dir` values as written. No other key SHALL be part of the identity.
 
 #### Scenario: Sampling defaults do not reload the model
 - **WHEN** two providers are opened with the same `model` and load options but different `offline`, `system`, `max_tokens`, `temperature`, `top_p` and `chat_template_kwargs`

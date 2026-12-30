@@ -83,15 +83,19 @@ A streaming chat SHALL deliver the reply's text as text deltas and the reasoning
 - **THEN** the stream delivers a thinking delta `think` and then a text delta `hi`
 
 ### Requirement: Native framing events are not output
-The native engine ends a stream with an event that is empty and marked finished, and can send keep-alive events with the text `:`. The final event SHALL end the reply and SHALL NOT be decoded as output. A keep-alive event SHALL produce no output and no error.
+The empty finished event SHALL end the reply without producing content. A native `:` keep-alive SHALL NOT produce model output or an error. Only the first keep-alive before output SHALL open the stream with in-progress response metadata. In that case the provider SHALL use structured deltas, completed items and a response terminal carrying usage if present, without synthetic text, tool fragments or usage.
 
 #### Scenario: Terminal empty event ends the reply
 - **WHEN** the native engine sends a content delta `hi`, an event with finish reason `stop`, and then an empty event marked finished
 - **THEN** the stream delivers the text delta `hi` and one done event with finish reason `stop`, and no error
 
 #### Scenario: Keep-alive frame is ignored
-- **WHEN** the native engine sends two events with the text `:` before a content delta `hi` and a normal end
+- **WHEN** the native engine sends two events with the text `:` after a content delta `hi` and before a normal end
 - **THEN** the stream delivers the text delta `hi` and the done event, and nothing for the two keep-alive events
+
+#### Scenario: Prefill opens once without committing output
+- **WHEN** two keep-alives arrive before any output
+- **THEN** one metadata event lets the host return a cancellable stream before the first token; the final reply retains the real reasoning, text, completed calls, usage and finish reason
 
 ### Requirement: Usage and finish reason come from separate native events
 Usage that arrives in an event of its own, without choices and after the event that carries the finish reason, SHALL be reported as the reply's usage. A stream that ends without a finish reason SHALL end the reply with a response-format error and without a done event.
@@ -105,7 +109,7 @@ Usage that arrives in an event of its own, without choices and after the event t
 - **THEN** the reply ends with a response-format error and no done event
 
 ### Requirement: A reply ends with one usage event and one done event
-A reply that ends normally SHALL deliver exactly one usage event, when the native engine reported usage, and then exactly one done event with the finish reason. Nothing SHALL follow the done event. When the native engine did not report usage, the reply SHALL still complete, without a usage event.
+A reply that ends normally SHALL deliver exactly one usage event, when the native engine reported usage, and then exactly one done event with the finish reason. In structured mode, one response terminal SHALL carry both the usage (if available) and finish reason instead of separate usage and done chunks. Nothing SHALL follow the terminal. When the native engine did not report usage, the reply SHALL still complete, without a usage event.
 
 #### Scenario: Usage precedes the single done
 - **WHEN** the native engine ends a reply with finish reason `stop` and usage of 12 prompt tokens and 3 completion tokens

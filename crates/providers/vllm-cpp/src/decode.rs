@@ -7,7 +7,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use querymt::chat::{FinishReason, StreamChunk};
+use querymt::chat::{
+    ChatMessagePartDelta, ChatOutputStatus, ChatStreamAccumulator, ChatStreamFinish, FinishReason,
+    ReasoningPartKind, StreamChunk, StructuredStreamEvent as Event,
+};
 use querymt::error::LLMError;
 use querymt::{FunctionCall, ToolCall, Usage};
 use serde_json::Value;
@@ -22,6 +25,98 @@ struct CallState {
     started: bool,
 }
 
+/// The host waits for a first item before handing the stream to the caller.
+/// ResponseMetadata releases that wait without committing output, but also
+/// selects structured accumulation: flat deltas alone would then be ignored.
+#[derive(Debug, Default)]
+struct PrefillStream {
+    reply: ChatStreamAccumulator,
+    last_reasoning: Option<bool>,
+    index: usize,
+}
+
+impl PrefillStream {
+    fn project(&mut self, chunks: Vec<StreamChunk>) -> Result<Vec<StreamChunk>, LLMError> {
+        let mut out = Vec::new();
+        for chunk in chunks {
+            self.reply
+                .push(&chunk)
+                .map_err(|e| format_error(e.to_string(), ""))?;
+            match chunk {
+                StreamChunk::Text(_) | StreamChunk::Thinking(_) => {
+                    let reasoning = matches!(chunk, StreamChunk::Thinking(_));
+                    if self.last_reasoning != Some(reasoning) {
+                        if self.last_reasoning.replace(reasoning).is_some() {
+                            self.index += 1;
+                        }
+                        // Use the same item shape as the flat accumulator, before
+                        // the first real delta. No empty item is emitted on a ping.
+                        let mut start = ChatStreamAccumulator::new();
+                        let empty = if reasoning {
+                            StreamChunk::Thinking(String::new())
+                        } else {
+                            StreamChunk::Text(String::new())
+                        };
+                        start
+                            .push(&empty)
+                            .map_err(|e| format_error(e.to_string(), ""))?;
+                        for item in start.output().items {
+                            out.push(StreamChunk::Structured(Event::ItemStarted {
+                                output_index: self.index,
+                                item,
+                            }));
+                        }
+                    }
+                    let event = match chunk {
+                        StreamChunk::Text(delta) => Event::MessagePartDelta {
+                            output_index: self.index,
+                            content_index: 0,
+                            delta: ChatMessagePartDelta::Text { delta },
+                        },
+                        StreamChunk::Thinking(delta) => Event::ReasoningPartDelta {
+                            output_index: self.index,
+                            part: ReasoningPartKind::Content,
+                            part_index: 0,
+                            delta,
+                        },
+                        _ => unreachable!(),
+                    };
+                    out.push(StreamChunk::Structured(event));
+                }
+                StreamChunk::Done { finish_reason } => {
+                    let (status, output) = match std::mem::take(&mut self.reply).finish() {
+                        ChatStreamFinish::Completed(output) => {
+                            (ChatOutputStatus::Completed, output)
+                        }
+                        ChatStreamFinish::Incomplete { output, .. } => {
+                            (ChatOutputStatus::Incomplete, output)
+                        }
+                        ChatStreamFinish::Failed { error, .. } => {
+                            return Err(format_error(error.to_string(), ""));
+                        }
+                    };
+                    for (output_index, item) in output.items.into_iter().enumerate() {
+                        out.push(StreamChunk::Structured(Event::ItemCompleted {
+                            output_index,
+                            item,
+                        }));
+                    }
+                    out.push(StreamChunk::Structured(Event::ResponseTerminal {
+                        status,
+                        usage: output.usage,
+                        finish_reason: Some(finish_reason),
+                        detail: None,
+                    }));
+                }
+                StreamChunk::Usage(_) => {} // Carried once, on ResponseTerminal.
+                // Preserve incremental tool events. Only complete calls become items.
+                other => out.push(other),
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Decoder of one reply.
 #[derive(Debug)]
 pub(crate) struct Decoder {
@@ -30,6 +125,8 @@ pub(crate) struct Decoder {
     finish: Option<String>,
     usage: Option<Usage>,
     closed: bool,
+    started: bool,
+    prefill: Option<Box<PrefillStream>>,
 }
 
 impl Decoder {
@@ -41,6 +138,8 @@ impl Decoder {
             finish: None,
             usage: None,
             closed: false,
+            started: false,
+            prefill: None,
         }
     }
 
@@ -59,8 +158,24 @@ impl Decoder {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        if !delta.is_empty() && !delta.starts_with(':') {
+        if delta.starts_with(':') {
+            if !self.started && !finished {
+                self.started = true;
+                self.prefill = Some(Box::default());
+                out.push(StreamChunk::Structured(Event::ResponseMetadata {
+                    response_id: None,
+                    status: Some(ChatOutputStatus::InProgress),
+                    usage: None,
+                    finish_reason: None,
+                    provenance: None,
+                }));
+            }
+        } else if !delta.is_empty() {
             self.decode_chunk(delta, &mut out)?;
+            self.started |= !out.is_empty();
+            if let Some(stream) = &mut self.prefill {
+                out = stream.project(out)?;
+            }
         }
         if finished {
             out.extend(self.close()?);
@@ -286,7 +401,10 @@ impl Decoder {
             native
         };
         out.push(StreamChunk::Done { finish_reason });
-        Ok(out)
+        match &mut self.prefill {
+            Some(stream) => stream.project(out),
+            None => Ok(out),
+        }
     }
 }
 
@@ -431,13 +549,78 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn prefill_opens_once_without_committing_output() {
+        let mut decoder = decoder(&["lookup"]);
+        let first = decoder.push(":", false).unwrap();
+        assert!(matches!(
+            first.as_slice(),
+            [StreamChunk::Structured(Event::ResponseMetadata {
+                usage: None,
+                finish_reason: None,
+                ..
+            })]
+        ));
+        assert!(decoder.push(":", false).unwrap().is_empty());
+        let mut reply = ChatStreamAccumulator::new();
+        reply.push(&first[0]).unwrap();
+        assert!(reply.output().items.is_empty());
+        for event in [
+            native::reasoning("why"),
+            native::content("hi"),
+            native::content("!"),
+            native::call_start(0, "c1", "lookup", "{}"),
+            native::finish("tool_calls"),
+            native::usage(12, 3),
+        ] {
+            for chunk in decoder.push(&event, false).unwrap() {
+                reply.push(&chunk).unwrap();
+            }
+        }
+        for chunk in decoder.close().unwrap() {
+            reply.push(&chunk).unwrap();
+        }
+        let ChatStreamFinish::Completed(output) = reply.finish() else {
+            panic!("expected a completed reply")
+        };
+        assert_eq!(output.items.len(), 3);
+        assert_eq!(output.text().as_deref(), Some("hi!"));
+        assert_eq!(output.function_calls().count(), 1);
+        assert_eq!(output.finish_reason, Some(FinishReason::ToolCalls));
+        assert_eq!(output.usage.unwrap().input_tokens, 12);
+    }
+
+    #[test]
+    fn interrupted_tool_after_prefill_does_not_create_a_message_or_call() {
+        let mut decoder = decoder(&["lookup"]);
+        let mut reply = ChatStreamAccumulator::new();
+        for event in [
+            ":".to_owned(),
+            native::call_start(0, "c1", "lookup", "{\"x\":"),
+            native::finish("tool_calls"),
+        ] {
+            for chunk in decoder.push(&event, false).unwrap() {
+                reply.push(&chunk).unwrap();
+            }
+        }
+        for chunk in decoder.close().unwrap() {
+            reply.push(&chunk).unwrap();
+        }
+        let ChatStreamFinish::Incomplete { output, .. } = reply.finish() else {
+            panic!("expected a truncated reply")
+        };
+        assert!(output.items.is_empty());
+        assert!(output.usage.is_none());
+        assert_eq!(output.finish_reason, Some(FinishReason::Length));
+    }
+
+    #[test]
     fn keep_alive_frame_is_ignored() {
         let (out, err) = run(
             &mut decoder(&[]),
             &[
-                Some(":".to_owned()),
-                Some(":".to_owned()),
                 Some(native::content("hi")),
+                Some(":".to_owned()),
+                Some(":".to_owned()),
                 Some(native::finish("stop")),
                 Some(native::usage(4, 1)),
                 None,

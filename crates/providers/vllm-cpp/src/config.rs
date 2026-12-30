@@ -79,6 +79,10 @@ pub struct VllmCppConfig {
     /// Branch, tag or commit of a repository (default `main`). A branch is resolved
     /// once per engine load; set a commit for a fixed snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// Legacy name for `revision`. Keep it in the schema so host pruning cannot
+    /// silently turn a pinned draft configuration into a request for `main`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hf_revision: Option<String>,
     /// The Hugging Face hub cache. Unset uses the default hub cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,10 +224,14 @@ impl VllmCppConfig {
                 ))
             })?;
         }
+        if self.revision.is_some() && self.hf_revision.is_some() {
+            return Err(invalid("set only one of `revision` and `hf_revision`"));
+        }
         for (key, value) in [
             ("tool_parser", &self.tool_parser),
             ("reasoning_parser", &self.reasoning_parser),
             ("hf_file", &self.hf_file),
+            ("revision", &self.revision),
             ("hf_revision", &self.hf_revision),
         ] {
             if value.as_deref().is_some_and(|v| v.trim().is_empty()) {

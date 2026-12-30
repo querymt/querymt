@@ -235,6 +235,7 @@ jobs:
   test-vllm-cpp:
     name: Test qmt-vllm-cpp
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: detect-changes
 
     if: >
@@ -268,9 +269,11 @@ jobs:
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
+        timeout-minutes: 5
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+        timeout-minutes: 5
 
       - name: Create coverage directory
         run: mkdir -p ./coverage
@@ -280,7 +283,7 @@ jobs:
       - name: Run tests with coverage
         run: |
           cargo llvm-cov nextest \
-            --package qmt-vllm-cpp \
+            --locked --package qmt-vllm-cpp \
             --lib --tests \
             --features native \
             --codecov --output-path ./coverage/codecov-vllm-cpp.json

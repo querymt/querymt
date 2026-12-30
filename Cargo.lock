@@ -21715,8 +21715,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vllm-cpp"
-version = "0.0.3-pre"
-source = "git+https://github.com/querymt/vllm-cpp-rs?rev=f9e264b925e467a00662ac2b27d3001e70d933b1#f9e264b925e467a00662ac2b27d3001e70d933b1"
+version = "0.0.3-pre.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "074c32103ccaa549424607b6132dfd4580e0cef3db81b01a97b3383d48383901"
 dependencies = [
  "hf-hub 0.5.0",
  "serde_json",
@@ -21725,8 +21726,9 @@ dependencies = [
 
 [[package]]
 name = "vllm-cpp-sys"
-version = "0.0.3-pre"
-source = "git+https://github.com/querymt/vllm-cpp-rs?rev=f9e264b925e467a00662ac2b27d3001e70d933b1#f9e264b925e467a00662ac2b27d3001e70d933b1"
+version = "0.0.3-pre.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c13eec43a568cc09516da53c4be061e67a54477e62ba9e63c0c2bf90078fd965"
 dependencies = [
  "cmake",
 ]

@@ -96,7 +96,9 @@ model = "/path/to/model"
 # name = "vllm_cpp"
 # path = "/path/to/libqmt_vllm_cpp.so"
 # [providers.config]
-# model = "Qwen/Qwen3-0.6B"     # an `owner/repo`, a model directory or a .gguf file
+# model = "/path/to/Qwen3-0.6B" # local safetensors directory, or a .gguf file
+# device = "cpu"
+# offline = true
 # max_model_len = 8192          # required: the context limit; the KV pool is sized from it
 # tool_parser = "kolibri1"      # Hermes-format models (Qwen3): see the docs
 # chat_template_kwargs = { enable_thinking = false }

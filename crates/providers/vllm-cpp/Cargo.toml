@@ -36,10 +36,8 @@ serde_json.workspace = true
 # Names the offending key in a configuration error.
 serde_path_to_error = "0.1"
 tokio = { version = "1", features = ["sync"] }
-# The draft head of the ABI 30 stack (querymt/vllm-cpp-rs #48, 0.0.3-pre, native
-# c68008b). Moves to the merged commit, then to crates.io, as a one-line change.
-# The default feature set written out, so a later default change does not alter the build.
-vllm-cpp = { git = "https://github.com/querymt/vllm-cpp-rs", rev = "f9e264b925e467a00662ac2b27d3001e70d933b1", default-features = false, features = ["bundled", "hf"] }
+# Bundled ABI 30. GPU backends are enabled only by the features above.
+vllm-cpp = { version = "=0.0.3-pre.2", default-features = false, features = ["bundled", "hf"] }
 
 [dev-dependencies]
 # `native`: the host loader for tests/native_plugin.rs and `provider_config` for the host-JSON test.

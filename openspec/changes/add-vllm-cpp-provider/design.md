@@ -90,7 +90,7 @@ Chat stream (`src/capi/vllm_c.cpp` `vllm_chat_stream`, `StripSseFraming`; `src/v
 - No blocking of the plugin runtime's workers in any request path.
 - Structure and conventions of `qmt-llama-cpp` and `qmt-mrs`, so the next person knows where things are.
 - Model-free tests for all provider logic; real-model checks small enough to run on a laptop CPU.
-- A bindings pin that can move to the merged stack and to crates.io by editing one line.
+- A crate-local, exact crates.io pin for the ABI 30 bindings.
 
 **Non-Goals**
 
@@ -121,26 +121,20 @@ The audit proposed a minimal port (copy 10 files, fix the drift). The owner aske
 
 Nothing in `crates/querymt` changes. The provider is not built for `wasm32-wasip1`, Python or mobile-ffi.
 
-### D3. Bindings pin: git revision of the stack top, later crates.io
+### D3. Exact crates.io dependency
 
 ```toml
-vllm-cpp = { git = "https://github.com/querymt/vllm-cpp-rs", rev = "f9e264b925e467a00662ac2b27d3001e70d933b1", default-features = false, features = ["bundled", "hf"] }
+vllm-cpp = { version = "=0.0.3-pre.2", default-features = false, features = ["bundled", "hf"] }
 ```
 
-`f9e264b` is the head of draft #48, the top of the stack #30 to #48. It is version `0.0.3-pre` and pins native `c68008b`. On 2026-12-20 `git ls-remote` listed it as `refs/pull/48/head` and `refs/heads/chore/repin-upstream-0.0.3-pre`; the bindings' `main` was at `ad83fd7`.
+The registry packages include the ABI 30 sources. The lockfile pins checksums for both crates. No Git checkout or optional Triton assets are needed.
 
 The dependency is crate-local, like `llama-cpp-2` in `qmt-llama-cpp`, and not optional: the crate has no build without it. No workspace dependency is added or changed, so the wasm providers build for `wasm32-wasip1` exactly as before. Reasons:
 
-- A `rev`, not a `branch`: the branch is the head of an unmerged draft stack and can be rebased or deleted. A branch pin would move under the lockfile; a rev pin fails loudly instead.
-- crates.io has only 0.0.1 (ABI 17 era). The tag `v0.0.2` is ABI 17 and can overflow on an overlong prompt, which rules it out for agent histories.
+- The exact prerelease avoids moving to an untested native implementation. Earlier ABI 17 releases are unsuitable for overlong agent histories.
 - `default-features = false` with `bundled` and `hf` is the bindings' default set written out, so a later default change does not silently alter the build. `serde` is not enabled: the provider serializes its own JSON and calls `chat_stream_json`.
 
-The pin moves twice, each a one-line change plus `Cargo.lock`:
-
-1. to the commit on the bindings' `main` once the stack is merged (the draft rev can become unreachable when its branch is deleted; see Risks);
-2. to `vllm-cpp = "0.0.3"` from crates.io when it is published.
-
-To keep those moves free of code changes, the provider uses only: `ModelParams` with its setters and getters, `Engine::load_with_params`, `Engine::chat_stream_json`, `StreamEvent`, `StreamControl`, `StreamOutcome`, `Device`, `Toggle`, `HuggingFaceModel`, `Error`, `HuggingFaceError`, `abi_version`, `expected_abi_version` and `version`. It does not depend on `vllm-cpp-sys` directly and does not match native error codes. Everything it assumes about native text (D12, D15, D22) is asserted by a live test, so a re-pin that changes it fails a named test instead of changing behaviour silently.
+To simplify future upgrades, the provider uses only: `ModelParams` with its setters and getters, `Engine::load_with_params`, `Engine::chat_stream_json`, `StreamEvent`, `StreamControl`, `StreamOutcome`, `Device`, `Toggle`, `HuggingFaceModel`, `Error`, `HuggingFaceError`, `abi_version`, `expected_abi_version` and `version`. It does not depend on `vllm-cpp-sys` directly and does not match native error codes. Everything it assumes about native text (D12, D15, D22) is asserted by a live test, so a re-pin that changes it fails a named test instead of changing behaviour silently.
 
 ### D4. Cargo features, one per backend
 
@@ -167,7 +161,7 @@ Keys and rules are in spec `vllm-cpp-model-loading`. Choices behind them:
 
 - `model` is a local path when it exists, otherwise a Hugging Face repository. An existing path always wins, so a local directory is never shadowed by a repository of the same name.
 - Resolution uses the bindings' `HuggingFaceModel`, not `querymt-provider-common` (`download_hf_file_sync`, `parse_model_ref`). vllm.cpp's main format is a safetensors snapshot directory, which the provider-common helpers (single GGUF files) cannot resolve. `hf-hub` 0.5 is already in `Cargo.lock`. `querymt-provider-common` is not a dependency of this crate.
-- `hf_revision` takes a branch, tag or commit and defaults to `main`; `offline` defaults to `false`. The prototype demanded a 40-character commit and defaulted to offline. That is stricter than every other local provider and makes the first run fail by default. A user who wants a reproducible or air-gapped setup sets `hf_revision` to a commit and `offline = true`.
+- `revision` (draft alias `hf_revision`, mutually exclusive) takes a branch, tag or commit and defaults to `main`; `offline` defaults to `false`. The prototype demanded a 40-character commit and defaulted to offline. That is stricter than every other local provider and makes the first run fail by default. A user who wants a reproducible or air-gapped setup sets `revision` to a commit and `offline = true`.
 - Download progress is off (`.progress(false)`): there is no terminal in a plugin.
 - A repository is resolved only when no engine for the same reference is loaded (D6). An online resolve costs a Hub call every time, and `from_config` runs once per turn.
 - Resolution and load run inside `from_config`, on the blocking pool (see Context).
@@ -180,7 +174,7 @@ Keys and rules are in spec `vllm-cpp-model-loading`. Choices behind them:
 
 `EngineKey` is built from the configuration alone, without the network:
 
-- the model reference: the canonical path when `model` is an existing local path (a local system call), otherwise the repository name as written together with `hf_file`, `hf_revision` and `hf_cache_dir`;
+- the model reference: the canonical path when `model` is an existing local path (a local system call), otherwise the repository name as written together with `hf_file`, the effective `revision` and `hf_cache_dir`;
 - `device`;
 - the load options `max_model_len`, `max_num_seqs`, `num_blocks`, `kv_cache_memory_bytes`, `prefix_caching`, `tool_parser` and `reasoning_parser`.
 
@@ -188,7 +182,7 @@ Keys and rules are in spec `vllm-cpp-model-loading`. Choices behind them:
 
 `from_config` validates, builds the key and looks it up. On a hit it returns a provider on the cached engine and touches neither the Hub nor the disk beyond the path check. On a miss it resolves, loads and replaces the slot. The cache lock is held across resolve and load, so a second open of the same model waits and then finds the engine; this happens on blocking-pool threads.
 
-A branch name such as `main` is therefore resolved once per engine load. A loaded engine keeps serving its snapshot when the branch moves, until the engine is replaced or the process restarts. A user who needs a fixed snapshot sets `hf_revision` to a commit.
+A branch name such as `main` is therefore resolved once per engine load. A loaded engine keeps serving its snapshot when the branch moves, until the engine is replaced or the process restarts. A user who needs a fixed snapshot sets `revision` to a commit.
 
 `SharedEngine { driver, slots: Arc<tokio::sync::Semaphore>, max_model_len: u32, tracker: Arc<GenerationTracker> }` is held in an `Arc` by the cache, by each provider on that engine, and by each running generation thread. Nothing else holds it. In particular a chat future and a reply stream do not, so the engine is never freed on a runtime worker by a request: its last owner is a provider (destroyed on the blocking pool), the factory or a generation thread.
 
@@ -259,9 +253,9 @@ The receiver is the only thing a chat future or stream owns. Dropping it closes 
 Limits, stated in the docs:
 
 - By default native delivers no event while it processes the prompt. A cancel during a long prefill takes effect at the first token.
-- With `VT_SERVER_SSE_PING_S=1` in the host's environment, native calls the callback every second during prefill too, and a cancel then takes effect within about a second. This needs no native patch. The provider never writes the environment; the operator sets the variable, and the docs name it.
+- With `VT_SERVER_SSE_PING_S=1` set by the operator, native calls the callback during prefill too. The provider never writes the environment. This cannot interrupt loading or the wait for a generation slot.
 - A cancelled generation keeps its slot until native returns from it.
-- G3 (item 10) found a host limit: the QueryMT host's `chat_stream` (`crates/querymt/src/plugin/host/native.rs` `begin_stream`) waits for the first stream item before it hands the stream to the agent, and the agent awaits that call outside its cancellation. The keep-alive frames produce no item (D22), so during prefill nothing drops the stream, and a cancel from an agent client takes effect at the first token even with `VT_SERVER_SSE_PING_S` set. The variable still bounds a cancel for direct callers of the provider and once a stream has started. Native also keeps computing an aborted prefill: the next request waits for it (about 9 s in G3). Changing either is outside this change; the report proposes the options.
+- `begin_stream` in the native host waits for an item before the agent can cancel. On the first pre-output ping, open with `ResponseMetadata` (in progress, no usage or content). This advances first-chunk timing but not first-token timing. An empty text delta would create a spurious message on tool-only replies; zero usage would misstate cancelled attempts. Metadata selects structured accumulation, so project subsequent deltas and completed items and finish with one `ResponseTerminal` carrying real usage. No ping before output means the original flat stream, including its start errors. The next callback observes the drop; native prefill can continue computing after `Stop` and delay the next request.
 
 ### D11. Backpressure: buffer, do not block the native callback
 
@@ -470,7 +464,7 @@ The callback does not receive "one JSON chunk per event". The decoder handles fo
 | Event | Handling |
 | --- | --- |
 | `finished = true` with empty text | The terminal event. The decoder closes the reply: usage if seen, completed calls, `Done`. It is not parsed |
-| Text `":"` | A keep-alive frame (`VT_SERVER_SSE_PING_S`). No output. The stop checks of D10 have already run for it |
+| Text `":"` | A keep-alive frame (`VT_SERVER_SSE_PING_S`). Open once with metadata if still waiting for the first item (D10); never model output. The stop checks of D10 have already run for it |
 | A JSON chunk with a `choices` entry | Deltas for text, `reasoning` and tool calls; a `finish_reason` is recorded and held |
 | A JSON chunk with empty `choices` and `usage` | Usage is recorded. It arrives after the finish chunk |
 
@@ -528,7 +522,7 @@ If G3 shows that a native fact in this design is wrong, the implementer proposes
 
 ## Risks / Trade-offs
 
-- **The pinned rev is on an unmerged draft branch.** → If the branch is deleted or squashed the rev can become unfetchable, and builds from a clean cache fail. Mitigation: G0 checks it; the pin moves to the merged commit as soon as there is one; the provider is not merged to `dev` before then (Open Question 3).
+- **Prerelease dependencies** may change native semantics. Use exact registry versions and repeat the plugin and model gates on upgrade (D3).
 - **Native facts come from source, not from a run.** → G3 records each one before the implementation relies on it, and the live tests keep asserting them across re-pins.
 - **The 4,096 output cap makes the agent's escalation futile.** A `length` reply is discarded and retried at the ceiling, native caps the retry at 4,096 again, and the same tokens are generated twice, which is slow on a local model. → A warning at load when the cap is on, and `VT_SERVER_MAX_NEW_TOKENS=0` documented for agent use (D13). Listed under "Known upstream issues".
 - **A cancel during prefill waits for the first token** unless `VT_SERVER_SSE_PING_S` is set. → Documented with the variable (D10). A slot is held meanwhile; with `max_num_seqs = 1` the next request waits that long. Only a native chat cancel handle removes this for everyone.
@@ -543,7 +537,7 @@ If G3 shows that a native fact in this design is wrong, the implementer proposes
 - **CI cost is unknown.** A cold native build on a 4-vCPU runner, on every push that touches the shared paths, with a cache in a 10 GB quota. → G1 measures a cold build at four jobs, and D19 gives the rule that decides the push lane.
 - **A malformed tool call that was not cut is reported as `length`.** → The agent answers it with an error result and guidance, which is also right for that case. Accepted for a rule with one test (D15).
 - **Two engines can be loaded while one is being replaced.** → Warning in the log; documented. A user who switches models on a small GPU closes the old sessions first.
-- **A moving branch is resolved once per load.** → Documented; `hf_revision` takes a commit (D6).
+- **A moving branch is resolved once per load.** → Documented; `revision` takes a commit (D6).
 - **`auto` can fall back to the CPU without notice.** → The load line names the compiled backends; the docs say that `auto` proves nothing about dispatch; `cuda` is the strict choice.
 - **Two native plugins in one process.** `llama_cpp` and `vllm_cpp` both link large C++ runtimes. → G2 loads both and stops on a conflict.
 - **A generation thread that never returns** (a native hang) keeps its slot and its engine forever. → Shutdown is bounded at 10 seconds (D17). There is no watchdog in this change.
@@ -599,7 +593,7 @@ Collected for the owner (decision 0147). Nothing here is filed or patched; the p
 | # | Native behaviour | Effect on the provider | Our workaround or limit |
 | --- | --- | --- | --- |
 | 1 | `finish_reason` is `tool_calls` whenever a tool call was streamed, also when the output cap or the context limit ended the generation | The true finish reason of a cut tool reply is lost, and the last call's arguments may be cut | D15: a reply whose call arguments are not all complete JSON objects ends as `length`; complete calls are kept. A malformed call that was not cut also ends as `length` |
-| 2 | A chat cannot be cancelled while native processes the prompt; the only stop is the stream callback, which gets no event before the first token | A cancel during a long prefill takes effect at the first token, and the slot stays held meanwhile | D10: `VT_SERVER_SSE_PING_S` (operator-set) makes native send keep-alive events during prefill, so a cancel stops within about that interval; documented. G3: this holds for direct callers, not for a QueryMT host during prefill (D10) |
+| 2 | A chat cannot be cancelled while native processes the prompt; the only stop is the stream callback, which gets no event before the first token | A cancel during a long prefill takes effect at the first token, and the slot stays held meanwhile | D10: `VT_SERVER_SSE_PING_S` (operator-set) makes native send keep-alive events during prefill, so the provider can open the stream and observe its drop on the next callback; this does not guarantee compute cancellation (D10) |
 | 3 | The new-token cap is process-wide (`VT_SERVER_MAX_NEW_TOKENS`, default 4096) and lowers `max_tokens` silently | The agent's `length` retry at its ceiling is capped again, so the same tokens are generated twice | D13: a warning at engine load when the cap is on; `VT_SERVER_MAX_NEW_TOKENS=0` documented for agent use; `max_tokens` sent unchanged |
 | 4 | No query for the effective `max_model_len` or the pool size of a loaded engine; an unset `max_model_len` is fitted down to the 256-block pool and reported only on stderr | The provider cannot read the window it got | D12: `max_model_len` is required, the pool is derived from it, and the configured value is reported as the context window |
 | 5 | `tool_parser` and `reasoning_parser` names are checked at the first chat, not at load | A wrong name loads fine and then fails every chat | D16: the chat error carries native's text and is classified as an invalid request; documented |
@@ -621,4 +615,4 @@ Only what needs the owner. Every technical question of the first version is deci
 
 1. **Upstream reports in `localai-org/vllm.cpp`.** Answered by the owner (decision 0147, amended 2026-12-20): nothing is filed upstream by this work, and the owner alone decides whether anything ever is. The provider uses native as it is. The native behaviours that shape the provider are collected for the owner in "Known upstream issues" below.
 2. **The two prototype stashes** (`00020b0f4`, `252fe5147`), unmerged and not in the repository. May both be dropped once the new provider has passed G3? Until then they stay as the reference.
-3. **Merge order.** The provider cannot be merged to QueryMT `dev` before the bindings stack #30 to #48 is merged to the bindings' `main`: `dev` must not depend on a revision that only a draft branch keeps alive. The stack is the owner's to merge. The provider's pull request moves the pin to the merged commit in the same change.
+3. **Dependency availability.** Resolved by the registry release (D3).

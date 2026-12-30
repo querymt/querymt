@@ -99,7 +99,7 @@
   `docs/docs/agent/mesh.md`.
 - **New native provider `vllm_cpp` (`qmt-vllm-cpp`).** A provider plugin on
   [vllm.cpp](https://github.com/localai-org/vllm.cpp) through the `vllm-cpp`
-  bindings (git revision `f9e264b`, 0.0.3-pre, native ABI 30): text chat,
+  bindings (crates.io `0.0.3-pre.2`, native ABI 30): text chat,
   streaming, tool calls, cancellation, usage and a context window equal to the
   required `max_model_len`. The KV block pool is sized from `max_model_len` and
   `max_num_seqs` unless `num_blocks` or `kv_cache_memory_bytes` is set; requests

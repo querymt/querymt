@@ -249,6 +249,20 @@ fn accepted_values_parse() {
 }
 
 #[test]
+fn recipe_and_draft_revisions_survive_host_pruning() {
+    let schema = serde_json::from_str(&create_factory().config_schema()).unwrap();
+    let key = |extra: Value| {
+        let pruned = querymt::provider_config::prune_config_by_schema(&base(&extra), &schema);
+        let cfg = VllmCppConfig::from_json(&pruned.to_string())?;
+        EngineKey::new(&cfg)
+    };
+    let pinned = key(json!({"revision": "v1"})).unwrap();
+    assert_eq!(pinned, key(json!({"hf_revision": "v1"})).unwrap());
+    assert_ne!(pinned, key(json!({"revision": "v2"})).unwrap());
+    assert!(key(json!({"revision": "v1", "hf_revision": "v2"})).is_err());
+}
+
+#[test]
 fn host_built_configuration_is_accepted() {
     let built = json!({
         "model": "owner/repo",
