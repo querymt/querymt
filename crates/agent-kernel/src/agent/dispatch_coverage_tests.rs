@@ -14,6 +14,8 @@ enum Class {
     /// Not a provider request: a call on the agent's own prompt API, which
     /// reaches a provider only through a recorded path.
     AgentApi,
+    /// A one-to-one call on the same dispatch, not a new inference entry point.
+    ProviderForwarder,
 }
 
 /// (path relative to `src/`, expected call count, classification).
@@ -25,6 +27,10 @@ const SITES: &[(&str, usize, Class)] = &[
     ("summarizer.rs", 2, Class::Recorded),
     // `Agent::chat` / `AgentRunner::chat` run a normal prompt cycle.
     ("runner.rs", 1, Class::AgentApi),
+    // PeerImages forwards chat and chat_stream once under the initiating attempt
+    // (and existing mesh quota, when applicable). It never retries. Its embed
+    // method only forwards the trait; there is no agent or mesh embedding route.
+    ("model_images.rs", 3, Class::ProviderForwarder),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -78,7 +84,7 @@ fn dispatch_calls(source: &str) -> usize {
 
 #[test]
 fn every_dispatch_site_is_recorded_or_classified() {
-    // The services crate must not dispatch provider requests either.
+    // Scan services as well, including provider forwarding calls.
     let roots = [
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-services/src"),

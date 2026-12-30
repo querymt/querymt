@@ -90,11 +90,11 @@ flight can write afterwards and recreate the local journal and cursor for the id
 3. **AI compaction** (`crates/agent-kernel/src/session/compaction.rs`) asks the model for a continuation
    summary when a request would pass the compaction ceiling (`session/context_budget.rs`) or the provider
    refuses one as too long; the summary request is itself shortened to fit the summarizing model's window
-   (`session/summary_fit.rs`). Both are described in
+   (`session/summary_fit.rs` and `crates/agent-services/src/session/summary_text.rs`). Both are described in
    [execution.md](../../agent-kernel/knowledge/execution.md), "Stages and steps" and "Compaction". `filter_to_effective_history`
    (`crates/agent-core/src/history.rs`) returns
-   the messages from the last compaction onward; that suffix is what the model sees and
-   what delivery state is rebuilt from.
+   the messages from the last compaction onward; that suffix is the basis for model requests and
+   for rebuilding delivery state.
 
 ## Run leases and abandoned runs
 
@@ -118,7 +118,10 @@ reference metadata; it does not attach to a session or read its history.
 Each `SessionHandle` builds its provider once, on first use, through `snapshot()` and
 `build_provider_snapshot`, and shares the result across its clones. Nothing is cached across
 handles, so a model switch or a credential change takes effect on the next turn, not in the
-middle of one. Sharing a loaded model, and freeing the one it replaces, is up to the provider
+middle of one. The local build resolves image limits from the factory implementation and effective
+model and endpoint. Upgraded mesh callers use the host's advertised limits. Chat and compaction
+prepare model-facing image copies without changing the saved history; hosts also prepare incoming
+images for older callers. Sharing a loaded model, and freeing the one it replaces, is up to the provider
 plugin: the llama.cpp factory keeps the model asked for last (`ModelCache`) and remembers
 replaced ones while a request still holds them. Opening a provider (`LLMProviderFactory::from_config`, which can load
 a model and download files for a native plugin, taking minutes) is synchronous, so
