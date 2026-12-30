@@ -473,3 +473,196 @@ fn rewritten_enum_and_ref_unions_match_original_on_small_inputs() {
         );
     }
 }
+
+#[test]
+fn review2_non_object_ref_target_does_not_panic() {
+    for target in [json!(true), json!(false), json!("object"), json!(1)] {
+        let schema = json!({
+            "allOf": [{"$ref": "#/$defs/A"}],
+            "$defs": {"A": target}
+        });
+        let tools = vec![schema_tool("scan", schema.clone(), None)];
+        let err = request_tools(&tools).expect_err("non-object ref target must fail the request");
+        match err {
+            LLMError::InvalidRequest(message) => {
+                assert!(message.contains("scan"), "{message}");
+            }
+            other => panic!("expected compatibility error, got {other:?}"),
+        }
+        assert_eq!(tools[0].function.parameters, schema);
+    }
+}
+
+#[test]
+fn review2_json_pointer_escape_selects_the_decoded_definition() {
+    let original = json!({
+        "type": "object",
+        "$defs": {
+            "a/b": closed_read(),
+            "a~1b": {
+                "properties": {"action": {"const": "other"}},
+                "required": ["action"],
+                "additionalProperties": false
+            }
+        },
+        "oneOf": [
+            {"$ref": "#/$defs/a~1b"},
+            closed_write()
+        ]
+    });
+    assert_compat_error(&original);
+    let validator = jsonschema::validator_for(&original).expect("original compiles");
+    assert!(validator.is_valid(&json!({"action": "read"})));
+    assert!(!validator.is_valid(&json!({"action": "other"})));
+}
+
+#[test]
+fn review2_branch_local_defs_are_not_lifted() {
+    let original = json!({
+        "type": "object",
+        "allOf": [
+            {
+                "properties": {"path": {"$ref": "#/allOf/0/$defs/Name"}},
+                "required": ["path"],
+                "$defs": {"Name": {"type": "string"}}
+            },
+            {"properties": {"limit": {"type": "integer"}}, "required": ["limit"]}
+        ]
+    });
+    assert_compat_error(&original);
+    let validator = jsonschema::validator_for(&original).expect("original compiles");
+    assert!(validator.is_valid(&json!({"path": "a", "limit": 1})));
+    assert!(!validator.is_valid(&json!({"path": 1, "limit": 1})));
+}
+
+#[test]
+fn review2_branch_schema_id_and_anchor_are_not_lifted() {
+    for key in ["$schema", "$id", "$anchor"] {
+        let mut branch = json!({"properties": {"path": {"type": "string"}}, "required": ["path"]});
+        branch[key] = json!("https://example.invalid/schema");
+        let original = json!({
+            "type": "object",
+            "allOf": [branch, {"properties": {"limit": {"type": "integer"}}, "required": ["limit"]}]
+        });
+        assert_compat_error(&original);
+    }
+}
+
+#[test]
+fn review2_all_of_result_has_object_type() {
+    let original = json!({
+        "allOf": [{"properties": {"a": {"type": "string"}}}]
+    });
+    let rewritten = rewritten(&original);
+    assert_eq!(rewritten["type"], "object", "{rewritten}");
+    assert_no_top_level_combinators(&rewritten);
+    assert_equivalent(
+        &original,
+        &rewritten,
+        &[json!({}), json!({"a": "x"}), json!({"a": 1})],
+    );
+}
+
+#[test]
+fn review2_all_of_duplicate_property_names_are_conjoined() {
+    let original = json!({
+        "type": "object",
+        "allOf": [
+            {"properties": {"path": {"type": "string"}}, "required": ["path"]},
+            {"properties": {"path": {"minLength": 1}}}
+        ]
+    });
+    let rewritten = rewritten(&original);
+    assert_equivalent(
+        &original,
+        &rewritten,
+        &[
+            json!({"path": "a"}),
+            json!({"path": ""}),
+            json!({"path": 1}),
+            json!({}),
+        ],
+    );
+}
+
+#[test]
+fn review2_ref_siblings_chains_recursion_and_external_refs_are_rejected() {
+    let sibling = json!({
+        "type": "object",
+        "$defs": {"Read": closed_read(), "Write": closed_write()},
+        "oneOf": [
+            {"$ref": "#/$defs/Read", "description": "read"},
+            {"$ref": "#/$defs/Write"}
+        ]
+    });
+    let chain = json!({
+        "type": "object",
+        "$defs": {
+            "Read": {"$ref": "#/$defs/Inner"},
+            "Inner": closed_read(),
+            "Write": closed_write()
+        },
+        "oneOf": [{"$ref": "#/$defs/Read"}, {"$ref": "#/$defs/Write"}]
+    });
+    let recursive = json!({
+        "type": "object",
+        "$defs": {
+            "Read": {"$ref": "#/$defs/Read"},
+            "Write": closed_write()
+        },
+        "oneOf": [{"$ref": "#/$defs/Read"}, {"$ref": "#/$defs/Write"}]
+    });
+    let external = json!({
+        "type": "object",
+        "oneOf": [
+            {"$ref": "https://example.invalid/read.json"},
+            closed_write()
+        ]
+    });
+    for original in [sibling, chain, recursive, external] {
+        assert_compat_error(&original);
+    }
+}
+
+#[test]
+fn review2_discriminator_with_type_or_description_is_rejected() {
+    for extra in [json!({"type": "string"}), json!({"description": "kind"})] {
+        let mut action = json!({"const": "read"});
+        for (key, value) in extra.as_object().unwrap() {
+            action[key] = value.clone();
+        }
+        let original = json!({
+            "type": "object",
+            "oneOf": [
+                {"properties": {"action": action}, "required": ["action"], "additionalProperties": false},
+                closed_write()
+            ]
+        });
+        assert_compat_error(&original);
+    }
+}
+
+#[test]
+fn review2_one_incompatible_tool_fails_the_request() {
+    let good = schema_tool("clipboard", discriminated_union(), None);
+    let bad = schema_tool(
+        "mixed",
+        json!({
+            "oneOf": [
+                {"type": "string"},
+                {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+            ]
+        }),
+        None,
+    );
+    let tools = vec![good.clone(), bad.clone()];
+    let err = request_tools(&tools).expect_err("one incompatible tool fails the request");
+    match err {
+        LLMError::InvalidRequest(message) => {
+            assert!(message.contains("mixed"), "{message}");
+        }
+        other => panic!("expected compatibility error, got {other:?}"),
+    }
+    assert_eq!(tools[0].function.parameters, good.function.parameters);
+    assert_eq!(tools[1].function.parameters, bad.function.parameters);
+}

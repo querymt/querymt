@@ -1,14 +1,12 @@
 //! Rewrite tool schemas that Anthropic rejects at the root.
 //!
 //! Custom tools cannot use `oneOf`, `anyOf` or `allOf` at the top level of
-//! `input_schema`. Nested uses of those keywords are left unchanged. A rewrite
-//! works on a copy: the caller's tool definition is never mutated.
+//! `input_schema`. Nested uses stay unchanged. Rewrites work on a copy.
 //!
-//! Only shapes that stay equivalent are rewritten. A closed discriminated
-//! union becomes an object with the same argument names and a root `if`/`then`
-//! chain. Whether the live Anthropic API accepts root `if`/`then` has not been
-//! verified. Every other top-level combinator returns a compatibility error
-//! instead of a weaker or stronger schema.
+//! Only exact shapes are rewritten. A closed discriminated union becomes an
+//! object with the same argument names and a root `if`/`then` chain. Whether
+//! the live Anthropic API accepts root `if`/`then` has not been verified.
+//! Every other top-level combinator returns a compatibility error.
 
 use querymt::error::LLMError;
 use serde_json::{Map, Value};
@@ -16,14 +14,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 const COMBINATORS: [&str; 3] = ["oneOf", "anyOf", "allOf"];
-const ANNOTATIONS: [&str; 6] = [
-    "title",
-    "description",
-    "$comment",
-    "default",
-    "examples",
-    "$schema",
-];
+const ANNOTATIONS: [&str; 5] = ["title", "description", "$comment", "default", "examples"];
 
 /// Returns a schema Anthropic can accept, borrowing `schema` when no rewrite
 /// is needed.
@@ -60,18 +51,11 @@ fn rewrite(tool: &str, schema: &Value) -> Result<Value, LLMError> {
         merge_all_of(tool, schema, &mut root)?;
     }
     match (root.contains_key("oneOf"), root.contains_key("anyOf")) {
-        (true, true) => Err(err(
-            tool,
-            "top-level oneOf and anyOf cannot be combined faithfully",
-        )),
+        (true, true) => Err(err(tool, "top-level oneOf and anyOf cannot be combined")),
         (true, false) => rewrite_union(tool, schema, root, "oneOf"),
         (false, true) => rewrite_union(tool, schema, root, "anyOf"),
         (false, false) => Ok(Value::Object(root)),
     }
-}
-
-fn allowed(key: &str, extra: &[&str]) -> bool {
-    extra.contains(&key) || ANNOTATIONS.contains(&key)
 }
 
 fn reject_keys(
@@ -80,14 +64,16 @@ fn reject_keys(
     extra: &[&str],
     why: &str,
 ) -> Result<(), LLMError> {
-    if let Some(key) = obj.keys().find(|key| !allowed(key, extra)) {
+    if let Some(key) = obj
+        .keys()
+        .find(|key| !extra.contains(&key.as_str()) && !ANNOTATIONS.contains(&key.as_str()))
+    {
         return Err(err(tool, format!("{why} `{key}`")));
     }
     if obj.get("type").is_some_and(|ty| ty != "object") {
         return Err(err(tool, format!("{why} a non-object type")));
     }
-    required_names(tool, obj)?;
-    Ok(())
+    required_names(tool, obj).map(|_| ())
 }
 
 fn merge_all_of(
@@ -95,27 +81,30 @@ fn merge_all_of(
     root_schema: &Value,
     root: &mut Map<String, Value>,
 ) -> Result<(), LLMError> {
-    const KEYS: [&str; 6] = [
+    const ROOT: [&str; 7] = [
         "type",
         "properties",
         "required",
         "$defs",
         "definitions",
+        "$schema",
         "allOf",
     ];
+    const BRANCH: [&str; 3] = ["type", "properties", "required"];
     let Some(Value::Array(branches)) = root.remove("allOf") else {
         return Err(err(tool, "top-level allOf must be an array"));
     };
     if branches.is_empty() {
         return Err(err(tool, "top-level allOf is empty"));
     }
-    reject_keys(tool, root, &KEYS, "allOf merge is not exact with")?;
+    reject_keys(tool, root, &ROOT, "allOf merge is not exact with")?;
     for (index, branch) in branches.iter().enumerate() {
         let branch = resolve(tool, root_schema, branch, "allOf", index)?;
-        let obj = branch.as_object().unwrap();
-        reject_keys(tool, obj, &KEYS, "allOf merge is not exact with")?;
-        merge_map(tool, root, obj)?;
+        reject_keys(tool, &branch, &BRANCH, "allOf merge is not exact with")?;
+        merge_map(tool, root, &branch)?;
     }
+    // Tool arguments are objects; Anthropic requires root `type: object`.
+    root.entry("type").or_insert_with(|| "object".into());
     Ok(())
 }
 
@@ -170,17 +159,6 @@ fn merge_map(
             Some(_) => return Err(err(tool, "allOf branches conflict on type")),
         }
     }
-    for key in ["$defs", "definitions"] {
-        if let Some(defs) = branch.get(key) {
-            match root.get(key) {
-                None => {
-                    root.insert(key.into(), defs.clone());
-                }
-                Some(existing) if existing == defs => {}
-                Some(_) => return Err(err(tool, format!("allOf branches conflict on {key}"))),
-            }
-        }
-    }
     for key in ANNOTATIONS {
         if let Some(value) = branch.get(key) {
             root.entry(key).or_insert_with(|| value.clone());
@@ -195,7 +173,7 @@ fn rewrite_union(
     mut root: Map<String, Value>,
     key: &str,
 ) -> Result<Value, LLMError> {
-    const KEYS: [&str; 6] = ["type", "oneOf", "anyOf", "$defs", "definitions", "$comment"];
+    const KEYS: [&str; 6] = ["type", "oneOf", "anyOf", "$defs", "definitions", "$schema"];
     reject_keys(
         tool,
         &root,
@@ -214,7 +192,6 @@ fn rewrite_union(
             format!("top-level {key} needs at least two branches"),
         ));
     }
-
     let mut branches = Vec::with_capacity(raw.len());
     for (index, branch) in raw.iter().enumerate() {
         let resolved = resolve(tool, root_schema, branch, key, index)?;
@@ -241,7 +218,10 @@ fn rewrite_union(
                 values.push(value);
             }
         }
-        for (name, schema) in branch["properties"].as_object().unwrap() {
+        let Some(props) = branch.get("properties").and_then(Value::as_object) else {
+            return Err(err(tool, "union branch properties must be an object"));
+        };
+        for (name, schema) in props {
             match properties.get(name) {
                 None => {
                     properties.insert(name.clone(), schema.clone());
@@ -259,7 +239,7 @@ fn rewrite_union(
     properties.insert(discriminator.clone(), serde_json::json!({ "enum": values }));
     root.insert("properties".into(), Value::Object(properties));
     root.insert("additionalProperties".into(), Value::Bool(false));
-    root.insert("required".into(), serde_json::json!([discriminator]));
+    root.insert("required".into(), serde_json::json!([&discriminator]));
     root.extend(chain(&branches, &discriminator, 0));
     Ok(Value::Object(root))
 }
@@ -270,16 +250,26 @@ fn resolve(
     branch: &Value,
     key: &str,
     index: usize,
-) -> Result<Value, LLMError> {
+) -> Result<Map<String, Value>, LLMError> {
     let Some(obj) = branch.as_object() else {
         return Err(err(
             tool,
             format!("top-level {key} branch {index} is not an object schema"),
         ));
     };
-    if obj.len() == 1
-        && let Some(reference) = obj.get("$ref").and_then(Value::as_str)
-    {
+    if let Some(reference) = obj.get("$ref") {
+        if obj.len() != 1 {
+            return Err(err(
+                tool,
+                format!("top-level {key} branch {index} has keywords next to $ref"),
+            ));
+        }
+        let Some(reference) = reference.as_str() else {
+            return Err(err(
+                tool,
+                format!("top-level {key} branch {index} has a non-string $ref"),
+            ));
+        };
         return local_ref(tool, root_schema, reference);
     }
     if has_combinator(branch) {
@@ -288,10 +278,20 @@ fn resolve(
             format!("top-level {key} branch {index} still contains a combinator"),
         ));
     }
-    Ok(branch.clone())
+    Ok(obj.clone())
 }
 
-fn local_ref(tool: &str, root_schema: &Value, reference: &str) -> Result<Value, LLMError> {
+fn local_ref(
+    tool: &str,
+    root_schema: &Value,
+    reference: &str,
+) -> Result<Map<String, Value>, LLMError> {
+    if reference.contains(['~', '%']) {
+        return Err(err(
+            tool,
+            format!("reference `{reference}` uses an encoded JSON Pointer"),
+        ));
+    }
     let target = ["#/$defs/", "#/definitions/"]
         .into_iter()
         .find_map(|prefix| {
@@ -301,10 +301,10 @@ fn local_ref(tool: &str, root_schema: &Value, reference: &str) -> Result<Value, 
             }
             root_schema.get(&prefix[2..prefix.len() - 1])?.get(name)
         });
-    let Some(target) = target else {
+    let Some(target) = target.and_then(Value::as_object) else {
         return Err(err(tool, format!("unresolvable reference `{reference}`")));
     };
-    if has_combinator(target) || target.get("$ref").is_some() {
+    if COMBINATORS.iter().any(|key| target.contains_key(*key)) || target.contains_key("$ref") {
         return Err(err(
             tool,
             format!("reference `{reference}` is not a plain object"),
@@ -313,18 +313,20 @@ fn local_ref(tool: &str, root_schema: &Value, reference: &str) -> Result<Value, 
     Ok(target.clone())
 }
 
-fn closed_object(tool: &str, schema: &Value) -> Result<bool, LLMError> {
+fn closed_object(tool: &str, schema: &Map<String, Value>) -> Result<bool, LLMError> {
     const KEYS: [&str; 4] = ["type", "properties", "required", "additionalProperties"];
-    let Some(obj) = schema.as_object() else {
-        return Ok(false);
-    };
-    reject_keys(tool, obj, &KEYS, "union branch cannot use")?;
-    Ok(obj.get("additionalProperties") == Some(&Value::Bool(false))
-        && obj.get("properties").is_some_and(Value::is_object)
-        && !has_combinator(schema))
+    reject_keys(tool, schema, &KEYS, "union branch cannot use")?;
+    Ok(
+        schema.get("additionalProperties") == Some(&Value::Bool(false))
+            && schema.get("properties").is_some_and(Value::is_object)
+            && !COMBINATORS.iter().any(|key| schema.contains_key(*key)),
+    )
 }
 
-fn find_discriminator(tool: &str, branches: &[Value]) -> Result<Option<String>, LLMError> {
+fn find_discriminator(
+    tool: &str,
+    branches: &[Map<String, Value>],
+) -> Result<Option<String>, LLMError> {
     let Some(first) = branches[0].get("properties").and_then(Value::as_object) else {
         return Ok(None);
     };
@@ -334,7 +336,7 @@ fn find_discriminator(tool: &str, branches: &[Value]) -> Result<Option<String>, 
         let mut seen = BTreeSet::new();
         let mut ok = true;
         for branch in branches {
-            let required = required_names(tool, branch.as_object().unwrap())?;
+            let required = required_names(tool, branch)?;
             let values = disc_strings(branch, &name);
             if !required.iter().any(|item| item == &name)
                 || values.is_empty()
@@ -351,7 +353,7 @@ fn find_discriminator(tool: &str, branches: &[Value]) -> Result<Option<String>, 
     Ok(None)
 }
 
-fn disc_strings(branch: &Value, name: &str) -> Vec<String> {
+fn disc_strings(branch: &Map<String, Value>, name: &str) -> Vec<String> {
     let Some(schema) = branch.get("properties").and_then(|props| props.get(name)) else {
         return Vec::new();
     };
@@ -368,13 +370,14 @@ fn disc_strings(branch: &Value, name: &str) -> Vec<String> {
         .map(|values| {
             values
                 .iter()
-                .map(|value| value.as_str().unwrap().to_string())
+                .filter_map(Value::as_str)
+                .map(str::to_string)
                 .collect()
         })
         .unwrap_or_default()
 }
 
-fn chain(branches: &[Value], discriminator: &str, start: usize) -> Map<String, Value> {
+fn chain(branches: &[Map<String, Value>], discriminator: &str, start: usize) -> Map<String, Value> {
     let values = disc_strings(&branches[start], discriminator);
     let matcher = if values.len() == 1 {
         serde_json::json!({ "const": values[0] })
@@ -384,12 +387,9 @@ fn chain(branches: &[Value], discriminator: &str, start: usize) -> Map<String, V
     let mut node = Map::new();
     node.insert(
         "if".into(),
-        serde_json::json!({
-            "properties": { discriminator: matcher },
-            "required": [discriminator]
-        }),
+        serde_json::json!({"properties": {discriminator: matcher}, "required": [discriminator]}),
     );
-    node.insert("then".into(), branches[start].clone());
+    node.insert("then".into(), Value::Object(branches[start].clone()));
     if start + 1 < branches.len() {
         node.insert(
             "else".into(),
