@@ -426,3 +426,41 @@ async fn authentication_error_never_omits_images() {
 async fn summary_stream_after_output_never_retries_refused_images() {
     recovery_dispatch(Route::Manual, Mode::AfterOutput).await;
 }
+
+#[tokio::test]
+async fn new_user_image_is_prepared_only_for_the_model() {
+    use crate::acp::protocol::{ContentBlock, ImageContent, PromptRequest, TextContent};
+    use crate::send_agent::SendAgent;
+    use base64::Engine as _;
+
+    let model = ImageLimitModel::default();
+    let (fixture, session) = session_with_model(Route::Chat, &model).await;
+    let data = base64::engine::general_purpose::STANDARD.encode(synthetic_png(WIDE.0, WIDE.1));
+    let prompt = PromptRequest::new(
+        session.clone(),
+        vec![
+            ContentBlock::Text(TextContent::new("Describe my picture")),
+            ContentBlock::Image(ImageContent::new(data.clone(), "image/png")),
+        ],
+    );
+    let response = SendAgent::prompt(&fixture.handle, prompt).await;
+    assert!(response.is_ok(), "new user image prompt failed");
+    let stored = fixture
+        .storage
+        .session_store()
+        .get_history(&session)
+        .await
+        .unwrap();
+    let has_original = stored
+        .iter()
+        .flat_map(|message| &message.parts)
+        .any(|part| {
+            matches!(part, MessagePart::Prompt { blocks } if blocks.iter().any(|block| {
+                matches!(block, ContentBlock::Image(image) if image.data == data)
+            }))
+        });
+    assert!(has_original, "the user prompt must hold the original image");
+    let sent = model.0.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].dimensions, [(2576, 597)]);
+}
