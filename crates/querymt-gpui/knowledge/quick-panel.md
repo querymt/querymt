@@ -243,7 +243,7 @@ otherwise never shrinks it.
   `p.overlay_shadow()`. An attached tool card paints one fill, its frame
   `tool_card_frame`; the blocks in it (`FadingScroll`, `flat_frame`, `flat_note`,
   `card_heading`, the flat code card, `code::card_fill(p, true)` is `None`) paint none. A
-  permission request's command summary is one `chip` fill without border over a material
+  permission card's argument block is one `chip` fill without border over a material
   (`inbox::summary_fill`; otherwise `p.bg` with a `p.border` border). The dock's text over
   `chip` is held to 4.5:1 by the `activity_text_over_a_white_window` test in `hud.rs`.
 - **Keys**: Click blank space in a conversation to focus the panel for Home and End.

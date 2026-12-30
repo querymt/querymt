@@ -1610,10 +1610,16 @@ mod tests {
 
         /// Ask for a permission that nothing waits for.
         fn ask_permission(&self, cx: &mut TestAppContext) {
+            self.ask_with_tool(
+                cx,
+                json!({ "toolCallId": "t", "title": "Pretend", "kind": "execute" }),
+            );
+        }
+
+        fn ask_with_tool(&self, cx: &mut TestAppContext, tool: serde_json::Value) {
             let store = self.pane.read_with(cx, |pane, _| pane.store.clone());
             store.update(cx, |s, cx| {
-                let params = json!({ "sessionId": "p",
-                    "toolCall": { "toolCallId": "t", "title": "Pretend", "kind": "execute" },
+                let params = json!({ "sessionId": "p", "toolCall": tool,
                     "options": [{ "optionId": "yes", "name": "Allow", "kind": "allow_once" }] });
                 s.request_for_test("test-agent", 7, "session/request_permission", params, cx)
             });
@@ -1680,6 +1686,108 @@ mod tests {
                 pane.store.read(cx).requests()[0].drafts[0].value.clone()
             })
         }
+    }
+
+    fn approval(cx: &mut TestAppContext, input: serde_json::Value) -> Asked {
+        let asked = Asked::new(cx);
+        asked.ask_with_tool(
+            cx,
+            json!({ "toolCallId": "t", "title": "Run shell",
+                "kind": "execute", "rawInput": input }),
+        );
+        assert!(asked.bounds(cx, "request-card").is_some());
+        asked
+    }
+
+    #[gpui_kit::test]
+    fn approval_arguments_one_line(cx: &mut TestAppContext) {
+        let asked = approval(cx, json!({"command": "printf hello"}));
+        let text = asked
+            .bounds(cx, "approval-arguments:printf hello")
+            .expect("command");
+        assert!(text.size.height < px(40.));
+    }
+
+    #[gpui_kit::test]
+    fn approval_arguments_long_script(cx: &mut TestAppContext) {
+        let script = (1..=200)
+            .map(|i| format!("  echo line {i}\n"))
+            .collect::<String>();
+        let asked = approval(cx, json!({"command": script}));
+        let selector = Box::leak(format!("approval-arguments:{script}").into_boxed_str());
+        let text = asked
+            .bounds(cx, selector)
+            .expect("all script lines and trailing newline");
+        let viewport = asked
+            .bounds(cx, "approval-viewport")
+            .expect("scroll viewport");
+        let allow = asked
+            .bounds(cx, "request-action:yes:Allow")
+            .expect("Allow button");
+        assert!(text.size.height > viewport.size.height);
+        assert!(viewport.size.height <= px(200.));
+        assert!(viewport.bottom() <= allow.top());
+
+        let mut visual = gpui_kit::VisualTestContext::from_window(asked.window, cx);
+        visual.simulate_event(gpui_kit::ScrollEvent {
+            position: viewport.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), -text.size.height)),
+            modifiers: Default::default(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
+        });
+        asked.draw(cx);
+        let end = asked.bounds(cx, selector).expect("scrolled script");
+        assert!(end.top() < text.top());
+        assert!((end.bottom() - viewport.bottom()).abs() <= px(1.));
+        assert_eq!(asked.bounds(cx, "request-action:yes:Allow"), Some(allow));
+    }
+
+    #[gpui_kit::test]
+    fn approval_arguments_multiple(cx: &mut TestAppContext) {
+        let asked = approval(
+            cx,
+            json!({"command": "printf hello\n\nprintf world", "cwd": "/work", "timeout": 30}),
+        );
+        assert!(asked.bounds(cx, "approval-arguments:command: printf hello\n\nprintf world\ncwd: /work\ntimeout: 30").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn approval_arguments_with_hook_reason(cx: &mut TestAppContext) {
+        let asked = Asked::new(cx);
+        let session = asked
+            .pane
+            .read_with(cx, |pane, _| pane.session().unwrap().clone());
+        session.update(cx, |session, cx| {
+            session
+                .view
+                .apply(&json!({"sessionUpdate": "tool_call", "toolCallId": "t",
+                "title": "Run shell", "kind": "execute", "status": "in_progress"}));
+            cx.notify();
+        });
+        asked.ask_with_tool(
+            cx,
+            json!({"toolCallId": "t", "title": "Review the script",
+                "kind": "execute", "rawInput": {"command": "printf hello"}}),
+        );
+        assert!(asked.bounds(cx, "request-detail:Review the script (execute) needs approval before the agent can continue. Tool: shell.").is_some());
+        assert!(
+            asked
+                .bounds(cx, "approval-arguments:printf hello")
+                .is_some()
+        );
+    }
+
+    #[gpui_kit::test]
+    fn approval_arguments_leave_the_merge_card_intact(cx: &mut TestAppContext) {
+        let asked = Asked::new(cx);
+        asked.ask_with_tool(
+            cx,
+            json!({"toolCallId": "t", "title": "Run accept_delegation_result", "kind": "edit",
+                "rawInput": {"delegation_id": "d1", "result_commit": "4f1c9e2"}}),
+        );
+        assert!(asked.bounds(cx, "request-action:yes:Accept").is_some());
+        assert!(asked.bounds(cx, "approval-viewport").is_none());
     }
 
     /// Another interface size keeps the reader's place: the same part of the

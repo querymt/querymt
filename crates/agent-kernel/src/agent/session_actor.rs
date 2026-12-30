@@ -313,6 +313,7 @@ impl Actor for SessionActor {
         // itself is dropped) means it is free once `shutdown()` returns; an
         // unmatched `run_started` is then closed by reconciliation.
         self.run.cancel();
+        self.runtime.mcp_tool_state.retire_native_catalogs();
         // The stream receivers this session created for hosted provider
         // streams end with it. A stream still in progress ends from both
         // sides: the cancelled run drops it, and the host's next relay to the
@@ -1720,6 +1721,7 @@ impl Message<SetToolPolicy> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.policy = msg.policy;
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1732,6 +1734,7 @@ impl Message<SetAllowedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.allow = Some(msg.tools.into_iter().collect());
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1744,6 +1747,7 @@ impl Message<ClearAllowedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.allow = None;
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1756,6 +1760,7 @@ impl Message<SetDeniedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.deny = msg.tools.into_iter().collect();
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -1768,6 +1773,7 @@ impl Message<ClearDeniedTools> for SessionActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.tool_config.deny = Default::default();
+        self.runtime.mcp_tool_state.invalidate_native_cache();
     }
 }
 
@@ -2186,7 +2192,7 @@ impl Message<GetToolInventory> for SessionActor {
         // behind it.
         let config = Arc::clone(&self.config);
         let runtime = Arc::clone(&self.runtime);
-        let tool_config = self.tool_config.with_attached(&self.runtime.mcp_servers);
+        let tool_config = self.tool_config.clone();
         let session_id = self.session_id.clone();
         ctx.spawn(async move {
             // The provider a turn would use; one that cannot be built has no
@@ -2195,6 +2201,13 @@ impl Message<GetToolInventory> for SessionActor {
                 Ok(handle) => handle.resolve_model().await.ok(),
                 Err(_) => None,
             };
+            if runtime.mcp_tool_state.refresh_native_catalogs().await {
+                config.emit_event(&session_id, AgentEventKind::ToolsChanged);
+            }
+            let tool_config = tool_config.with_attached(
+                &runtime.mcp_servers,
+                runtime.mcp_tool_state.active_independent_names(),
+            );
             ToolInventoryReply(
                 crate::agent::session_tool_inventory::session_tool_inventory(
                     &config,
@@ -3580,9 +3593,12 @@ async fn execute_prompt_inner_unboxed(
     // runs once, on the path that gets a model. The cancellation token
     // propagates into individual tool calls for cooperative cancellation; the
     // knowledge store lets knowledge tools reach it.
-    // The permit is held, so the server list cannot change under the turn:
-    // attached servers are admitted past the allow list (D14).
-    let tool_config = tool_config.with_attached(&runtime.mcp_servers);
+    // The permit excludes attachment changes during a turn. A lost provider
+    // is still revoked by the live-route check.
+    let tool_config = tool_config.with_attached(
+        &runtime.mcp_servers,
+        runtime.mcp_tool_state.active_independent_names(),
+    );
     let tool_set = TurnEnv::build_tool_set(&config, &runtime, &session_id, &tool_config);
     let workspace_query_bridge = editor_bridge_for_workspace(
         runtime.managed_checkout.get().copied().unwrap_or(false),

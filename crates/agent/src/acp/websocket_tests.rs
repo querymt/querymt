@@ -227,28 +227,24 @@ async fn plain_websocket_connections_share_the_mesh_access_contract() {
 }
 
 #[test]
-fn dashboard_websocket_origin_must_match_host() {
+fn dashboard_websocket_origin_accepts_matching_host_and_browser_extensions() {
     let mut headers = HeaderMap::new();
     headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:3000"));
     assert!(has_allowed_websocket_origin(&headers));
 
-    headers.insert(
-        header::ORIGIN,
-        HeaderValue::from_static("http://127.0.0.1:3000"),
-    );
-    assert!(has_allowed_websocket_origin(&headers));
-
-    headers.insert(
-        header::ORIGIN,
-        HeaderValue::from_static("https://127.0.0.1:3000"),
-    );
-    assert!(has_allowed_websocket_origin(&headers));
-
-    headers.insert(
-        header::ORIGIN,
-        HeaderValue::from_static("https://attacker.example"),
-    );
-    assert!(!has_allowed_websocket_origin(&headers));
+    for (origin, allowed) in [
+        ("http://127.0.0.1:3000", true),
+        ("https://127.0.0.1:3000", true),
+        ("moz-extension://example-addon", true),
+        ("chrome-extension://example-addon", true),
+        ("safari-web-extension://example-addon", true),
+        ("https://other.example", false),
+        ("null", false),
+        ("https://moz-extension.example", false),
+    ] {
+        headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        assert_eq!(has_allowed_websocket_origin(&headers), allowed, "{origin}");
+    }
 }
 
 #[tokio::test]
@@ -288,7 +284,7 @@ async fn websocket_event_forwarder_preserves_multi_update_order() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -421,7 +417,7 @@ async fn websocket_event_forwarder_recovers_from_broadcast_lag_in_order() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -668,7 +664,7 @@ async fn websocket_event_forwarder_issues_authority_only_on_capable_loopback_con
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -764,7 +760,7 @@ async fn unauthorized_subscriber_receives_no_elicitation_content() {
         state,
         ConnectionEventState {
             conn_id: "observer".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: forwarded.clone(),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -855,7 +851,7 @@ async fn observer_loaded_after_prompt_cannot_capture_the_question() {
         connections.push((
             ConnectionEventState {
                 conn_id: id.into(),
-                tx,
+                tx: tx.into(),
                 pending_requests: Default::default(),
                 forwarded_elicitations: Default::default(),
                 request_counter: Arc::new(AtomicU64::new(1)),
@@ -1094,7 +1090,7 @@ async fn websocket_event_forwarder_sends_native_elicitation_and_resolves_respons
         state.clone(),
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: pending_requests.clone(),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1162,7 +1158,7 @@ async fn websocket_event_forwarder_emits_owned_delegation_update() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1323,7 +1319,7 @@ async fn websocket_event_forwarder_emits_owned_input_state() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1381,7 +1377,7 @@ async fn websocket_connections_receive_global_extension_notifications() {
             state.clone(),
             ConnectionEventState {
                 conn_id: conn_id.to_string(),
-                tx: wire_tx,
+                tx: wire_tx.into(),
                 pending_requests: Arc::new(Mutex::new(HashMap::new())),
                 forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
                 request_counter: Arc::new(AtomicU64::new(1)),
@@ -1432,7 +1428,7 @@ async fn websocket_connections_receive_model_refresh_notifications() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -1704,7 +1700,7 @@ fn connection_state_for_test(
 ) -> ConnectionEventState {
     ConnectionEventState {
         conn_id: conn_id.to_string(),
-        tx,
+        tx: tx.into(),
         pending_requests,
         forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
         request_counter,
@@ -2220,7 +2216,7 @@ async fn websocket_disconnect_keeps_original_elicitation_waiter_pending() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: pending_requests.clone(),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -2656,6 +2652,7 @@ async fn websocket_response_router_handles_errors_unknown_ids_and_disconnects() 
         PendingWsRequest {
             method: "test/error",
             response_tx: error_tx,
+            write: None,
         },
     );
 
@@ -2680,6 +2677,7 @@ async fn websocket_response_router_handles_errors_unknown_ids_and_disconnects() 
         PendingWsRequest {
             method: "test/disconnect",
             response_tx: disconnect_tx,
+            write: None,
         },
     );
     cancel_pending_websocket_requests(&pending).await;
@@ -2709,7 +2707,7 @@ async fn websocket_event_forwarder_deduplicates_elicitation_requests() {
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -2882,7 +2880,7 @@ async fn permission_event_issues_authority_then_request_on_secure_connection_wit
         state,
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx,
+            tx: wire_tx.into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -3424,7 +3422,7 @@ pub(crate) async fn assert_prompt_text_updates_precede_response(
         state.clone(),
         ConnectionEventState {
             conn_id: "conn".to_string(),
-            tx: wire_tx.clone(),
+            tx: wire_tx.clone().into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -3515,7 +3513,7 @@ pub(crate) async fn attach_test_connection(
         state.clone(),
         ConnectionEventState {
             conn_id: conn_id.to_string(),
-            tx: wire_tx.clone(),
+            tx: wire_tx.clone().into(),
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
             request_counter: Arc::new(AtomicU64::new(1)),
@@ -3697,6 +3695,1037 @@ async fn embedded_messages_until(
     .expect("expected embedded message arrives")
 }
 
+#[tokio::test]
+async fn saturated_consumer_releases_capacity_on_embedded_json() {
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+    use serde_json::json;
+
+    let rig = Rig::new(&[]).await;
+    let (connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None).await;
+    connection
+        .send_json(json!({"data": 1}).to_string())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while rx.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first data frame occupies the embedding mailbox");
+    connection
+        .send_json(json!({"data": 2}).to_string())
+        .await
+        .unwrap();
+    connection
+        .receive_json(
+            &json!({"jsonrpc": "2.0", "id": 9,
+        "method": "mcp/message", "params": {}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+
+    let frames = embedded_messages_until(&mut rx, |m| m["id"] == 9).await;
+    assert_eq!(
+        frames.len(),
+        2,
+        "control must precede queued data: {frames:?}"
+    );
+    assert_eq!(frames[0]["data"], 1);
+    assert_eq!(frames[1]["error"]["code"], -32600);
+    assert_eq!(
+        embedded_messages_until(&mut rx, |_| true).await[0]["data"],
+        2
+    );
+}
+
+// Both JSON edges run the same scripted provider against the actual dispatcher.
+#[tokio::test]
+async fn duplex_transports_agree_on_native_json() {
+    run_native_json_wire(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn existing_mcp_clients_coexist_on_native_json() {
+    run_native_json_wire(true).await;
+}
+
+#[tokio::test]
+async fn reject_unavailable_targets() {
+    use crate::session::store::RemoteSessionBookmark;
+    use serde_json::json;
+
+    let fixture = crate::test_utils::TestAgent::new()
+        .await
+        .with_extensions(vec![crate::acp::extension::factory()]);
+    let cold = fixture.create_session().await;
+    fixture.handle.stop_session(&cold).await.unwrap();
+    let store = fixture.config.provider.history_store();
+    assert!(store.get_session(&cold).await.unwrap().is_some());
+    let remote = "remote-bookmark";
+    store
+        .save_remote_session_bookmark(&RemoteSessionBookmark {
+            session_id: remote.into(),
+            node_id: "peer".into(),
+            peer_label: "Peer".into(),
+            cwd: None,
+            created_at: 1,
+            title: Some("Private title".into()),
+            fork_origin: None,
+        })
+        .await
+        .unwrap();
+    let (connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(fixture.handle.clone(), None).await;
+    let attach = |target: &str| {
+        json!({"sessionId": target, "server": {
+            "type": "acp", "name": "project", "serverId": "p7"
+        }})
+    };
+    let mut unavailable = None;
+    for (id, method, params, code) in [
+        (
+            1,
+            "_querymt/session/attachMcpProvider",
+            attach(&cold),
+            -32601,
+        ),
+        (2, "initialize", json!({"protocolVersion": 1}), 0),
+        (
+            3,
+            "_querymt/session/attachMcpProvider",
+            attach("not-loaded"),
+            -32002,
+        ),
+        (
+            4,
+            "_querymt/session/detachMcpProvider",
+            json!({"sessionId": "not-loaded", "attachmentId": "00000000-0000-0000-0000-000000000001"}),
+            -32002,
+        ),
+        (
+            5,
+            "_querymt/session/attachMcpProvider",
+            attach(&cold),
+            -32002,
+        ),
+        (
+            6,
+            "_querymt/session/attachMcpProvider",
+            attach(remote),
+            -32002,
+        ),
+    ] {
+        connection
+            .receive_json(
+                &json!({"jsonrpc": "2.0", "id": id,
+            "method": method, "params": params})
+                .to_string(),
+            )
+            .await
+            .unwrap();
+        let frames =
+            embedded_messages_until(&mut rx, |m| m["id"] == id || m["method"] == "mcp/message")
+                .await;
+        let response = frames.last().unwrap();
+        assert_eq!(response["id"], id, "{response}");
+        if code == 0 {
+            assert!(response["result"].is_object());
+        } else {
+            let error = &response["error"];
+            assert_eq!(error["code"], code, "{response}");
+            if code == -32002 {
+                assert!(error.get("data").is_none(), "{response}");
+                assert_eq!(unavailable.get_or_insert_with(|| error.clone()), error);
+            }
+            let serialized = response.to_string();
+            for private in ["not-loaded", cold.as_str(), remote, "Private title"] {
+                assert!(!serialized.contains(private), "{response}");
+            }
+        }
+    }
+    let registry = fixture.handle.registry.lock().await;
+    assert!(registry.get(&cold).is_none());
+    assert!(registry.get(remote).is_none());
+}
+
+#[cfg(feature = "dashboard-server")]
+#[tokio::test]
+async fn reject_unavailable_targets_at_dashboard_origin_guard() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let router = super::websocket::same_origin_router(fixture.handle.clone());
+    let request = "ws://localhost/acp/ws".into_client_request().unwrap();
+    let (mut parts, ()) = request.into_parts();
+    parts
+        .headers
+        .insert("Origin", "http://other.invalid".parse().unwrap());
+    let response = router
+        .oneshot(axum::http::Request::from_parts(
+            parts,
+            axum::body::Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+}
+
+enum NativeJsonPeer {
+    Embedded(
+        super::websocket::EmbeddedAcpConnection,
+        mpsc::Receiver<String>,
+    ),
+    WebSocket(
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ),
+}
+
+use querymt_agent_kernel::test_utils::mcp_resume_rig::NativeMcpWire;
+
+impl NativeMcpWire for NativeJsonPeer {
+    async fn send_frame(&mut self, frame: serde_json::Value) {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+        match self {
+            Self::Embedded(edge, _) => edge.receive_json(&frame.to_string()).await.unwrap(),
+            Self::WebSocket(socket) => socket
+                .send(Message::Text(frame.to_string().into()))
+                .await
+                .unwrap(),
+        }
+    }
+
+    async fn read_frame(&mut self) -> serde_json::Value {
+        use futures_util::StreamExt;
+        match self {
+            Self::Embedded(_, rx) => serde_json::from_str(&rx.recv().await.unwrap()).unwrap(),
+            Self::WebSocket(socket) => {
+                serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
+                    .unwrap()
+            }
+        }
+    }
+}
+
+async fn run_native_json_wire(coexist: bool) {
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, exercise_native_mcp_wire};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::connect_async;
+    use tokio_util::task::AbortOnDropHandle;
+
+    async fn exercise(peer: NativeJsonPeer, coexist: bool, rig: &Rig) {
+        #[cfg(unix)]
+        if coexist {
+            use querymt_agent_kernel::test_utils::mcp_resume_rig::exercise_existing_mcp_clients_coexist;
+            return exercise_existing_mcp_clients_coexist(peer, rig).await;
+        }
+        assert!(!coexist);
+        exercise_native_mcp_wire(peer, rig).await;
+    }
+
+    async fn rig() -> Rig {
+        Rig::build(&[], |builder| {
+            builder.with_denied_tools(["remote.structured".parse().unwrap()])
+        })
+        .await
+    }
+    let embedded_rig = rig().await;
+    let (embedded, rx) =
+        super::websocket::EmbeddedAcpConnection::open(embedded_rig.handle.clone(), None).await;
+    exercise(
+        NativeJsonPeer::Embedded(embedded, rx),
+        coexist,
+        &embedded_rig,
+    )
+    .await;
+
+    let rig = rig().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router(rig.handle.clone());
+    let _server = AbortOnDropHandle::new(tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    }));
+    let (socket, _) = timeout(
+        Duration::from_secs(5),
+        connect_async(format!("ws://{addr}/acp/ws")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    exercise(NativeJsonPeer::WebSocket(socket), coexist, &rig).await;
+}
+
+mod independent_provider {
+    use super::*;
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, has};
+    use serde_json::{Value, json};
+    use tokio_tungstenite::connect_async;
+    use tokio_util::task::AbortOnDropHandle;
+
+    const ATTACH: &str = "_querymt/session/attachMcpProvider";
+    const DETACH: &str = "_querymt/session/detachMcpProvider";
+    const TOOLS_CHANGED: &str = "querymt/session/toolsChanged";
+
+    impl NativeJsonPeer {
+        async fn request(&mut self, id: &str, method: &str, params: Value) {
+            self.send_frame(
+                json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            )
+            .await;
+        }
+
+        async fn reply(&mut self, request: &Value, result: Value) {
+            self.send_frame(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+                .await;
+        }
+
+        async fn until(&mut self, matches: impl Fn(&Value) -> bool) -> (Value, Vec<Value>) {
+            timeout(Duration::from_secs(8), async {
+                let mut before = Vec::new();
+                loop {
+                    let frame = self.read_frame().await;
+                    if matches(&frame) {
+                        return (frame, before);
+                    }
+                    before.push(frame);
+                }
+            })
+            .await
+            .expect("expected wire frame")
+        }
+
+        async fn result(&mut self, id: &str) -> (Value, Vec<Value>) {
+            let (response, before) = self.until(|frame| frame["id"] == id).await;
+            assert!(response.get("result").is_some(), "{response}");
+            (response["result"].clone(), before)
+        }
+
+        async fn list_tool(&mut self, name: &str) {
+            let frames = self.list_tool_with_ttl(name, 60_000).await;
+            assert_no_session_delivery(&frames);
+        }
+
+        async fn list_tool_with_ttl(&mut self, name: &str, ttl_ms: u64) -> Vec<Value> {
+            let mut frames = Vec::new();
+            for (method, result) in [
+                (
+                    "server/discover",
+                    json!({"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}),
+                ),
+                (
+                    "tools/list",
+                    json!({"tools": [{"name": name, "inputSchema": {"type": "object"}}]}),
+                ),
+            ] {
+                let (request, before) = self.until(|m| m["method"] == "mcp/message").await;
+                frames.extend(before);
+                assert_eq!(request["params"]["method"], method, "{request}");
+                assert_unattributed(&request);
+                let mut result = result;
+                result["ttlMs"] = json!(ttl_ms);
+                result["cacheScope"] = json!("private");
+                self.reply(&request, json!({"result": result})).await;
+            }
+            frames
+        }
+
+        async fn start_prompt(&mut self, id: &str, session: &Value) {
+            self.request(
+                id,
+                "session/prompt",
+                json!({"sessionId": session,
+                "prompt": [{"type": "text", "text": "Run the provider tool"}]}),
+            )
+            .await;
+        }
+
+        async fn permission(&mut self, session: &Value, prompt: &str) -> Value {
+            let (frame, _) = self
+                .until(|m| m["method"] == "session/request_permission" || m["id"] == prompt)
+                .await;
+            assert_eq!(frame["method"], "session/request_permission", "{frame}");
+            assert_eq!(&frame["params"]["sessionId"], session);
+            frame
+        }
+
+        async fn assert_provider_only(&mut self) {
+            self.request("barrier", "_querymt/capabilities", json!({}))
+                .await;
+            let (_, before) = self.result("barrier").await;
+            assert_no_session_delivery(&before);
+            assert!(
+                before.iter().all(|m| m["method"] != "mcp/message"),
+                "{before:?}"
+            );
+        }
+    }
+
+    fn assert_no_session_delivery(frames: &[Value]) {
+        for frame in frames {
+            let method = frame["method"].as_str().unwrap_or_default();
+            assert!(
+                !method.starts_with("session/") && method != TOOLS_CHANGED,
+                "{frame}"
+            );
+        }
+    }
+
+    fn assert_unattributed(frame: &Value) {
+        assert!(frame["params"].get("sessionId").is_none(), "{frame}");
+        assert!(frame["params"].get("toolCallId").is_none(), "{frame}");
+    }
+
+    fn assert_failed_once(frames: &[Value], tool: &str) {
+        let count = frames
+            .iter()
+            .filter(|frame| {
+                let update = &frame["params"]["update"];
+                update["toolCallId"] == tool && update["status"] == "failed"
+            })
+            .count();
+        assert_eq!(count, 1, "{frames:?}");
+    }
+
+    #[tokio::test]
+    async fn ordinary_websocket_accepts_ten_mib_prompt_attachment() {
+        large_prompt_attachment(true).await;
+    }
+
+    #[tokio::test]
+    async fn ordinary_embedded_accepts_ten_mib_prompt_attachment() {
+        large_prompt_attachment(false).await;
+    }
+
+    async fn ordinary_session(rig: &Rig, peer: &mut NativeJsonPeer) -> Value {
+        peer.request("init", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        peer.result("init").await;
+        peer.request(
+            "new",
+            "session/new",
+            json!({"cwd": rig.dir(), "mcpServers": []}),
+        )
+        .await;
+        let session = peer.result("new").await.0["sessionId"].clone();
+        assert!(session.is_string());
+        session
+    }
+
+    async fn large_prompt_attachment(websocket: bool) {
+        use base64::Engine as _;
+        let rig = Rig::new(&[]).await;
+        let (mut peer, _unused, _server) = pair(&rig, websocket).await;
+        let session = ordinary_session(&rig, &mut peer).await;
+        let data = base64::engine::general_purpose::STANDARD.encode(vec![0; 10 * 1024 * 1024]);
+        peer.request(
+            "large-prompt",
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [
+                {"type": "text", "text": "Receive an attachment"},
+                {"type": "image", "data": data, "mimeType": "image/png"}
+            ]}),
+        )
+        .await;
+        assert_eq!(
+            peer.result("large-prompt").await.0["stopReason"],
+            "end_turn"
+        );
+    }
+
+    #[tokio::test]
+    async fn ordinary_websocket_delivers_large_tool_output_and_later_updates() {
+        large_tool_output(true).await;
+    }
+
+    #[tokio::test]
+    async fn ordinary_embedded_delivers_large_tool_output_and_later_updates() {
+        large_tool_output(false).await;
+    }
+
+    async fn large_tool_output(websocket: bool) {
+        let rig = Rig::new(&[]).await;
+        let (mut peer, _unused, _server) = pair(&rig, websocket).await;
+        let session = ordinary_session(&rig, &mut peer).await;
+        let text = "r".repeat(5 * 1024 * 1024);
+        rig.config
+            .event_sink
+            .emit_durable(
+                session.as_str().unwrap(),
+                AgentEventKind::ToolCallEnd {
+                    tool_call_id: "large-output".into(),
+                    tool_name: "fixture".into(),
+                    result: text.clone(),
+                    is_error: false,
+                    image_preview: None,
+                },
+            )
+            .await
+            .unwrap();
+        let (large, _) = peer
+            .until(|m| m["params"]["update"]["toolCallId"] == "large-output")
+            .await;
+        assert_eq!(
+            large["params"]["update"]["content"][0]["content"]["text"].as_str(),
+            Some(text.as_str())
+        );
+        peer.request(
+            "fetch",
+            "_querymt/session/toolContent",
+            json!({"sessionId": session,
+            "toolCallId": "large-output", "part": "result"}),
+        )
+        .await;
+        assert_eq!(
+            peer.result("fetch").await.0["content"].as_str(),
+            Some(text.as_str())
+        );
+        peer.start_prompt("next", &session).await;
+        let (result, updates) = peer.result("next").await;
+        assert_eq!(result["stopReason"], "end_turn");
+        assert!(
+            updates.iter().any(
+                |m| m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+                    && m["params"]["update"]["content"]["text"] == "done"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_websocket_mcp_reply_does_not_close_connection() {
+        oversized_mcp_reply(true).await;
+    }
+
+    #[tokio::test]
+    async fn oversized_embedded_mcp_reply_does_not_close_connection() {
+        oversized_mcp_reply(false).await;
+    }
+
+    async fn oversized_mcp_reply(websocket: bool) {
+        let rig = Rig::build_with(&[], |builder| builder, crate::local_handle).await;
+        let (mut a, mut b, _server) = pair(&rig, websocket).await;
+        let (session, _) = setup(&rig, &mut a, &mut b).await;
+        rig.provider.call_next("bad", "provider_probe", json!({}));
+        a.start_prompt("bad-prompt", &session).await;
+        let (call, _) = b.until(|m| m["method"] == "mcp/message").await;
+        assert_eq!(call["params"]["method"], "tools/call");
+        b.reply(
+            &call,
+            json!({"content": [{"type": "text", "text": "x".repeat(3 * 1024 * 1024)}]}),
+        )
+        .await;
+        let (result, frames) = a.result("bad-prompt").await;
+        assert_eq!(result["stopReason"], "end_turn");
+        assert_failed_once(&frames, "bad");
+        b.request("still-open", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        b.result("still-open").await;
+        rig.provider.call_next("good", "provider_probe", json!({}));
+        a.start_prompt("good-prompt", &session).await;
+        let (call, _) = b.until(|m| m["method"] == "mcp/message").await;
+        b.reply(
+            &call,
+            json!({"content": [{"type": "text", "text": "still available"}]}),
+        )
+        .await;
+        assert_eq!(a.result("good-prompt").await.0["stopReason"], "end_turn");
+    }
+
+    #[tokio::test]
+    async fn attachment_refusal_reports_only_tool_policy() {
+        let rig = Rig::build_with(
+            &[],
+            |builder| builder.with_denied_tools(["blocked.*".parse().unwrap()]),
+            crate::local_handle,
+        )
+        .await;
+        let session = rig.new_session(vec![]).await;
+        let (mut peer, _, _) = pair(&rig, false).await;
+        peer.request("init", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        peer.result("init").await;
+
+        let attach = |name| {
+            json!({"sessionId": session, "server": {
+                "type": "acp", "name": name, "serverId": name
+            }})
+        };
+        peer.request("blocked", ATTACH, attach("blocked")).await;
+        let (blocked, _) = peer
+            .until(|m| m["id"] == "blocked" || m["method"] == "mcp/message")
+            .await;
+        assert_eq!(
+            blocked["id"], "blocked",
+            "refuse before discovery: {blocked}"
+        );
+        assert_eq!(blocked["error"]["code"], -32002, "{blocked}");
+        assert_eq!(
+            blocked["error"]["data"],
+            json!({"reason": "tool_policy_denied"}),
+            "{blocked}"
+        );
+
+        peer.request("failed", ATTACH, attach("allowed")).await;
+        let (discover, _) = peer.until(|m| m["method"] == "mcp/message").await;
+        assert_eq!(discover["params"]["method"], "server/discover");
+        peer.send_frame(json!({"jsonrpc": "2.0", "id": discover["id"],
+            "error": {"code": -32603, "message": "Private provider failure"}}))
+            .await;
+        let (failed, _) = peer.until(|m| m["id"] == "failed").await;
+        assert_eq!(failed["error"]["code"], -32002, "{failed}");
+        assert_eq!(failed["error"]["message"], blocked["error"]["message"]);
+        assert!(failed["error"].get("data").is_none(), "{failed}");
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_cancellation_leaves_embedded_json_usable() {
+        exercise_unanswered_native_json(false, false).await;
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_timeout_leaves_embedded_json_usable() {
+        exercise_unanswered_native_json(false, true).await;
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_cancellation_leaves_websocket_usable() {
+        exercise_unanswered_native_json(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn unanswered_native_timeout_leaves_websocket_usable() {
+        exercise_unanswered_native_json(true, true).await;
+    }
+
+    async fn jump_clock(duration: Duration) {
+        // Resume before awaiting socket I/O so Tokio cannot auto-advance its read timeout.
+        tokio::time::pause();
+        tokio::time::advance(duration).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        tokio::time::resume();
+    }
+
+    async fn exercise_unanswered_native_json(websocket: bool, time_out: bool) {
+        let rig = Rig::build(&[], |builder| builder).await;
+        let (mut peer, _unused, _server) = pair(&rig, websocket).await;
+        peer.request("init", "initialize", json!({"protocolVersion": 1}))
+            .await;
+        assert_eq!(
+            peer.result("init").await.0["agentCapabilities"]["mcpCapabilities"]["acp"],
+            true
+        );
+        let mut sessions = Vec::new();
+        for id in ["session-1", "session-2"] {
+            peer.request(
+                id,
+                "session/new",
+                json!({"cwd": rig.dir(), "mcpServers": [
+                    {"type": "acp", "name": "project", "serverId": "p7"}
+                ]}),
+            )
+            .await;
+            peer.list_tool_with_ttl("native_probe", 120_000).await;
+            let session = peer.result(id).await.0["sessionId"].clone();
+            assert!(session.is_string());
+            sessions.push(session);
+        }
+        let [first_session, sibling_session]: [_; 2] = sessions.try_into().unwrap();
+
+        rig.provider
+            .call_next("unanswered", "native_probe", json!({}));
+        peer.start_prompt("first", &first_session).await;
+        let (first, _) = peer.until(|f| f["method"] == "mcp/message").await;
+        assert_eq!(first["params"]["method"], "tools/call");
+        if time_out {
+            jump_clock(Duration::from_secs(58)).await;
+        }
+        rig.provider.call_next("sibling", "native_probe", json!({}));
+        peer.start_prompt("sibling", &sibling_session).await;
+        let (sibling, _) = peer.until(|f| f["method"] == "mcp/message").await;
+        assert_eq!(sibling["params"]["method"], "tools/call");
+        assert_eq!(sibling["params"]["sessionId"], sibling_session);
+        if time_out {
+            jump_clock(Duration::from_secs(3)).await;
+        } else {
+            peer.send_frame(json!({"jsonrpc": "2.0", "method": "session/cancel",
+                "params": {"sessionId": first_session}}))
+                .await;
+        }
+        let mut failed = Vec::new();
+        let mut stop = Value::Null;
+        let mut hop_cancel = Value::Null;
+        // Prompt completion and hop cancellation do not have a fixed wire order.
+        for _ in 0..2 {
+            let (frame, updates) = peer
+                .until(|f| f["method"] == "$/cancel_request" || f["id"] == "first")
+                .await;
+            failed.extend(updates);
+            if frame["method"] == "$/cancel_request" {
+                hop_cancel = frame["params"]["requestId"].clone();
+            } else {
+                stop = frame["result"]["stopReason"].clone();
+            }
+        }
+        assert_eq!(hop_cancel, first["id"]);
+        assert_eq!(stop, if time_out { "end_turn" } else { "cancelled" });
+        assert_failed_once(&failed, "unanswered");
+
+        jump_clock(Duration::from_secs(3)).await;
+        peer.request("ordinary", "_querymt/capabilities", json!({}))
+            .await;
+        peer.result("ordinary").await;
+        peer.reply(
+            &sibling,
+            json!({"result":{"content":[{"type":"text","text":"sibling result"}]}}),
+        )
+        .await;
+        let (reply, updates) = peer.result("sibling").await;
+        assert_eq!(reply["stopReason"], "end_turn");
+        assert!(
+            updates
+                .iter()
+                .any(|f| f["params"]["update"]["toolCallId"] == "sibling"
+                    && f["params"]["update"]["status"] == "completed")
+        );
+
+        rig.provider.call_next("new", "native_probe", json!({}));
+        peer.start_prompt("new", &first_session).await;
+        let (next, _) = peer.until(|f| f["method"] == "mcp/message").await;
+        assert_eq!(next["params"]["method"], "tools/call");
+        assert_ne!(next["id"], first["id"]);
+        peer.send_frame(json!({"jsonrpc":"2.0", "id":first["id"],
+            "error":{"code":-32002,"message":"late"}}))
+            .await;
+        peer.request("barrier", "_querymt/capabilities", json!({}))
+            .await;
+        let (_, before_reply) = peer.result("barrier").await;
+        assert!(!before_reply.iter().any(|f| f["id"] == "new"));
+        peer.reply(
+            &next,
+            json!({"result":{"content":[{"type":"text","text":"new result"}]}}),
+        )
+        .await;
+        let (reply, updates) = peer.result("new").await;
+        assert_eq!(reply["stopReason"], "end_turn");
+        assert!(
+            updates
+                .iter()
+                .any(|f| f["params"]["update"]["toolCallId"] == "new"
+                    && f["params"]["update"]["status"] == "completed")
+        );
+        let seen = rig.provider.seen.lock();
+        let latest = seen.last().unwrap().tool_results.last().unwrap();
+        assert_eq!(latest.parts[0].as_text(), Some("new result"));
+    }
+
+    async fn pair(
+        rig: &Rig,
+        websocket: bool,
+    ) -> (
+        NativeJsonPeer,
+        NativeJsonPeer,
+        Option<AbortOnDropHandle<()>>,
+    ) {
+        if !websocket {
+            let (a, a_rx) =
+                super::super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None)
+                    .await;
+            let (b, b_rx) =
+                super::super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None)
+                    .await;
+            return (
+                NativeJsonPeer::Embedded(a, a_rx),
+                NativeJsonPeer::Embedded(b, b_rx),
+                None,
+            );
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+        let app = router(rig.handle.clone());
+        let server = AbortOnDropHandle::new(tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        }));
+        let connect = || async {
+            let (socket, _) = timeout(Duration::from_secs(5), connect_async(&url))
+                .await
+                .unwrap()
+                .unwrap();
+            NativeJsonPeer::WebSocket(socket)
+        };
+        (connect().await, connect().await, Some(server))
+    }
+
+    async fn rig(base: &std::path::Path) -> Rig {
+        rig_with_permission_timeout(base, 2).await
+    }
+
+    async fn rig_with_permission_timeout(_base: &std::path::Path, seconds: u64) -> Rig {
+        #[cfg(unix)]
+        let base = [querymt_agent_kernel::test_utils::mcp_resume_rig::stdio(
+            _base,
+            "base",
+            "base_probe",
+        )];
+        #[cfg(not(unix))]
+        let base = [];
+        let permissions: crate::config::PermissionsConfig = serde_json::from_value(json!({
+            "ask": ["project.provider_probe"], "timeout_sec": seconds
+        }))
+        .unwrap();
+        Rig::build_with(
+            &base,
+            |builder| builder.with_permissions(permissions.to_permissions()),
+            crate::local_handle,
+        )
+        .await
+    }
+
+    async fn setup(rig: &Rig, a: &mut NativeJsonPeer, b: &mut NativeJsonPeer) -> (Value, Value) {
+        for peer in [&mut *a, &mut *b] {
+            peer.request("init", "initialize", json!({"protocolVersion": 1}))
+                .await;
+            assert_eq!(
+                peer.result("init").await.0["agentCapabilities"]["mcpCapabilities"]["acp"],
+                true
+            );
+        }
+        a.request(
+            "session",
+            "session/new",
+            json!({"cwd": rig.dir(), "mcpServers": [
+                {"type": "acp", "name": "ordinary", "serverId": "same-id"}
+            ]}),
+        )
+        .await;
+        a.list_tool("ordinary_probe").await;
+        let session = a.result("session").await.0["sessionId"].clone();
+        assert!(session.is_string());
+        assert_provider_method_listing(b, true).await;
+        b.request(
+            "attach",
+            ATTACH,
+            json!({"sessionId": session, "server": {
+                "type": "acp", "name": "project", "serverId": "same-id"
+            }}),
+        )
+        .await;
+        b.list_tool("provider_probe").await;
+        let (result, before) = b.result("attach").await;
+        assert_no_session_delivery(&before);
+        let attachment = result["attachmentId"].clone();
+        assert!(attachment.is_string());
+        (session, attachment)
+    }
+
+    async fn assert_provider_method_listing(peer: &mut NativeJsonPeer, expected: bool) {
+        peer.request("capabilities", "_querymt/capabilities", json!({}))
+            .await;
+        let (report, before) = peer.result("capabilities").await;
+        assert_no_session_delivery(&before);
+        let methods = report["methods"].as_array().expect("capabilities methods");
+        for wire_name in [ATTACH, DETACH] {
+            let normalized = wire_name.strip_prefix('_').unwrap();
+            assert_eq!(
+                methods
+                    .iter()
+                    .filter(|method| *method == normalized)
+                    .count(),
+                usize::from(expected),
+                "{normalized}: {methods:?}"
+            );
+            assert!(!methods.contains(&json!(wire_name)));
+        }
+    }
+
+    #[tokio::test]
+    async fn stock_clients_discover_both_methods_on_json() {
+        for websocket in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let rig = rig(base.path()).await;
+            let (mut a, mut b, _server) = pair(&rig, websocket).await;
+            assert_provider_method_listing(&mut b, false).await;
+            let (session, attachment) = setup(&rig, &mut a, &mut b).await;
+            b.request(
+                "detach",
+                DETACH,
+                json!({"sessionId": session, "attachmentId": attachment}),
+            )
+            .await;
+            assert_eq!(b.result("detach").await.0, json!({}));
+            assert!(!has(
+                &rig.offered(session.as_str().unwrap()).await,
+                "provider_probe"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_joins_without_taking_control_permission_belongs_to_the_session_provider_reference_is_not_setup()
+     {
+        for websocket in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let rig = rig(base.path()).await;
+            let (mut a, mut b, _server) = pair(&rig, websocket).await;
+            let (session, attachment) = setup(&rig, &mut a, &mut b).await;
+            let id = session.as_str().unwrap();
+            let offered = rig.offered(id).await;
+            assert!(has(&offered, "ordinary_probe") && has(&offered, "provider_probe"));
+            a.request(
+                "resume",
+                "session/resume",
+                json!({"sessionId": session, "cwd": rig.dir(), "mcpServers": []}),
+            )
+            .await;
+            a.result("resume").await;
+            let offered = rig.offered(id).await;
+            assert!(!has(&offered, "ordinary_probe") && has(&offered, "provider_probe"));
+            #[cfg(unix)]
+            assert!(has(&offered, "base_probe"));
+
+            rig.provider
+                .call_next("unanswered", "provider_probe", json!({"value": 7}));
+            a.start_prompt("unanswered", &session).await;
+            let permission = a.permission(&session, "unanswered").await;
+            b.reply(&permission, selected("allow_once")).await;
+            b.assert_provider_only().await;
+            let (result, frames) = a.result("unanswered").await;
+            assert_eq!(result["stopReason"], "end_turn");
+            assert_failed_once(&frames, "unanswered");
+            b.assert_provider_only().await;
+
+            rig.provider
+                .call_next("fresh", "provider_probe", json!({"value": 9}));
+            a.start_prompt("fresh", &session).await;
+            let permission = a.permission(&session, "fresh").await;
+            a.reply(&permission, selected("allow_once")).await;
+            let (call, before) = b.until(|m| m["method"] == "mcp/message").await;
+            assert_no_session_delivery(&before);
+            assert_eq!(call["params"]["method"], "tools/call");
+            assert_eq!(call["params"]["params"]["name"], "provider_probe");
+            assert_eq!(call["params"]["params"]["arguments"], json!({"value": 9}));
+            assert_unattributed(&call);
+            b.send_frame(json!({"jsonrpc": "2.0", "id": call["id"], "error": {
+                "code": -32602, "message": "Attribution required"
+            }}))
+            .await;
+            let (result, frames) = a.result("fresh").await;
+            assert_eq!(result["stopReason"], "end_turn");
+            assert_failed_once(&frames, "fresh");
+            b.assert_provider_only().await;
+            b.request(
+                "detach",
+                DETACH,
+                json!({"sessionId": session, "attachmentId": attachment}),
+            )
+            .await;
+            assert_eq!(b.result("detach").await.0, json!({}));
+            assert!(!has(&rig.offered(id).await, "provider_probe"));
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Loss {
+        BeforeApproval,
+        ChannelDuringCall,
+        RegistrationDuringCall,
+    }
+
+    #[tokio::test]
+    async fn provider_drops_during_a_turn() {
+        for websocket in [false, true] {
+            for loss in [
+                Loss::BeforeApproval,
+                Loss::ChannelDuringCall,
+                Loss::RegistrationDuringCall,
+            ] {
+                exercise_provider_loss(websocket, loss).await;
+            }
+        }
+    }
+
+    async fn exercise_provider_loss(websocket: bool, loss: Loss) {
+        let base = tempfile::tempdir().unwrap();
+        // Keep approval pending beyond the wire wait: a timeout can trigger a
+        // model refresh whose toolsChanged would mask a missing revocation hint.
+        let rig = rig_with_permission_timeout(base.path(), 30).await;
+        let (mut a, mut b, _server) = pair(&rig, websocket).await;
+        let (session, _) = setup(&rig, &mut a, &mut b).await;
+        // Consume the attach hint before waiting for a second hint from revocation.
+        a.until(|m| m["method"] == TOOLS_CHANGED).await;
+        rig.provider
+            .call_next("pending", "provider_probe", json!({}));
+        a.start_prompt("pending", &session).await;
+        let permission = a.permission(&session, "pending").await;
+        let grant_first = !matches!(loss, Loss::BeforeApproval);
+        let call = if grant_first {
+            a.reply(&permission, selected("allow_once")).await;
+            let (call, _) = b.until(|m| m["method"] == "mcp/message").await;
+            assert_eq!(call["params"]["method"], "tools/call");
+            Some(call)
+        } else {
+            None
+        };
+        let mut live_peer = Some(b);
+        if matches!(loss, Loss::RegistrationDuringCall) {
+            live_peer
+                .as_mut()
+                .unwrap()
+                .send_frame(json!({"jsonrpc": "2.0", "id": call.unwrap()["id"],
+                    "error": {"code": -32002, "message": "Registration released"}}))
+                .await;
+        } else {
+            drop(live_peer.take());
+        }
+        let (hint, mut frames) = a.until(|m| m["method"] == TOOLS_CHANGED).await;
+        assert_eq!(hint["params"]["session_id"], session);
+        if !grant_first {
+            a.reply(&permission, selected("allow_once")).await;
+        }
+        let result = if let Some(response) = frames.iter().find(|m| m["id"] == "pending") {
+            response["result"].clone()
+        } else {
+            let (result, later) = a.result("pending").await;
+            frames.extend(later);
+            result
+        };
+        assert_eq!(result["stopReason"], "end_turn");
+        assert_failed_once(&frames, "pending");
+        a.request(
+            "inventory",
+            "_querymt/session/tools",
+            json!({"sessionId": session}),
+        )
+        .await;
+        let (inventory, _) = a.result("inventory").await;
+        let servers = inventory["servers"].as_array().unwrap();
+        assert!(servers.iter().any(|server| server["name"] == "ordinary"));
+        assert!(!servers.iter().any(|server| server["name"] == "project"));
+        a.start_prompt("next", &session).await;
+        assert_eq!(a.result("next").await.0["stopReason"], "end_turn");
+        assert!(has(&rig.provider.last_tools(), "ordinary_probe"));
+        assert!(!has(&rig.provider.last_tools(), "provider_probe"));
+        if let Some(b) = live_peer.as_mut() {
+            b.assert_provider_only().await;
+        }
+    }
+}
+
 async fn load_embedded_session(
     connection: &super::websocket::EmbeddedAcpConnection,
     rx: &mut mpsc::Receiver<String>,
@@ -3714,6 +4743,151 @@ async fn load_embedded_session(
         .unwrap();
     let loaded = embedded_messages_until(rx, |m| m["id"] == "load").await;
     assert!(loaded.last().unwrap()["error"].is_null(), "{loaded:?}");
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_pending_work_on_embedded_json() {
+    pending_embedded_disconnect(true).await;
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_pending_work_on_embedded_json_drop() {
+    pending_embedded_disconnect(false).await;
+}
+
+async fn pending_embedded_disconnect(explicit_close: bool) {
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::Rig;
+    use serde_json::json;
+
+    let rig = Rig::new(&[]).await;
+    let (mut connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(rig.handle.clone(), None).await;
+    connection
+        .receive_json(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": 1}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    let initialized = embedded_messages_until(&mut rx, |m| m["id"] == 1).await;
+    assert!(initialized.last().unwrap()["result"].is_object());
+
+    connection
+        .receive_json(
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+            "params": {"cwd": rig.dir(), "mcpServers": [
+                {"type": "acp", "name": "project", "serverId": "p7"}
+            ]}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    let frames =
+        embedded_messages_until(&mut rx, |m| m["method"] == "mcp/message" || m["id"] == 2).await;
+    let discover = frames.last().unwrap();
+    assert_eq!(
+        discover["params"]["method"], "server/discover",
+        "{discover}"
+    );
+    assert!(discover["params"].get("sessionId").is_none());
+    if explicit_close {
+        connection.close().await;
+    }
+    drop(connection);
+    let tail = timeout(Duration::from_secs(5), async {
+        let mut tail = Vec::new();
+        while let Some(frame) = rx.recv().await {
+            tail.push(serde_json::from_str::<serde_json::Value>(&frame).unwrap());
+        }
+        tail
+    })
+    .await
+    .expect("disconnect stops dispatch and releases the output producer");
+    assert!(!tail.iter().any(|frame| frame["method"] == "mcp/message"));
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_pending_work_on_websocket() {
+    pending_websocket_disconnect(true).await;
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_pending_work_on_websocket_eof() {
+    pending_websocket_disconnect(false).await;
+}
+
+async fn pending_websocket_disconnect(close_handshake: bool) {
+    use futures_util::{SinkExt, StreamExt};
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::{Rig, has};
+    use serde_json::{Value, json};
+    use std::net::SocketAddr;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    use tokio_util::task::AbortOnDropHandle;
+
+    let rig = Rig::new(&[]).await;
+    let session = rig.new_session(vec![]).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+    let app = router(rig.handle.clone());
+    let _server = AbortOnDropHandle::new(tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    }));
+    let (mut socket, _) = timeout(Duration::from_secs(5), connect_async(&url))
+        .await
+        .unwrap()
+        .unwrap();
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": 1}});
+    socket
+        .send(Message::Text(init.to_string().into()))
+        .await
+        .unwrap();
+    let initialized: Value = timeout(Duration::from_secs(5), async {
+        let msg = socket.next().await.unwrap().unwrap();
+        serde_json::from_str(msg.to_text().unwrap()).unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(initialized["result"].is_object(), "{initialized}");
+    let resume = json!({"jsonrpc": "2.0", "id": 2, "method": "session/resume",
+    "params": {"sessionId": session, "cwd": rig.dir(), "mcpServers": [
+        {"type": "acp", "name": "project", "serverId": "p7"}
+    ]}});
+    socket
+        .send(Message::Text(resume.to_string().into()))
+        .await
+        .unwrap();
+    let discover: Value = timeout(Duration::from_secs(5), async {
+        loop {
+            let msg = socket.next().await.unwrap().unwrap();
+            let frame: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if frame["method"] == "mcp/message" || frame["id"] == 2 {
+                return frame;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        discover["params"]["method"], "server/discover",
+        "{discover}"
+    );
+    assert!(discover["params"].get("sessionId").is_none());
+    if close_handshake {
+        socket.close(None).await.unwrap();
+    }
+    drop(socket);
+    let tools = timeout(Duration::from_secs(5), rig.offered(&session))
+        .await
+        .expect("disconnect releases the resume mutation permit");
+    assert!(!has(&tools, "native_probe"));
 }
 
 #[tokio::test]

@@ -25,11 +25,12 @@
 
 use crate::acp::client_bridge::{ClientBridgeMessage, ClientBridgeSender};
 use crate::acp::protocol::{Error, ExtNotification, RequestPermissionResponse};
+use crate::acp::protocol::{MessageMcpNotification, MessageMcpRequest};
 use crate::acp::shared::{
-    AcpLiveEventTranslator, PendingElicitationMap, RpcDispatchContext, RpcDispatchState,
-    RpcMessage, SessionOwnerMap, convert_elicitation_response_value,
-    convert_permission_response_value, create_elicitation_request,
-    dispatch_rpc_message_with_context, is_event_owned,
+    AcpLiveEventTranslator, PendingElicitationMap, RpcDispatchContext, RpcMessage, SessionOwnerMap,
+    convert_elicitation_response_value, convert_permission_response_value,
+    create_elicitation_request, handle_rpc_message_scoped, is_event_owned,
+    queue_rpc_output_with_frames,
 };
 use crate::acp::shutdown;
 use crate::event_fanout::EventFanout;
@@ -44,16 +45,25 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use futures_util::{sink::SinkExt, stream::StreamExt as FuturesStreamExt};
+use futures_util::{Sink, Stream, future::poll_fn};
+use querymt_agent_acp::native_mcp::{
+    MESSAGE_METHOD, decode_carrier, decode_reply,
+    driver::{NativeMcpDriver, NativeMcpLink},
+};
+use querymt_agent_kernel::agent::local_session::WeakLocalSession;
+use querymt_agent_kernel::agent::native_mcp::{NativeMcpFailure, NativeMcpScope};
 #[cfg(feature = "remote")]
 use querymt_agent_mesh::RemoteMeshExt as _;
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
+use std::task::{Context, Poll};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::time::Duration;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 /// State for standalone WebSocket ACP server
@@ -100,12 +110,13 @@ pub struct EmbeddedAcpServer {
 pub struct EmbeddedAcpConnection {
     state: WsServerState,
     connection: ConnectionEventState,
-    bridge_task: Option<tokio::task::JoinHandle<()>>,
+    native: NativeJsonConnection,
+    cleanup: Option<tokio::task::JoinHandle<()>>,
+    output: mpsc::WeakSender<String>,
     session_bridge: ClientBridgeSender,
     translator: Arc<StdMutex<AcpLiveEventTranslator>>,
     session_load: Arc<StdMutex<crate::acp::shared::AcpSessionLoadPreferences>>,
     session_hooks: Option<Arc<dyn crate::acp::shared::AcpSessionHooks>>,
-    closed: bool,
 }
 
 impl EmbeddedAcpServer {
@@ -128,7 +139,8 @@ impl EmbeddedAcpServer {
             .register_connection(conn_id.clone(), false)
             .await;
 
-        let (tx, rx) = mpsc::channel::<String>(100);
+        let (tx, data, control, writer) = JsonWriter::with_capacity(JSON_DATA_CAPACITY - 1);
+        let (output, rx) = mpsc::channel::<String>(1);
         let pending_requests = Arc::new(Mutex::new(HashMap::new()));
         let connection_cancel = CancellationToken::new();
         let (bridge_tx, bridge_rx) = mpsc::channel::<ClientBridgeMessage>(100);
@@ -156,25 +168,50 @@ impl EmbeddedAcpServer {
             crate::acp::shared::AcpSessionLoadPreferences::default(),
         ));
         spawn_event_forwarders(state.clone(), connection.clone(), translator.clone());
+        let native = NativeJsonConnection::new(&connection, data, control);
         let bridge_task = tokio::spawn(run_websocket_bridge(
             bridge_rx,
             tx,
             pending_requests,
             connection.request_counter.clone(),
-            conn_id,
+            conn_id.clone(),
             connection.connection_cancel.clone(),
         ));
+        let output_weak = output.downgrade();
+        let cleanup = tokio::spawn({
+            let state = state.clone();
+            let native = native.clone();
+            let cancel = connection.connection_cancel.clone();
+            async move {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {},
+                    _ = writer.embedded(output) => {},
+                }
+                cancel.cancel();
+                bridge_task.abort();
+                let _ = bridge_task.await;
+                native.shutdown().await;
+                cancel_pending_websocket_requests(&native.link.edge.pending_requests).await;
+                state
+                    .elicitation_recovery
+                    .remove_connection(&conn_id, state.agent.as_ref())
+                    .await;
+                reconcile_websocket_disconnect(&state, &conn_id).await;
+            }
+        });
 
         (
             EmbeddedAcpConnection {
                 state,
                 connection,
-                bridge_task: Some(bridge_task),
+                native,
+                cleanup: Some(cleanup),
+                output: output_weak,
                 session_bridge,
                 translator,
                 session_load,
                 session_hooks,
-                closed: false,
             },
             rx,
         )
@@ -195,139 +232,49 @@ impl EmbeddedAcpConnection {
 
     /// Route a client request or response into the existing ACP WebSocket engine.
     pub async fn receive_json(&self, json: &str) -> Result<(), serde_json::Error> {
-        let inbound = serde_json::from_str::<InboundWsMessage>(json)?;
-        match inbound {
-            InboundWsMessage::Response { id, result, error } => {
-                route_websocket_response(&self.connection.pending_requests, id, result, error)
-                    .await;
-            }
-            InboundWsMessage::Request(request) => {
-                let attach_session = (request.method.trim_start_matches('_')
-                    == crate::control::elicitation_recovery::ELICITATION_RECOVERY_ATTACH_METHOD)
-                    .then(|| {
-                        serde_json::from_value::<crate::control::elicitation_recovery::AttachPendingElicitationSessionRequest>(
-                            request.params.clone(),
-                        )
-                        .ok()
-                        .map(|request| request.session_id)
-                    })
-                    .flatten();
-                let permission_attach_session = (request.method
-                    == crate::acp::protocol::AGENT_METHOD_NAMES.session_load
-                    || request.method == crate::acp::protocol::AGENT_METHOD_NAMES.session_resume)
-                    .then(|| {
-                        request
-                            .params
-                            .get("sessionId")
-                            .and_then(|value| value.as_str())
-                            .map(str::to_string)
-                    })
-                    .flatten()
-                    .or_else(|| attach_session.clone());
-                let state = self.state.clone();
-                let connection = self.connection.clone();
-                let bridge = self.session_bridge.clone();
-                let translator = self.translator.clone();
-                let session_load = self.session_load.clone();
-                let session_hooks = self.session_hooks.clone();
-                tokio::spawn(async move {
-                    dispatch_rpc_message_with_context(
-                        RpcDispatchState {
-                            agent: state.agent.clone(),
-                            session_owners: state.session_owners.clone(),
-                            pending_elicitations: state.pending_elicitations.clone(),
-                            conn_id: connection.conn_id.clone(),
-                            tx: connection.tx.clone(),
-                        },
-                        request,
-                        RpcDispatchContext {
-                            session_hooks,
-                            session_bridge: Some(bridge),
-                            elicitation_recovery: Some(state.elicitation_recovery.clone()),
-                            translator: Some(translator),
-                            session_load: Some(session_load),
-                            delivery: Some(connection.delivery.clone()),
-                        },
-                    )
-                    .await;
-                    if let Some(session_id) = permission_attach_session
-                        && state
-                            .session_owners
-                            .owns_interactions(&session_id, &connection.conn_id)
-                            .await
-                    {
-                        redeliver_pending_permissions(&state.agent, &session_id, &connection).await;
-                    }
-                    if let Some(session_id) = attach_session
-                        && state
-                            .session_owners
-                            .lock()
-                            .await
-                            .get(&session_id)
-                            .is_some_and(|owners| owners.contains(&connection.conn_id))
-                    {
-                        deliver_attached_interactions(
-                            &state.agent,
-                            &state.elicitation_recovery,
-                            &session_id,
-                            &connection,
-                        )
-                        .await;
-                    }
-                });
-            }
+        if self.connection.connection_cancel.is_cancelled() {
+            return Err(serde::de::Error::custom("ACP connection closed"));
         }
+        let inbound = serde_json::from_str::<InboundWsMessage>(json)?;
+        self.native
+            .receive(inbound, json.len(), &self.state, || RpcDispatchContext {
+                session_hooks: self.session_hooks.clone(),
+                session_bridge: Some(self.session_bridge.clone()),
+                elicitation_recovery: Some(self.state.elicitation_recovery.clone()),
+                translator: Some(self.translator.clone()),
+                session_load: Some(self.session_load.clone()),
+                delivery: Some(self.connection.delivery.clone()),
+            })
+            .await;
         Ok(())
     }
 
     /// Enqueue a transport-level response or notification produced by an embedding hook.
     pub async fn send_json(&self, json: String) -> Result<(), mpsc::error::SendError<String>> {
+        if self.connection.connection_cancel.is_cancelled()
+            || self
+                .output
+                .upgrade()
+                .is_none_or(|output| output.is_closed())
+        {
+            return Err(mpsc::error::SendError(json));
+        }
         self.connection.tx.send(json).await
     }
 
     /// Close the connection and run the same bridge, pending-request, and session cleanup as WebSocket.
-    ///
-    /// This future must run to completion; cancellation can leave cleanup incomplete.
     pub async fn close(&mut self) {
-        if self.closed {
-            return;
-        }
-        self.closed = true;
         self.connection.connection_cancel.cancel();
-        if let Some(task) = self.bridge_task.take() {
-            task.abort();
+        if let Some(task) = &mut self.cleanup {
+            let _ = task.await;
+            self.cleanup = None;
         }
-        cancel_pending_websocket_requests(&self.connection.pending_requests).await;
-        self.state
-            .elicitation_recovery
-            .remove_connection(&self.connection.conn_id, self.state.agent.as_ref())
-            .await;
-        reconcile_websocket_disconnect(&self.state, &self.connection.conn_id).await;
     }
 }
 
 impl Drop for EmbeddedAcpConnection {
     fn drop(&mut self) {
         self.connection.connection_cancel.cancel();
-        if let Some(task) = self.bridge_task.take() {
-            task.abort();
-        }
-        if !self.closed
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            self.closed = true;
-            let state = self.state.clone();
-            let pending_requests = self.connection.pending_requests.clone();
-            let conn_id = self.connection.conn_id.clone();
-            runtime.spawn(async move {
-                cancel_pending_websocket_requests(&pending_requests).await;
-                state
-                    .elicitation_recovery
-                    .remove_connection(&conn_id, state.agent.as_ref())
-                    .await;
-                reconcile_websocket_disconnect(&state, &conn_id).await;
-            });
-        }
     }
 }
 
@@ -335,6 +282,7 @@ impl Drop for EmbeddedAcpConnection {
 pub(crate) struct PendingWsRequest {
     pub(crate) method: &'static str,
     pub(crate) response_tx: oneshot::Sender<Result<serde_json::Value, serde_json::Value>>,
+    pub(crate) write: Option<Arc<NativeWrite>>,
 }
 
 pub(crate) type PendingWsRequestMap = Arc<Mutex<HashMap<String, PendingWsRequest>>>;
@@ -359,6 +307,599 @@ enum InboundWsMessage {
     },
 }
 
+const MCP_JSON_FRAME_LIMIT: usize = 2 * 1024 * 1024;
+const JSON_DATA_CAPACITY: usize = 100;
+const JSON_CONTROL_CAPACITY: usize = 16;
+
+struct JsonFrame {
+    json: String,
+    native: Option<Arc<NativeWrite>>,
+}
+
+impl From<String> for JsonFrame {
+    fn from(json: String) -> Self {
+        Self { json, native: None }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct NativeWrite {
+    cancel: CancellationToken,
+    started: StdMutex<bool>,
+}
+
+impl NativeWrite {
+    fn started(&self) -> bool {
+        *self.started.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl JsonFrame {
+    fn publish<E>(self, send: impl FnOnce(String) -> Result<(), E>) -> Result<bool, E> {
+        if let Some(native) = self.native {
+            let mut started = native.started.lock().unwrap_or_else(|e| e.into_inner());
+            if native.cancel.is_cancelled() {
+                return Ok(false);
+            }
+            send(self.json)?;
+            *started = true;
+        } else {
+            send(self.json)?;
+        }
+        Ok(true)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct JsonSender {
+    inner: JsonSenderInner,
+}
+
+#[derive(Clone)]
+enum JsonSenderInner {
+    Writer(mpsc::Sender<JsonFrame>),
+    #[cfg(test)]
+    Direct(mpsc::Sender<String>),
+}
+
+#[cfg(test)]
+impl From<mpsc::Sender<String>> for JsonSender {
+    fn from(tx: mpsc::Sender<String>) -> Self {
+        Self {
+            inner: JsonSenderInner::Direct(tx),
+        }
+    }
+}
+
+impl JsonSender {
+    async fn send(&self, json: String) -> Result<(), mpsc::error::SendError<String>> {
+        match &self.inner {
+            JsonSenderInner::Writer(tx) => tx
+                .send(json.into())
+                .await
+                .map_err(|e| mpsc::error::SendError(e.0.json)),
+            #[cfg(test)]
+            JsonSenderInner::Direct(tx) => tx.send(json).await,
+        }
+    }
+}
+
+struct JsonWriter {
+    data: mpsc::Receiver<JsonFrame>,
+    control: mpsc::Receiver<String>,
+    flushing: bool,
+}
+
+impl JsonWriter {
+    fn new() -> (
+        JsonSender,
+        mpsc::Sender<JsonFrame>,
+        mpsc::Sender<String>,
+        Self,
+    ) {
+        Self::with_capacity(JSON_DATA_CAPACITY)
+    }
+
+    fn with_capacity(
+        capacity: usize,
+    ) -> (
+        JsonSender,
+        mpsc::Sender<JsonFrame>,
+        mpsc::Sender<String>,
+        Self,
+    ) {
+        let (data_tx, data) = mpsc::channel(capacity);
+        let (control_tx, control) = mpsc::channel(JSON_CONTROL_CAPACITY);
+        let sender = JsonSender {
+            inner: JsonSenderInner::Writer(data_tx.clone()),
+        };
+        (
+            sender,
+            data_tx,
+            control_tx,
+            Self {
+                data,
+                control,
+                flushing: false,
+            },
+        )
+    }
+
+    fn poll_frame(&mut self, cx: &mut Context<'_>) -> Poll<Option<JsonFrame>> {
+        if let Poll::Ready(Some(control)) = self.control.poll_recv(cx) {
+            return Poll::Ready(Some(control.into()));
+        }
+        self.data.poll_recv(cx)
+    }
+
+    fn poll_websocket<S: Sink<Message>>(
+        &mut self,
+        mut sink: Pin<&mut S>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), S::Error>> {
+        if self.flushing {
+            std::task::ready!(sink.as_mut().poll_flush(cx))?;
+            self.flushing = false;
+        }
+        // Use the physical sink, not SplitSink's single-item staging slot.
+        std::task::ready!(sink.as_mut().poll_ready(cx))?;
+        while let Some(frame) = std::task::ready!(self.poll_frame(cx)) {
+            if frame.publish(|json| sink.as_mut().start_send(Message::Text(json.into())))? {
+                self.flushing = true;
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    async fn embedded(mut self, output: mpsc::Sender<String>) {
+        while let Ok(permit) = output.reserve().await {
+            let frame = tokio::select! {
+                biased;
+                _ = output.closed() => break,
+                frame = poll_fn(|cx| self.poll_frame(cx)) => frame,
+            };
+            let Some(frame) = frame else {
+                break;
+            };
+            let _: Result<_, std::convert::Infallible> = frame.publish(|json| {
+                permit.send(json);
+                Ok(())
+            });
+        }
+    }
+}
+
+#[derive(Default)]
+struct NativeJsonOrder {
+    initialized: bool,
+    declarations: HashMap<String, (WeakLocalSession, HashSet<String>)>,
+}
+
+#[derive(Clone)]
+struct NativeJsonConnection {
+    driver: Arc<NativeMcpDriver>,
+    scope: NativeMcpScope,
+    link: Arc<NativeJsonLink>,
+}
+
+struct NativeJsonLink {
+    edge: ConnectionEventState,
+    data: mpsc::Sender<JsonFrame>,
+    control: mpsc::Sender<String>,
+    order: StdMutex<NativeJsonOrder>,
+    workers: StdMutex<TaskTracker>,
+}
+
+impl NativeJsonConnection {
+    fn new(
+        edge: &ConnectionEventState,
+        data: mpsc::Sender<JsonFrame>,
+        control: mpsc::Sender<String>,
+    ) -> Self {
+        let link = Arc::new(NativeJsonLink {
+            edge: edge.clone(),
+            data,
+            control,
+            order: StdMutex::default(),
+            workers: StdMutex::new(TaskTracker::new()),
+        });
+        let driver = Arc::new(NativeMcpDriver::new(
+            link.clone(),
+            edge.connection_cancel.clone(),
+        ));
+        let scope = NativeMcpScope::new(driver.clone(), edge.connection_cancel.clone());
+        Self {
+            driver,
+            scope,
+            link,
+        }
+    }
+
+    async fn receive(
+        &self,
+        inbound: InboundWsMessage,
+        wire_size: usize,
+        state: &WsServerState,
+        context: impl FnOnce() -> RpcDispatchContext,
+    ) {
+        match inbound {
+            InboundWsMessage::Request(request) => {
+                if !self.handle_carrier(&request, wire_size) {
+                    self.spawn_rpc(state.clone(), request, context());
+                }
+            }
+            InboundWsMessage::Response { id, result, error } => {
+                route_websocket_response_sized(
+                    &self.link.edge.pending_requests,
+                    id,
+                    result,
+                    error,
+                    wire_size,
+                )
+                .await;
+            }
+        }
+    }
+
+    fn handle_carrier(&self, request: &RpcMessage, wire_size: usize) -> bool {
+        if request.method != MESSAGE_METHOD {
+            return false;
+        }
+        if let Some(id) = &request.id {
+            if wire_size > MCP_JSON_FRAME_LIMIT {
+                self.reject(id, -32004, "MCP frame limit exceeded");
+            } else {
+                self.reject(id, -32600, "Invalid Request");
+            }
+        } else if wire_size <= MCP_JSON_FRAME_LIMIT
+            && let Ok(notification) =
+                serde_json::from_value::<MessageMcpNotification>(request.params.clone())
+        {
+            self.driver.notification(notification);
+        }
+        true
+    }
+
+    fn reject(&self, id: &Value, code: i32, message: &str) {
+        let serialize = |id: &Value| {
+            serde_json::json!({"jsonrpc": "2.0", "id": id,
+            "error": {"code": code, "message": message}})
+            .to_string()
+        };
+        let mut json = serialize(id);
+        if json.len() > MCP_JSON_FRAME_LIMIT {
+            json = serialize(&Value::Null);
+        }
+        // Invalid reverse carriers cannot close the ordinary ACP connection.
+        let _ = self.link.control.try_send(json);
+    }
+
+    fn spawn_rpc(&self, state: WsServerState, request: RpcMessage, context: RpcDispatchContext) {
+        let cancel = self.link.edge.connection_cancel.clone();
+        let workers = self.link.workers.lock().unwrap_or_else(|e| e.into_inner());
+        if cancel.is_cancelled() {
+            return;
+        }
+        let native = self.clone();
+        workers.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {},
+                _ = native.dispatch_with_recovery(&state, request, context) => {},
+            }
+        });
+    }
+
+    async fn shutdown(&self) {
+        self.link.edge.connection_cancel.cancel();
+        let workers = {
+            let workers = self.link.workers.lock().unwrap_or_else(|e| e.into_inner());
+            workers.close();
+            workers.clone()
+        };
+        workers.wait().await;
+        self.driver.shutdown().await;
+    }
+
+    async fn dispatch_with_recovery(
+        &self,
+        state: &WsServerState,
+        request: RpcMessage,
+        context: RpcDispatchContext,
+    ) {
+        let edge = &self.link.edge;
+        let attach_session = (request.method.trim_start_matches('_')
+            == crate::control::elicitation_recovery::ELICITATION_RECOVERY_ATTACH_METHOD)
+            .then(|| {
+                serde_json::from_value::<
+                    crate::control::elicitation_recovery::AttachPendingElicitationSessionRequest,
+                >(request.params.clone())
+                .ok()
+                .map(|request| request.session_id)
+            })
+            .flatten();
+        let permission_attach_session =
+            if matches!(request.method.as_str(), "session/load" | "session/resume") {
+                request.params["sessionId"].as_str().map(str::to_owned)
+            } else {
+                attach_session.clone()
+            };
+        self.dispatch(state, request, context).await;
+        if let Some(session_id) = permission_attach_session
+            && state
+                .session_owners
+                .owns_interactions(&session_id, &edge.conn_id)
+                .await
+        {
+            redeliver_pending_permissions(&state.agent, &session_id, edge).await;
+        }
+        if let Some(session_id) = attach_session
+            && state
+                .session_owners
+                .lock()
+                .await
+                .get(&session_id)
+                .is_some_and(|owners| owners.contains(&edge.conn_id))
+        {
+            deliver_attached_interactions(
+                &state.agent,
+                &state.elicitation_recovery,
+                &session_id,
+                edge,
+            )
+            .await;
+        }
+    }
+
+    async fn dispatch(
+        &self,
+        state: &WsServerState,
+        request: RpcMessage,
+        context: RpcDispatchContext,
+    ) {
+        let setup = match request.method.as_str() {
+            "initialize" => JsonSetup::Initialize,
+            "session/new" | "session/load" | "session/resume" => JsonSetup::Declare {
+                session: (request.method != "session/new")
+                    .then(|| request.params["sessionId"].as_str().map(str::to_owned))
+                    .flatten(),
+                servers: request.params["mcpServers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|server| server["type"] == "acp")
+                    .filter_map(|server| server["serverId"].as_str())
+                    .filter(|id| id.len() <= 1024)
+                    .take(128)
+                    .map(str::to_owned)
+                    .collect(),
+            },
+            "session/close" | "session/delete" => request.params["sessionId"]
+                .as_str()
+                .map_or(JsonSetup::None, |id| JsonSetup::Remove(id.to_owned())),
+            _ => JsonSetup::None,
+        };
+        let initialized = self
+            .link
+            .order
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .initialized;
+        let (scope, provisional) = if initialized && matches!(&setup, JsonSetup::Declare { .. }) {
+            let (scope, provisional) = self.scope.begin_setup();
+            (Some(scope), Some(provisional))
+        } else if matches!(&setup, JsonSetup::Initialize)
+            || (initialized
+                && (crate::acp::extension::is_mcp_provider_method(&request.method)
+                    || matches!(
+                        request.method.as_str(),
+                        "_querymt/capabilities" | "querymt/capabilities"
+                    )))
+        {
+            (Some(self.scope.clone()), None)
+        } else {
+            (None, None)
+        };
+        let cancel = &self.link.edge.connection_cancel;
+        let dispatch = handle_rpc_message_scoped(
+            state.agent.as_ref(),
+            &state.session_owners,
+            &state.pending_elicitations,
+            &self.link.edge.conn_id,
+            request,
+            context,
+            scope.as_ref(),
+        );
+        let output = if scope.is_some() {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return,
+                output = dispatch => output,
+            }
+        } else {
+            dispatch.await
+        };
+        let success = output
+            .response
+            .as_ref()
+            .and_then(|response| response.result.as_ref());
+        let (setup, actor) = match (setup, success) {
+            (JsonSetup::Declare { session, servers }, Some(result)) => {
+                let session = session.or_else(|| result["sessionId"].as_str().map(str::to_owned));
+                let mut actor = None;
+                if let Some(id) = &session
+                    && !servers.is_empty()
+                {
+                    actor = state
+                        .agent
+                        .local_session_ref(id)
+                        .await
+                        .ok()
+                        .and_then(|endpoint| endpoint.local().map(|local| local.downgrade()));
+                }
+                (JsonSetup::Declare { session, servers }, actor)
+            }
+            (setup, Some(_)) => (setup, None),
+            (_, None) => (JsonSetup::None, None),
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {},
+            _ = queue_rpc_output_with_frames(state.agent.as_ref(), &self.link.data, output,
+                |json| Some(json.into()), |permit, json| {
+                let mut order = self.link.order.lock().unwrap_or_else(|e| e.into_inner());
+                if cancel.is_cancelled() {
+                    return false;
+                }
+                if let JsonSetup::Declare { session: Some(session), .. } = &setup && actor.is_some() {
+                    order.declarations.retain(|_, (actor, _)| actor.upgrade().is_some_and(|actor| actor.is_alive()));
+                    if order.declarations.len() >= 256 && !order.declarations.contains_key(session) {
+                        cancel.cancel();
+                        return false;
+                    }
+                }
+                permit.send(json.into());
+                match setup {
+                    JsonSetup::Initialize => order.initialized = true,
+                    JsonSetup::Declare { session: Some(session), servers } => {
+                        if let Some(actor) = actor {
+                            order.declarations.insert(session, (actor, servers));
+                            if let Some(provisional) = provisional {
+                                provisional.commit();
+                            }
+                        } else {
+                            order.declarations.remove(&session);
+                        }
+                    }
+                    JsonSetup::Remove(session) => { order.declarations.remove(&session); }
+                    _ => {}
+                }
+                true
+            }) => {},
+        }
+    }
+}
+
+enum JsonSetup {
+    None,
+    Initialize,
+    Declare {
+        session: Option<String>,
+        servers: HashSet<String>,
+    },
+    Remove(String),
+}
+
+#[async_trait::async_trait]
+impl NativeMcpLink for NativeJsonLink {
+    async fn request(
+        &self,
+        mut req: MessageMcpRequest,
+        cancel: CancellationToken,
+    ) -> Result<Value, NativeMcpFailure> {
+        let edge = &self.edge;
+        let mut pending = edge.pending_requests.lock().await;
+        let (id, key, mut response, control, write) = {
+            let order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+            if edge.connection_cancel.is_cancelled() || self.data.is_closed() {
+                return Err(NativeMcpFailure::Disconnected);
+            }
+            if cancel.is_cancelled() {
+                return Err(NativeMcpFailure::Cancelled);
+            }
+            let allowed = req.session_id.as_ref().is_some_and(|id| {
+                order
+                    .declarations
+                    .get(id.0.as_ref())
+                    .is_some_and(|(actor, servers)| {
+                        actor.upgrade().is_some_and(|actor| actor.is_alive())
+                            && servers.contains(req.server_id.0.as_ref())
+                    })
+            });
+            if !allowed {
+                req.session_id = None;
+                req.tool_call_id = None;
+            }
+            let id = next_websocket_request_id(&edge.request_counter, &edge.conn_id)
+                .ok_or(NativeMcpFailure::Overloaded)?;
+            let key = response_id_key(&Value::String(id.clone()));
+            let json = serde_json::to_string(&websocket_request(&id, MESSAGE_METHOD, &req))
+                .map_err(|_| NativeMcpFailure::InvalidCarrier)?;
+            if json.len() > MCP_JSON_FRAME_LIMIT {
+                return Err(NativeMcpFailure::Overloaded);
+            }
+            let permit = self
+                .data
+                .try_reserve()
+                .map_err(|_| NativeMcpFailure::Overloaded)?;
+            let control = self
+                .control
+                .try_reserve()
+                .map_err(|_| NativeMcpFailure::Overloaded)?;
+            let write = Arc::new(NativeWrite {
+                cancel: cancel.clone(),
+                started: StdMutex::new(false),
+            });
+            let (response_tx, response) = oneshot::channel();
+            pending.insert(
+                key.clone(),
+                PendingWsRequest {
+                    method: MESSAGE_METHOD,
+                    response_tx,
+                    write: Some(write.clone()),
+                },
+            );
+            permit.send(JsonFrame {
+                json,
+                native: Some(write.clone()),
+            });
+            (id, key, response, control, write)
+        };
+        drop(pending);
+        let result = tokio::select! {
+            biased;
+            result = &mut response => result,
+            _ = edge.connection_cancel.cancelled() => {
+                edge.pending_requests.lock().await.remove(&key);
+                return Err(NativeMcpFailure::Disconnected);
+            },
+            _ = cancel.cancelled() => {
+                if edge.pending_requests.lock().await.remove(&key).is_some() {
+                    if write.started() {
+                        let json = serde_json::json!({"jsonrpc": "2.0", "method": "$/cancel_request",
+                            "params": {"requestId": id}});
+                        control.send(json.to_string());
+                    }
+                    return Err(NativeMcpFailure::Cancelled);
+                }
+                // The reader already claimed the pending entry for completion.
+                response.await
+            },
+        };
+        match result.map_err(|_| NativeMcpFailure::Disconnected)? {
+            Ok(value) => decode_reply(Ok(decode_carrier(value)?)),
+            Err(value) => {
+                let error = serde_json::from_value::<Error>(value)
+                    .map_err(|_| NativeMcpFailure::InvalidCarrier)?;
+                decode_reply(Err(error))
+            }
+        }
+    }
+}
+
+fn next_websocket_request_id(counter: &AtomicU64, conn_id: &str) -> Option<String> {
+    let mut id = counter.load(Ordering::Relaxed);
+    loop {
+        let next = id.checked_add(1)?;
+        match counter.compare_exchange_weak(id, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Some(format!("querymt:{conn_id}:{id}")),
+            Err(current) => id = current,
+        }
+    }
+}
+
 fn websocket_request<T: serde::Serialize>(
     request_id: &str,
     method: &'static str,
@@ -376,31 +917,48 @@ fn response_id_key(id: &serde_json::Value) -> String {
     serde_json::to_string(id).unwrap_or_else(|_| "null".to_string())
 }
 
+#[cfg(test)]
 pub(crate) async fn route_websocket_response(
     pending_requests: &PendingWsRequestMap,
     id: serde_json::Value,
     result: Option<serde_json::Value>,
     error: Option<serde_json::Value>,
 ) -> bool {
+    route_websocket_response_sized(pending_requests, id, result, error, 0).await
+}
+
+async fn route_websocket_response_sized(
+    pending_requests: &PendingWsRequestMap,
+    id: Value,
+    result: Option<Value>,
+    error: Option<Value>,
+    wire_size: usize,
+) -> bool {
     let key = response_id_key(&id);
-    let pending = pending_requests.lock().await.remove(&key);
-    let Some(pending) = pending else {
-        log::warn!(
-            "Ignoring WebSocket response with unknown request id: {}",
-            key
-        );
+    let mut pending = pending_requests.lock().await;
+    if pending
+        .get(&key)
+        .is_some_and(|request| request.write.as_ref().is_some_and(|write| !write.started()))
+    {
+        return false;
+    }
+    let Some(pending) = pending.remove(&key) else {
+        log::debug!("Ignoring WebSocket response with no pending request");
         return false;
     };
 
-    let response = match error {
-        Some(error) => Err(error),
-        None => Ok(result.unwrap_or(serde_json::Value::Null)),
+    let response = if pending.write.is_some() && wire_size > MCP_JSON_FRAME_LIMIT {
+        Err(serde_json::json!({"code": -32004, "message": "MCP frame limit exceeded"}))
+    } else {
+        match error {
+            Some(error) => Err(error),
+            None => Ok(result.unwrap_or(Value::Null)),
+        }
     };
     if pending.response_tx.send(response).is_err() {
         log::debug!(
-            "WebSocket response receiver dropped: method={} request_id={}",
-            pending.method,
-            key
+            "WebSocket response receiver dropped: method={}",
+            pending.method
         );
     }
     true
@@ -423,35 +981,31 @@ pub(crate) async fn cancel_pending_websocket_requests(pending_requests: &Pending
 }
 
 async fn send_websocket_request<T: serde::Serialize>(
-    tx: &mpsc::Sender<String>,
+    tx: &JsonSender,
     pending_requests: &PendingWsRequestMap,
     request_counter: &AtomicU64,
     conn_id: &str,
     method: &'static str,
     params: &T,
 ) -> Result<PendingWsResponse, Error> {
-    let request_id = format!(
-        "querymt:{}:{}",
-        conn_id,
-        request_counter.fetch_add(1, Ordering::Relaxed)
-    );
+    let request_id =
+        next_websocket_request_id(request_counter, conn_id).ok_or_else(Error::internal_error)?;
     let request_key = response_id_key(&serde_json::Value::String(request_id.clone()));
+    let json = serde_json::to_string(&websocket_request(&request_id, method, params))
+        .map_err(|err| Error::internal_error().data(err.to_string()))?;
     let (response_tx, response_rx) = oneshot::channel();
-    pending_requests.lock().await.insert(
-        request_key.clone(),
-        PendingWsRequest {
-            method,
-            response_tx,
-        },
-    );
-
-    let json = match serde_json::to_string(&websocket_request(&request_id, method, params)) {
-        Ok(json) => json,
-        Err(err) => {
-            pending_requests.lock().await.remove(&request_key);
-            return Err(Error::internal_error().data(err.to_string()));
-        }
-    };
+    {
+        let mut pending = pending_requests.lock().await;
+        pending.retain(|_, request| !request.response_tx.is_closed());
+        pending.insert(
+            request_key.clone(),
+            PendingWsRequest {
+                method,
+                response_tx,
+                write: None,
+            },
+        );
+    }
     if tx.send(json).await.is_err() {
         pending_requests.lock().await.remove(&request_key);
         return Err(Error::internal_error().data("WebSocket connection closed"));
@@ -509,7 +1063,7 @@ async fn wait_for_websocket_elicitation_response(
 
 pub(crate) async fn run_websocket_bridge(
     rx: mpsc::Receiver<ClientBridgeMessage>,
-    tx: mpsc::Sender<String>,
+    tx: impl Into<JsonSender>,
     pending_requests: PendingWsRequestMap,
     request_counter: Arc<AtomicU64>,
     conn_id: String,
@@ -529,13 +1083,14 @@ pub(crate) async fn run_websocket_bridge(
 
 pub(crate) async fn run_websocket_bridge_with_timeout(
     mut rx: mpsc::Receiver<ClientBridgeMessage>,
-    tx: mpsc::Sender<String>,
+    tx: impl Into<JsonSender>,
     pending_requests: PendingWsRequestMap,
     request_counter: Arc<AtomicU64>,
     conn_id: String,
     connection_cancel: CancellationToken,
     request_timeout: Duration,
 ) {
+    let tx = tx.into();
     while let Some(message) = rx.recv().await {
         match message {
             ClientBridgeMessage::Notification(notification) => {
@@ -652,7 +1207,7 @@ pub(crate) async fn run_websocket_bridge_with_timeout(
 }
 
 async fn send_websocket_notification<T: serde::Serialize>(
-    tx: &mpsc::Sender<String>,
+    tx: &JsonSender,
     method: &str,
     params: &T,
 ) -> Result<(), ()> {
@@ -666,7 +1221,7 @@ async fn send_websocket_notification<T: serde::Serialize>(
 }
 
 async fn send_websocket_ext_notification(
-    tx: &mpsc::Sender<String>,
+    tx: &JsonSender,
     notification: ExtNotification,
 ) -> Result<(), ()> {
     let params: serde_json::Value =
@@ -1246,15 +1801,23 @@ pub(crate) fn has_allowed_websocket_origin(headers: &HeaderMap) -> bool {
         // Non-browser ACP clients do not send Origin.
         return true;
     };
-    let (Some(origin), Some(host)) = (
-        origin.to_str().ok(),
-        headers
-            .get(header::HOST)
-            .and_then(|host| host.to_str().ok()),
-    ) else {
+    let Some(origin) = origin
+        .to_str()
+        .ok()
+        .and_then(|origin| origin.parse::<axum::http::Uri>().ok())
+    else {
         return false;
     };
-    let Ok(origin) = origin.parse::<axum::http::Uri>() else {
+    if matches!(
+        origin.scheme_str(),
+        Some("moz-extension" | "chrome-extension" | "safari-web-extension")
+    ) {
+        return true;
+    }
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+    else {
         return false;
     };
     matches!(origin.scheme_str(), Some("http" | "https"))
@@ -1265,7 +1828,7 @@ pub(crate) fn has_allowed_websocket_origin(headers: &HeaderMap) -> bool {
 
 /// Handle a WebSocket connection lifecycle
 async fn handle_websocket_connection(
-    socket: WebSocket,
+    mut socket: WebSocket,
     state: WsServerState,
     secure_recovery_transport: bool,
 ) {
@@ -1276,10 +1839,8 @@ async fn handle_websocket_connection(
         .register_connection(conn_id.clone(), secure_recovery_transport)
         .await;
 
-    let (mut ws_sender, mut ws_receiver) = socket.split();
-    let (tx, mut rx) = mpsc::channel::<String>(100);
+    let (tx, data, control, mut writer) = JsonWriter::new();
     let pending_requests: PendingWsRequestMap = Arc::new(Mutex::new(HashMap::new()));
-    let forwarded_elicitations = Arc::new(Mutex::new(HashSet::new()));
     let request_counter = Arc::new(AtomicU64::new(1));
     let connection_cancel = CancellationToken::new();
     let (bridge_tx, bridge_rx) = mpsc::channel::<ClientBridgeMessage>(100);
@@ -1290,11 +1851,11 @@ async fn handle_websocket_connection(
         .await
         .insert(conn_id.clone(), session_bridge.clone());
 
-    let connection_state = ConnectionEventState {
+    let connection = ConnectionEventState {
         conn_id: conn_id.clone(),
         tx: tx.clone(),
         pending_requests: pending_requests.clone(),
-        forwarded_elicitations,
+        forwarded_elicitations: Arc::new(Mutex::new(HashSet::new())),
         request_counter: request_counter.clone(),
         connection_cancel: connection_cancel.clone(),
         delivery: crate::acp::delivery::ConnectionDelivery::new(
@@ -1302,165 +1863,63 @@ async fn handle_websocket_connection(
             connection_cancel.clone(),
         ),
     };
-    // One projection context per connection: the RPC dispatcher parses the
-    // negotiated Preview capabilities into it at initialize, and the event
-    // forwarders project through it for the lifetime of the connection.
+    // Negotiated Preview capabilities and event projection are connection-local.
     let translator = Arc::new(StdMutex::new(AcpLiveEventTranslator::new()));
     let session_load = Arc::new(StdMutex::new(
         crate::acp::shared::AcpSessionLoadPreferences::default(),
     ));
-    spawn_event_forwarders(state.clone(), connection_state.clone(), translator.clone());
-
+    spawn_event_forwarders(state.clone(), connection.clone(), translator.clone());
     let bridge_task = tokio::spawn(run_websocket_bridge(
         bridge_rx,
-        tx.clone(),
+        tx,
         pending_requests.clone(),
-        request_counter.clone(),
+        request_counter,
         conn_id.clone(),
         connection_cancel.clone(),
     ));
-
-    let mut send_task = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if ws_sender.send(Message::Text(msg.into())).await.is_err() {
-                break;
+    let native = NativeJsonConnection::new(&connection, data, control);
+    let receive = async {
+        while let Some(result) = poll_fn(|cx| {
+            if writer.poll_websocket(Pin::new(&mut socket), cx).is_ready() {
+                return Poll::Ready(None);
             }
-        }
-    });
-
-    let conn_id_receive = conn_id.clone();
-    let state_receive = state.clone();
-    let connection_receive = connection_state.clone();
-    let bridge_receive = session_bridge;
-    let translator_receive = translator.clone();
-    let session_load_receive = session_load.clone();
-    let mut receive_task = tokio::spawn(async move {
-        while let Some(result) = FuturesStreamExt::next(&mut ws_receiver).await {
+            // Continue reading responses while the writer is stalled.
+            Pin::new(&mut socket).poll_next(cx)
+        })
+        .await
+        {
             match result {
-                Ok(Message::Text(text)) => match serde_json::from_str::<InboundWsMessage>(&text) {
-                    Ok(InboundWsMessage::Request(request)) => {
-                        let attach_session = (request.method.trim_start_matches('_')
-                            == crate::control::elicitation_recovery::ELICITATION_RECOVERY_ATTACH_METHOD)
-                            .then(|| {
-                                serde_json::from_value::<crate::control::elicitation_recovery::AttachPendingElicitationSessionRequest>(
-                                    request.params.clone(),
-                                )
-                                .ok()
-                                .map(|request| request.session_id)
+                Ok(Message::Text(text)) => match serde_json::from_str(&text) {
+                    Ok(inbound) => {
+                        native
+                            .receive(inbound, text.len(), &state, || RpcDispatchContext {
+                                session_hooks: None,
+                                session_bridge: Some(session_bridge.clone()),
+                                elicitation_recovery: Some(state.elicitation_recovery.clone()),
+                                translator: Some(translator.clone()),
+                                session_load: Some(session_load.clone()),
+                                delivery: Some(connection.delivery.clone()),
                             })
-                            .flatten();
-                        let permission_attach_session = (request.method
-                            == crate::acp::protocol::AGENT_METHOD_NAMES.session_load
-                            || request.method
-                                == crate::acp::protocol::AGENT_METHOD_NAMES.session_resume)
-                            .then(|| {
-                                request
-                                    .params
-                                    .get("sessionId")
-                                    .and_then(|value| value.as_str())
-                                    .map(str::to_string)
-                            })
-                            .flatten()
-                            .or_else(|| attach_session.clone());
-                        let state_dispatch = state_receive.clone();
-                        let conn_id_dispatch = conn_id_receive.clone();
-                        let connection_dispatch = connection_receive.clone();
-                        let bridge_dispatch = bridge_receive.clone();
-                        let translator_dispatch = translator_receive.clone();
-                        let session_load_dispatch = session_load_receive.clone();
-                        tokio::spawn(async move {
-                            dispatch_rpc_message_with_context(
-                                RpcDispatchState {
-                                    agent: state_dispatch.agent.clone(),
-                                    session_owners: state_dispatch.session_owners.clone(),
-                                    pending_elicitations: state_dispatch
-                                        .pending_elicitations
-                                        .clone(),
-                                    conn_id: conn_id_dispatch.clone(),
-                                    tx: connection_dispatch.tx.clone(),
-                                },
-                                request,
-                                RpcDispatchContext {
-                                    session_hooks: None,
-                                    session_bridge: Some(bridge_dispatch),
-                                    elicitation_recovery: Some(
-                                        state_dispatch.elicitation_recovery.clone(),
-                                    ),
-                                    translator: Some(translator_dispatch.clone()),
-                                    session_load: Some(session_load_dispatch.clone()),
-                                    delivery: Some(connection_dispatch.delivery.clone()),
-                                },
-                            )
-                            .await;
-                            if let Some(session_id) = permission_attach_session
-                                && state_dispatch
-                                    .session_owners
-                                    .owns_interactions(&session_id, &conn_id_dispatch)
-                                    .await
-                            {
-                                redeliver_pending_permissions(
-                                    &state_dispatch.agent,
-                                    &session_id,
-                                    &connection_dispatch,
-                                )
-                                .await;
-                            }
-                            if let Some(session_id) = attach_session
-                                && state_dispatch
-                                    .session_owners
-                                    .lock()
-                                    .await
-                                    .get(&session_id)
-                                    .is_some_and(|owners| owners.contains(&conn_id_dispatch))
-                            {
-                                deliver_attached_interactions(
-                                    &state_dispatch.agent,
-                                    &state_dispatch.elicitation_recovery,
-                                    &session_id,
-                                    &connection_dispatch,
-                                )
-                                .await;
-                            }
-                        });
+                            .await
                     }
-                    Ok(InboundWsMessage::Response { id, result, error }) => {
-                        route_websocket_response(
-                            &connection_receive.pending_requests,
-                            id,
-                            result,
-                            error,
-                        )
-                        .await;
-                    }
-                    Err(err) => {
-                        log::error!("Failed to parse WebSocket JSON-RPC message: {}", err);
-                    }
+                    Err(_) => log::debug!("Invalid WebSocket ACP frame"),
                 },
-                Ok(Message::Close(_)) => {
-                    log::info!("WebSocket closed by client: {}", conn_id_receive);
-                    break;
-                }
-                Ok(Message::Ping(_)) => {
-                    log::trace!("Received ping from {}", conn_id_receive);
-                }
+                Ok(Message::Close(_)) | Err(_) => break,
                 Ok(_) => {}
-                Err(err) => {
-                    log::error!("WebSocket error for {}: {}", conn_id_receive, err);
-                    break;
-                }
             }
         }
-    });
-
+    };
     tokio::select! {
-        _ = &mut send_task => {},
-        _ = &mut receive_task => {},
+        biased;
+        _ = connection_cancel.cancelled() => {},
+        _ = receive => {},
     }
     connection_cancel.cancel();
-    send_task.abort();
-    receive_task.abort();
+    drop(writer);
+    drop(socket);
     bridge_task.abort();
-
+    let _ = bridge_task.await;
+    native.shutdown().await;
     cancel_pending_websocket_requests(&pending_requests).await;
     state
         .elicitation_recovery
@@ -1565,7 +2024,7 @@ pub(crate) async fn reconcile_websocket_disconnect(state: &WsServerState, conn_i
 #[derive(Clone)]
 pub(crate) struct ConnectionEventState {
     pub(crate) conn_id: String,
-    pub(crate) tx: mpsc::Sender<String>,
+    pub(crate) tx: JsonSender,
     pub(crate) pending_requests: PendingWsRequestMap,
     pub(crate) forwarded_elicitations: Arc<Mutex<HashSet<(String, String)>>>,
     pub(crate) request_counter: Arc<AtomicU64>,
@@ -2115,4 +2574,185 @@ pub(super) async fn forward_session_event(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod json_writer_tests {
+    use super::*;
+    use crate::acp::protocol::{McpRequestId, McpServerAcpId};
+    use querymt_agent_acp::native_mcp::encode_request;
+    use querymt_agent_kernel::agent::native_mcp::NativeMcpMethod;
+    use serde_json::json;
+    use tokio::time::timeout;
+    use tokio_util::sync::PollSender;
+    use tokio_util::task::AbortOnDropHandle;
+
+    async fn stalled_writer(embedded: bool) {
+        let (tx, data, control, mut writer) = JsonWriter::new();
+        let lifetime = CancellationToken::new();
+        let edge = ConnectionEventState {
+            conn_id: "test".into(),
+            tx,
+            pending_requests: Default::default(),
+            forwarded_elicitations: Default::default(),
+            request_counter: Arc::new(AtomicU64::new(1)),
+            connection_cancel: lifetime.clone(),
+            delivery: crate::acp::delivery::ConnectionDelivery::new(None, lifetime),
+        };
+        let native = NativeJsonConnection::new(&edge, data.clone(), control.clone());
+        let (wire, mut rx) = mpsc::channel(1);
+        let _writer = AbortOnDropHandle::new(tokio::spawn(async move {
+            if embedded {
+                writer.embedded(wire).await;
+            } else {
+                let sink = futures_util::SinkExt::with(PollSender::new(wire), |frame| async move {
+                    Ok::<_, tokio_util::sync::PollSendError<String>>(match frame {
+                        Message::Text(json) => json.to_string(),
+                        other => panic!("expected text, got {other:?}"),
+                    })
+                });
+                let mut sink = std::pin::pin!(sink);
+                poll_fn(|cx| writer.poll_websocket(sink.as_mut(), cx))
+                    .await
+                    .unwrap();
+            }
+        }));
+        let read = |json: String| serde_json::from_str::<Value>(&json).unwrap();
+        let request = |logical: &str| {
+            encode_request(
+                McpServerAcpId::new("provider"),
+                McpRequestId::new(logical),
+                NativeMcpMethod::Discover,
+                Default::default(),
+                None,
+                None,
+            )
+        };
+        let spawn = |logical: &str, cancel: CancellationToken| {
+            let link = native.link.clone();
+            let req = request(logical);
+            AbortOnDropHandle::new(tokio::spawn(async move { link.request(req, cancel).await }))
+        };
+        let sent_cancel = CancellationToken::new();
+        let sent = spawn("sent", sent_cancel.clone());
+        let outbound = read(rx.recv().await.unwrap());
+        assert_eq!(outbound["params"]["requestId"], "sent");
+
+        let permission = send_websocket_request(
+            &edge.tx,
+            &edge.pending_requests,
+            &edge.request_counter,
+            &edge.conn_id,
+            "session/request_permission",
+            &json!({}),
+        )
+        .await
+        .unwrap();
+        while rx.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let queued_cancel = CancellationToken::new();
+        let queued = spawn("queued", queued_cancel.clone());
+        while data.capacity() == JSON_DATA_CAPACITY {
+            tokio::task::yield_now().await;
+        }
+        let marker = "{\"data\":true}";
+        while data.try_send(marker.to_owned().into()).is_ok() {}
+        assert!(matches!(
+            native
+                .link
+                .request(request("excess"), CancellationToken::new())
+                .await,
+            Err(NativeMcpFailure::Overloaded)
+        ));
+        assert_eq!(edge.pending_requests.lock().await.len(), 3);
+
+        sent_cancel.cancel();
+        assert!(matches!(
+            sent.await.unwrap(),
+            Err(NativeMcpFailure::Cancelled)
+        ));
+        queued_cancel.cancel(); // The writer may wake before this operation's worker.
+        let permission_frame = read(rx.recv().await.unwrap());
+        assert_eq!(permission_frame["method"], "session/request_permission");
+        assert!(
+            route_websocket_response(
+                &edge.pending_requests,
+                permission_frame["id"].clone(),
+                Some(json!({"outcome": "test"})),
+                None
+            )
+            .await
+        );
+        assert_eq!(
+            permission.response_rx.await.unwrap().unwrap(),
+            json!({"outcome": "test"})
+        );
+        let cancel = read(rx.recv().await.unwrap());
+        assert_eq!(cancel["method"], "$/cancel_request");
+        assert_eq!(cancel["params"]["requestId"], outbound["id"]);
+        assert!(matches!(
+            queued.await.unwrap(),
+            Err(NativeMcpFailure::Cancelled)
+        ));
+        for _ in 1..JSON_DATA_CAPACITY {
+            assert_eq!(rx.recv().await.as_deref(), Some(marker));
+        }
+        assert_eq!(data.capacity(), JSON_DATA_CAPACITY);
+        assert_eq!(control.capacity(), JSON_CONTROL_CAPACITY);
+        assert!(edge.pending_requests.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ordinary_json_output_keeps_draining_large_frames() {
+        let (tx, _, _, writer) = JsonWriter::new();
+        let (wire, mut rx) = mpsc::channel(1);
+        let _writer = AbortOnDropHandle::new(tokio::spawn(writer.embedded(wire)));
+        for frame in [
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "update": {"sessionUpdate": "tool_call_update", "rawOutput": "x".repeat(5 * 1024 * 1024)}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 1, "result": "y".repeat(5 * 1024 * 1024)}),
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {}}),
+        ] {
+            let json = frame.to_string();
+            tx.send(json.clone()).await.unwrap();
+            assert_eq!(
+                timeout(Duration::from_secs(5), rx.recv()).await.unwrap(),
+                Some(json)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ordinary_callbacks_are_not_limited_by_unread_replies() {
+        let (tx, _, _, mut writer) = JsonWriter::new();
+        let pending = PendingWsRequestMap::default();
+        let counter = AtomicU64::new(1);
+        let send = || send_websocket_request(&tx, &pending, &counter, "test", "callback", &());
+        let mut unread = Vec::new();
+        for _ in 0..65 {
+            unread.push(send().await.unwrap());
+            let frame = writer.data.recv().await.unwrap();
+            let id = serde_json::from_str::<Value>(&frame.json).unwrap()["id"].take();
+            assert!(route_websocket_response(&pending, id, Some(json!({})), None).await);
+        }
+        for reply in unread {
+            assert_eq!(reply.response_rx.await.unwrap().unwrap(), json!({}));
+        }
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_at_websocket_writer() {
+        timeout(Duration::from_secs(5), stalled_writer(false))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn saturated_consumer_releases_capacity_at_embedded_writer() {
+        timeout(Duration::from_secs(5), stalled_writer(true))
+            .await
+            .unwrap();
+    }
 }

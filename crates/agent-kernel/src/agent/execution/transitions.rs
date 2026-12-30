@@ -157,6 +157,17 @@ pub(super) async fn transition_before_llm_call(
         .prompt_cache
         .default_hint_ttl(config.execution_policy.prompt_cache.ttl_secs)
         .map(u64::from);
+    if matches!(
+        env.turn_authority(),
+        crate::agent::session_actor::TurnAuthority::Local
+    ) && !env.policy().restricted
+    {
+        tokio::select! {
+            biased;
+            _ = env.cancellation_token.cancelled() => return Ok(Step::Break(CycleOutcome::Cancelled)),
+            _ = env.runtime.mcp_tool_state.refresh_native_catalogs() => {}
+        }
+    }
     let (tools, tools_json, new_hash) = {
         // Synchronous block: the guard never crosses an await.
         let _guard = collect_span.enter();
@@ -2743,25 +2754,40 @@ async fn run_prepared_tool_call(
     env: &TurnEnv,
     turn: &Turn,
 ) -> ToolResult {
-    let cancel = env.cancellation_token.clone();
-    tokio::select! {
-        result = super::tool_calls::execute_prepared_tool_call(config, call, prepared, env, turn) => {
-            match result {
-                Ok(tool_result) => tool_result,
-                Err(error) => {
-                    warn!(
-                        "Tool call {} ({}) failed with infrastructure error: {}. \
-                         Synthesizing error result to maintain tool_use/tool_result invariant.",
-                        call.id, call.function.name, error
-                    );
-                    synthetic_error_result(
-                        call,
-                        &format!("Error: internal tool execution failed: {error}"),
-                    )
-                }
-            }
+    let cancelled = || synthetic_error_result(call, "Error: Cancelled by user");
+    let cancel = &env.cancellation_token;
+    let native = matches!(prepared.target, super::tool_calls::ToolTarget::Native(_));
+    if native && cancel.is_cancelled() {
+        return cancelled();
+    }
+    let execution =
+        super::tool_calls::execute_prepared_tool_call(config, call, prepared, env, turn);
+    let result = if native {
+        tokio::select! {
+            biased;
+            // Let the native path observe an already settled transport outcome.
+            result = execution => result,
+            _ = cancel.cancelled() => return cancelled(),
         }
-        _ = cancel.cancelled() => synthetic_error_result(call, "Error: Cancelled by user"),
+    } else {
+        tokio::select! {
+            result = execution => result,
+            _ = cancel.cancelled() => return cancelled(),
+        }
+    };
+    match result {
+        Ok(tool_result) => tool_result,
+        Err(error) => {
+            warn!(
+                "Tool call {} ({}) failed with infrastructure error: {}. \
+                 Synthesizing error result to maintain tool_use/tool_result invariant.",
+                call.id, call.function.name, error
+            );
+            synthetic_error_result(
+                call,
+                &format!("Error: internal tool execution failed: {error}"),
+            )
+        }
     }
 }
 
@@ -3168,6 +3194,126 @@ mod tests {
                     .any(|e| matches!(e.kind(), AgentEventKind::ToolCallProgress { .. })),
                 "no ToolCallProgress after the run was cancelled"
             );
+        }
+
+        #[tokio::test]
+        async fn native_cancellation_races_completion() {
+            use crate::acp::protocol::{McpServerAcp, McpServerAcpId};
+            use crate::agent::core::McpToolState;
+            use crate::agent::native_mcp::{
+                NativeMcpFailure, NativeMcpMethod, NativeMcpOperation, NativeMcpPort,
+                NativeMcpScope, discover_catalog,
+            };
+            use tokio::sync::{Notify, OnceCell};
+
+            #[derive(Default)]
+            struct Port {
+                started: OnceCell<CancellationToken>,
+                entered: Notify,
+                reply: Notify,
+            }
+
+            #[async_trait::async_trait]
+            impl NativeMcpPort for Port {
+                async fn request(
+                    &self,
+                    server: &McpServerAcpId,
+                    op: NativeMcpOperation,
+                ) -> Result<serde_json::Value, NativeMcpFailure> {
+                    assert_eq!(server.0.as_ref(), "p7");
+                    Ok(match op.method {
+                        NativeMcpMethod::Discover => json!({
+                            "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}
+                        }),
+                        NativeMcpMethod::ListTools => json!({"tools": [{
+                            "name": "inspect", "inputSchema": {"type": "object"}
+                        }]}),
+                        NativeMcpMethod::CallTool => {
+                            assert_eq!(
+                                op.attribution.unwrap().tool_call_id.unwrap().0.as_ref(),
+                                "c1"
+                            );
+                            assert!(self.started.set(op.cancel).is_ok(), "only one call");
+                            self.entered.notify_one();
+                            self.reply.notified().await;
+                            json!({"content": [{"type": "text", "text": "completed"}]})
+                        }
+                    })
+                }
+            }
+
+            async fn race(port: &Port, cancel: &CancellationToken, completed: bool) {
+                tokio::time::timeout(Duration::from_secs(2), port.entered.notified())
+                    .await
+                    .expect("native port received the call");
+                if completed {
+                    port.reply.notify_one();
+                }
+                cancel.cancel();
+            }
+
+            for completed in [true, false] {
+                let agent = TestAgent::with_mock_provider(SharedLlmProvider::new(
+                    MockLlmProvider::new(),
+                    vec![],
+                ))
+                .await;
+                let port = Arc::new(Port::default());
+                let scope = NativeMcpScope::new(port.clone(), CancellationToken::new());
+                let Ok(catalog) =
+                    discover_catalog(&scope, &McpServerAcp::new("project", "p7")).await
+                else {
+                    panic!("expected a usable native catalog");
+                };
+                let state = McpToolState::new(Vec::new());
+                state.publish_native_catalog("project".into(), catalog);
+                let (exec, turn) = agent.turn_with_mcp(state.clone()).await;
+                let (_, bindings) = agent.config.bound_tool_inventory(
+                    None,
+                    state.ordered_servers(),
+                    Some(&exec.tool_config),
+                    exec.tool_set(),
+                );
+                *exec.runtime.offered_bindings.lock() = Some(Arc::new(bindings));
+                let mut events = agent.config.event_sink.fanout().subscribe();
+                let call = mock_tool_call("c1", "inspect", "{}");
+                let prepared = crate::agent::execution::tool_calls::prepare_tool_call(
+                    &agent.config,
+                    &call,
+                    &exec,
+                )
+                .await
+                .unwrap();
+                let (result, ()) = tokio::join!(
+                    run_prepared_tool_call(&agent.config, &call, prepared, &exec, &turn),
+                    race(&port, &exec.cancellation_token, completed)
+                );
+                if completed {
+                    assert!(
+                        !result.is_error,
+                        "a ready native reply must win: {:?}",
+                        result.content
+                    );
+                    assert_eq!(result.content[0].as_text(), Some("completed"));
+                } else {
+                    assert_cancelled_once(&result);
+                }
+                assert!(port.started.get().unwrap().is_cancelled());
+                assert!(scope.is_live(), "cancellation must not revoke the provider");
+                agent
+                    .config
+                    .event_sink
+                    .session_stream(&exec.session_id)
+                    .flush()
+                    .await;
+                let ends: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+                    .filter_map(|event| match event.kind() {
+                        AgentEventKind::ToolCallEnd { is_error, .. } => Some(*is_error),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(ends, [!completed]);
+            }
         }
 
         #[tokio::test]

@@ -303,6 +303,56 @@ fn reconcile_drops_elicitations_the_agent_no_longer_has() {
     assert!(card_of(&requests, "a:q3").is_pending());
 }
 
+fn displayed_approval_arguments(tool_call: Value) -> SharedString {
+    let params = json!({"sessionId": "s", "toolCall": tool_call});
+    let request = parse_request("a", json!(3), "session/request_permission", &params).unwrap();
+    let RequestKind::Permission { arguments, .. } = request.kind else {
+        panic!("expected a permission request");
+    };
+    arguments
+}
+
+#[test]
+fn approval_without_input_lists_all_location_paths() {
+    let mut tool = json!({"locations": [{"path": "first.rs"}, {"line": 2}, {"path": "second.rs"}]});
+    assert_eq!(
+        displayed_approval_arguments(tool.clone()).as_ref(),
+        "first.rs\nsecond.rs"
+    );
+    tool["rawInput"] = Value::Null;
+    assert_eq!(
+        displayed_approval_arguments(tool).as_ref(),
+        "first.rs\nsecond.rs"
+    );
+}
+
+#[test]
+fn approval_displays_empty_and_single_field_objects() {
+    for (input, expected) in [
+        (json!({}), ""),
+        (json!({"path": "a file.rs"}), "a file.rs"),
+        (json!({"command": ""}), r#"{"command":""}"#),
+        (json!({"label": "one line"}), r#"{"label":"one line"}"#),
+    ] {
+        let actual = displayed_approval_arguments(
+            json!({"rawInput": input, "locations": [{"path": "unused.rs"}]}),
+        );
+        assert_eq!(actual.as_ref(), expected, "input: {input}");
+    }
+}
+
+#[test]
+fn approval_displays_bare_strings_and_other_scalars() {
+    for (input, expected) in [
+        (json!("first line\nsecond line"), "first line\nsecond line"),
+        (json!(""), r#""""#),
+        (json!(false), "false"),
+    ] {
+        let actual = displayed_approval_arguments(json!({"rawInput": input}));
+        assert_eq!(actual.as_ref(), expected, "input: {input}");
+    }
+}
+
 /// A built-in question form of three questions: single choice, multiple
 /// choice, single choice (as the agent's `question` tool sends it).
 fn three_questions() -> Value {

@@ -35,6 +35,8 @@
 pub mod delivery;
 pub mod elicitation_recovery;
 pub mod extension;
+#[doc(hidden)]
+pub mod native_mcp;
 pub mod plans;
 mod server;
 pub mod shared;

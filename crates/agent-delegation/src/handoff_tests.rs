@@ -130,6 +130,77 @@ pub(crate) async fn wait_terminal(
     .expect("the delegation reaches a terminal state")
 }
 
+#[tokio::test]
+async fn fork_and_delegation_do_not_inherit() {
+    use querymt_agent_core::protocol::{ForkSessionRequest, LoadSessionRequest};
+    use querymt_agent_kernel::agent::SessionMaterializer;
+    use querymt_agent_kernel::agent::handle::mcp_resume_tests::tools_request;
+    use querymt_agent_kernel::send_agent::SendAgent as _;
+    use querymt_agent_kernel::test_utils::mcp_resume_rig::NativeFixture;
+
+    let h = TestHarness::new_with_workspace(DelegateBehavior::AlwaysOk).await;
+    let parent = h.parent_session_id();
+    let cwd = h.workspace.as_ref().unwrap().repo.path();
+    store_compaction(&h, parent, "parent history", vec![]).await;
+    let peer = Arc::new(NativeFixture::default());
+    let scope = peer.scope();
+    h.delegator
+        .load_session_scoped(
+            LoadSessionRequest::new(parent.to_owned(), cwd).mcp_servers(NativeFixture::servers()),
+            Some(&scope),
+        )
+        .await
+        .unwrap();
+    assert!(
+        tools_request(&h.delegator, parent)
+            .await
+            .unwrap()
+            .tools
+            .iter()
+            .any(|tool| tool.name == "inspect_project")
+    );
+
+    let (delegation, terminal) = delegate(&h, "agent", DelegationIsolation::Isolated, None).await;
+    terminal.completed();
+    let child = owner(&workspace_of(&h, &delegation.public_id).await);
+    assert_ne!(child, parent);
+    assert!(
+        tools_request(&h.delegator, &child)
+            .await
+            .unwrap()
+            .servers
+            .is_empty()
+    );
+
+    let request =
+        || ForkSessionRequest::new(parent.to_owned(), cwd).mcp_servers(NativeFixture::servers());
+    let error = SessionMaterializer::new(h.config.clone())
+        .prepare_fork_session(request())
+        .await
+        .expect_err("the public preparation path must not silently drop native declarations");
+    assert_eq!(i32::from(error.code), -32602);
+    let error = h.delegator.fork_session(request()).await.unwrap_err();
+    assert_eq!(i32::from(error.code), -32602);
+
+    let fork = h
+        .delegator
+        .fork_session(ForkSessionRequest::new(parent.to_owned(), cwd))
+        .await
+        .unwrap();
+    h.delegator
+        .load_session(LoadSessionRequest::new(fork.session_id.clone(), cwd))
+        .await
+        .unwrap();
+    assert!(
+        tools_request(&h.delegator, fork.session_id.0.as_ref())
+            .await
+            .unwrap()
+            .servers
+            .is_empty()
+    );
+    assert_eq!(*peer.operations.lock(), ["discover", "list"]);
+}
+
 /// Run a delegation of the harness's parent session to its end.
 pub(super) async fn delegate(
     h: &TestHarness,

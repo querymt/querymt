@@ -568,6 +568,52 @@ mod dashboard_tests {
     }
 
     #[tokio::test]
+    async fn dashboard_acp_websocket_upgrades_extension_origins_but_rejects_other_websites() {
+        use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+        use tokio_util::task::AbortOnDropHandle;
+
+        let fixture = crate::test_utils::TestAgent::new().await;
+        let app = AgentServer::new(fixture.handle.clone(), fixture.storage.clone())
+            .build_app(ServerMode::Dashboard)
+            .expect("dashboard router");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+        let _server = AbortOnDropHandle::new(tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        }));
+        let connect = |origin: &'static str| {
+            let mut request = url.as_str().into_client_request().unwrap();
+            request
+                .headers_mut()
+                .insert(header::ORIGIN, origin.parse().unwrap());
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                tokio_tungstenite::connect_async(request),
+            )
+        };
+
+        let (mut socket, response) = connect("moz-extension://example-addon")
+            .await
+            .expect("extension handshake finished")
+            .expect("extension handshake upgraded");
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        socket.close(None).await.unwrap();
+
+        let result = connect("https://other.example")
+            .await
+            .expect("cross-origin website handshake finished");
+        let Err(Error::Http(response)) = result else {
+            panic!("expected a forbidden HTTP response, got {result:?}");
+        };
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
     async fn dashboard_index_revalidates_with_etag() {
         let fixture = crate::test_utils::TestAgent::new().await;
         let dashboard = AgentServer::new(fixture.handle.clone(), fixture.storage.clone())

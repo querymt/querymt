@@ -146,7 +146,7 @@ impl AgentRuntime {
         let req = NewSessionRequest::new(cwd).meta(meta);
         let prepared = Box::pin(
             self.session_materializer
-                .prepare_new_session_with_workspace(req, Some(workspace)),
+                .prepare_new_session_with_workspace(req, Some(workspace), None),
         )
         .await?;
         if let Err(error) = self.session_materializer.finalize_session(&prepared).await {

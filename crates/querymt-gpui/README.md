@@ -151,7 +151,9 @@ nix develop -c miniserve --spa --index index.html crates/querymt-gpui/dist   # h
   `/settings?section=providers`, `/sessions/<agent>/<id>`; the old web UI's), so reload and the
   browser's back and forward work; the server must answer unknown paths with `index.html`
   (`--spa`). `?details=1` opens the first agent's details.
-- qmtcode rejects WebSocket upgrades from a different Origin (HTTP 403). Cross-origin testing needs
+- The embedded dashboard accepts ACP WebSocket upgrades with no `Origin`, from its own origin,
+  or from a `moz-extension`, `chrome-extension`, or `safari-web-extension` origin; other websites
+  and `null` get HTTP 403. Cross-origin website testing needs
   the page served from the same origin as qmtcode, or a proxy such as
   `websocat -B 4000000 ws-l:127.0.0.1:8100 ws://127.0.0.1:42069/acp/ws`.
 - Agents are stored in `localStorage`.

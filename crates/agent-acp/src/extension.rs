@@ -19,9 +19,11 @@ use crate::elicitation_recovery::{
 };
 use querymt_agent_core::type_map::TypeMap;
 use querymt_agent_kernel::acp::protocol::Error;
+use querymt_agent_kernel::agent::native_mcp::NativeMcpScope;
 use querymt_agent_kernel::extension::{
     AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
 };
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The id of the client connection a call arrives on, in the per-call
@@ -40,8 +42,14 @@ impl Acp {
 /// extensions. A runtime built without it answers method-not-found for the two
 /// recovery methods and reports no `elicitation_recovery`.
 pub fn factory() -> ExtensionFactory {
-    Box::new(|_| Arc::new(Acp) as Arc<dyn Extension>)
+    Box::new(|env| {
+        env.state.get_or_init(|| McpProviderMethods);
+        Arc::new(Acp) as Arc<dyn Extension>
+    })
 }
+
+// Composition marker for the connection-scoped handlers installed together below.
+struct McpProviderMethods;
 
 macro_rules! recovery_notification {
     ($ty:ident, $name:expr) => {
@@ -128,6 +136,123 @@ async fn serve_attach_pending(
     serde_json::to_value(response).map_err(Error::into_internal_error)
 }
 
+pub(crate) const ATTACH_MCP_PROVIDER: &str = "querymt/session/attachMcpProvider";
+pub(crate) const DETACH_MCP_PROVIDER: &str = "querymt/session/detachMcpProvider";
+
+#[doc(hidden)]
+pub fn is_mcp_provider_method(method: &str) -> bool {
+    matches!(
+        crate::shared::normalize_querymt_ext_method(method),
+        ATTACH_MCP_PROVIDER | DETACH_MCP_PROVIDER
+    )
+}
+
+struct AttachMcpProvider;
+impl Method for AttachMcpProvider {
+    const NAME: &'static str = ATTACH_MCP_PROVIDER;
+    type Params = Value;
+    type Reply = Value;
+}
+
+struct DetachMcpProvider;
+impl Method for DetachMcpProvider {
+    const NAME: &'static str = DETACH_MCP_PROVIDER;
+    type Params = Value;
+    type Reply = Value;
+}
+
+fn provider_scope(cx: CallCx<'_>) -> Result<&NativeMcpScope, Error> {
+    cx.extras()
+        .get::<NativeMcpScope>()
+        .filter(|scope| scope.is_live())
+        .ok_or_else(Error::method_not_found)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachProviderParams {
+    session_id: String,
+    server: querymt_agent_kernel::acp::protocol::McpServer,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DetachProviderParams {
+    session_id: String,
+    attachment_id: String,
+}
+
+async fn serve_attach_provider(_: &Acp, cx: CallCx<'_>, params: Value) -> Result<Value, Error> {
+    let scope = provider_scope(cx)?;
+    let params: AttachProviderParams =
+        serde_json::from_value(params).map_err(|_| Error::invalid_params())?;
+    if params.session_id.is_empty() {
+        return Err(Error::invalid_params());
+    }
+    let id = cx
+        .runtime()
+        .attach_native_mcp_provider(&params.session_id, scope, params.server)
+        .await?;
+    Ok(json!({"attachmentId": id}))
+}
+
+async fn serve_detach_provider(_: &Acp, cx: CallCx<'_>, params: Value) -> Result<Value, Error> {
+    let scope = provider_scope(cx)?;
+    let params: DetachProviderParams =
+        serde_json::from_value(params).map_err(|_| Error::invalid_params())?;
+    if params.session_id.is_empty() {
+        return Err(Error::invalid_params());
+    }
+    cx.runtime()
+        .detach_native_mcp_provider(&params.session_id, scope, &params.attachment_id)
+        .await?;
+    Ok(json!({}))
+}
+
+pub(crate) fn advertise_mcp_provider_methods(
+    runtime: &querymt_agent_kernel::agent::AgentRuntime,
+    scope: Option<&NativeMcpScope>,
+    method: &str,
+    response: &mut Value,
+) {
+    if crate::shared::normalize_querymt_ext_method(method) != "querymt/capabilities"
+        || !scope.is_some_and(NativeMcpScope::is_live)
+    {
+        return;
+    }
+    if let Some(response) = response.as_object_mut() {
+        response.insert("nativeMcpToolApproval".into(), Value::Bool(true));
+    }
+    if runtime
+        .runtime_state()
+        .get::<McpProviderMethods>()
+        .is_some()
+        && let Some(methods) = response.get_mut("methods").and_then(Value::as_array_mut)
+    {
+        methods.extend([ATTACH_MCP_PROVIDER, DETACH_MCP_PROVIDER].map(Value::from));
+    }
+}
+
+pub(crate) async fn call_mcp_provider_method(
+    runtime: &querymt_agent_kernel::agent::AgentRuntime,
+    scope: Option<&NativeMcpScope>,
+    method: &str,
+    params: &serde_json::value::RawValue,
+) -> Result<Value, Error> {
+    let scope = scope
+        .filter(|scope| scope.is_live())
+        .ok_or_else(Error::method_not_found)?;
+    let mut extras = TypeMap::new();
+    extras.insert(scope.clone());
+    runtime
+        .call_extension_method(
+            crate::shared::normalize_querymt_ext_method(method),
+            params,
+            &extras,
+        )
+        .await
+}
+
 impl Extension for Acp {
     fn id(&self) -> ExtensionId {
         Self::ID
@@ -140,6 +265,12 @@ impl Extension for Acp {
             .when(|_| true);
         b.method::<AttachPendingElicitation, _, _>(&self, serve_attach_pending)
             .when(|_| true);
+        // These methods require connection extras; the runtime-wide report
+        // must not advertise them to request-only callers.
+        b.method::<AttachMcpProvider, _, _>(&self, serve_attach_provider)
+            .when(|_| false);
+        b.method::<DetachMcpProvider, _, _>(&self, serve_detach_provider)
+            .when(|_| false);
         let _ = b.notification::<RecoveryAuthority>();
         let _ = b.notification::<RecoveryValidationFailed>();
         let _ = b.notification::<RecoveryCompleted>();

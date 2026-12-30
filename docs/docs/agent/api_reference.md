@@ -939,6 +939,83 @@ A `source` is `{ "kind": "builtin" }`, `{ "kind": "provider" }` or `{ "kind": "m
 
 **`querymt/session/toolsChanged`.** A notification with params `{ "session_id": "…" }`, sent to every client of the session (the event behind it, `tools_changed`, is ephemeral). It is a hint to read the inventory again, and it may repeat for one change. It is sent when a `session/resume` changed the session's MCP servers, when one of its MCP servers announced a changed tool list and the new list was read (no prompt needed), and when a turn offers a different tool set than the session's previous turn (the first turn after the session was started or loaded has no previous set and sends none). It is not sent for a resume that changed no server or for a turn that offers the same tools as the previous one.
 
+### Native MCP session setup (draft)
+
+Native MCP-over-ACP is available only when an ACP v1 endpoint advertises `agentCapabilities.mcpCapabilities.acp: true`. On such a connection, declare a server with `type: "acp"`, a display `name`, and an opaque `serverId` in `mcpServers`. The agent obtains its catalog from that same connection using MCP `2026-07-28`, without launching a process or initiating a separate MCP session. The usual session tool policy and permissions still apply.
+
+Use `session/new`, a cold `session/load`, or `session/resume` to supply native offerings to a local session. A running load does not change installed servers. A changed resume requires an idle session and replaces the ordinary client list, not the agent's base configuration. Native references end when the actor or supplying connection ends. They are not restored from history, inherited by forks or delegates, or forwarded to another node. Remote resume reports `unsupported_remote` without forwarding these declarations. A remote load or a fork request containing a native declaration is rejected, rather than silently dropping the server. Reopening an unloaded local session requires a fresh declaration to use the server again.
+
+Native calls do not request additional input. A result of `input_required`, including one with only `requestState`, fails the call without prompting, storing the state, or retrying. All MCP multi-round-trip input continuation is deferred. This does not change ordinary ACP tool approvals or elicitation.
+
+#### Example: Serve tools on the ACP connection
+
+Stock `qmtcode` accepts native declarations on its SDK stdio and WebSocket connections under the existing ACP endpoint trust rules, without a separate provider login. Embedded JSON supports the same exchange. Request-only endpoints do not advertise the binding. Stdio and HTTP MCP declarations can still appear in the same `mcpServers` list.
+
+After `initialize` with `protocolVersion: 1`, check the response's `agentCapabilities.mcpCapabilities.acp` flag. The client can then send:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/path/to/project","mcpServers":[{"type":"acp","name":"project","serverId":"p7"}]}}
+```
+
+Before answering `session/new`, the agent asks the client to discover and list tools. This is the first agent-to-client request (IDs and implementation version are illustrative):
+
+```json
+{"jsonrpc":"2.0","id":10,"method":"mcp/message","params":{"serverId":"p7","requestId":"native-0","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"QueryMT","version":"2.0.0"}}}}}
+```
+
+The client replies on that connection with the **outer** ID and an MCP outcome inside the ACP result:
+
+```json
+{"jsonrpc":"2.0","id":10,"result":{"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"serverInfo":{"name":"project","version":"1"},"ttlMs":60000,"cacheScope":"private"}}}
+```
+
+The agent next sends `tools/list` with fresh IDs and the same required inner metadata. The provider can return `{"result":{"tools":[{"name":"native_probe","inputSchema":{"type":"object"}}],"ttlMs":60000,"cacheScope":"private"}}` as the outer response's `result` value. No MCP handshake is exchanged. Discovery and listing have neither `sessionId` nor `toolCallId`; an approved `tools/call` after setup may include both when that connection has the active declaration and the IDs are known. `$/cancel_request` targets the outer ACP ID, not the inner `requestId`.
+
+#### Per-call approval
+
+Before offering native tools, providers can query `_querymt/capabilities` for `nativeMcpToolApproval: true`. On supporting connections, set `"_meta": {"querymt/toolApproval": "everyCall"}` on an individual tool in `tools/list` to require explicit approval for each call. This applies to both declared and independently attached native tools, not HTTP or stdio MCP servers. The approval includes the complete arguments and offers no session-wide grant. A refusal sends nothing to the provider, and the call deadline starts only after approval. Other values and unrelated tool metadata are ignored, and changing the mark in a refreshed catalog invalidates prior grants for that binding.
+
+#### Limits and cancellation
+
+| Limit | Client-visible behavior |
+| --- | --- |
+| **60 seconds per native operation**, including queueing | The deadline is absolute; progress does not extend it. A timeout ends the local operation once, without retry. If the request was sent and is still outstanding, QueryMT sends a best-effort `$/cancel_request`, just as it does for explicit cancellation. Cancellation is not rollback: a provider may still finish its work. |
+| **8 native operations per ACP connection**, shared by all sessions and servers | Excess work fails as overloaded without being queued or retried. Queued work and unread results count toward the limit. SDK stdio also keeps an unanswered request's slot until its SDK reply settles or the connection closes. WebSocket and embedded JSON remove the pending entry on cancellation and release the slot after local cleanup. |
+| **1 MiB** serialized native request payload; **1 MiB** successful outer `result` payload on SDK stdio | Oversized native payloads fail the operation. WebSocket and embedded JSON replies are instead subject to the **2 MiB** ACP message cap. |
+| **512 KiB** aggregate decoded binary content per completed tool result | The limit covers images, audio and embedded resource blobs together. An oversized result fails the operation. |
+| **128 distinct `serverId` values per connection**; **1 KiB** each for `serverId` and `name` (UTF-8 bytes) | An ID remains reserved for its original name until the connection ends, even after its references are removed or the provider reports it unavailable. Invalid or conflicting identities fail validation (`-32602`); new IDs beyond the limit are rejected (`-32004`), not evicted. |
+| **60 seconds** for the whole catalog fetch; **32 `tools/list` pages**, **1 MiB** combined discovery and list payloads, **64** levels of JSON nesting | An unusable catalog is not published. Ordinary setup reports `connect_failed` for that server and can continue with healthy servers; independent attach fails. |
+| **4 KiB** of UTF-8 text in a progress notification's `message` | A notification with longer text is ignored. Progress after cancellation or completion is ignored as well. |
+
+Native tool failures are reported through the usual tool result. A timeout says that QueryMT stopped waiting after 60 seconds and warns that the action may still be running. Overload is reported explicitly. An inner MCP error includes its code and a provider-labelled message, escaped and limited to 240 characters for the message itself. Transport details, error data, carrier metadata, and request state are not included.
+
+An unanswered cancellation **does not close the connection or unregister the server**. Other operations and ordinary ACP traffic can continue. A late reply cannot change the local outcome, retire the registration, or complete another operation. Providers should still answer the original request (with `-32800` if cancelled) so SDK stdio can reclaim the slot. Eight unanswered requests can block new native work on that connection, but do not by themselves block ordinary ACP requests.
+
+ACP transport limits still apply independently:
+
+- **SDK stdio:** 2 MiB per JSON line (excluding its newline), 16 inbound SDK requests through response flush with a separate absolute 60-second response deadline, and 16 queued inbound frames plus 8 reserved for replies and cancellation. The outbound queues hold 16 data frames and 8 cancellation frames. Frame, backlog or inbound response deadline violations can close the connection. When cancelling, failure to withdraw a queued native request or flush a hop cancellation within 2 seconds is a local transport failure; this limit does **not** wait for the provider's reply.
+- **WebSocket and embedded JSON:** 2 MiB per message (also per frame on WebSocket), 16 concurrent ordinary RPC handlers plus 4 reserved for `session/cancel`, and 32 outbound data frames plus 16 control frames. Excess ID-bearing requests can receive `-32004` if the control queue can carry the reply. An oversized message, exhausted control path or stalled output (60-second write limit) can close the connection.
+- **All three:** a connection can track attribution declarations for up to 256 live sessions. An additional live declaration beyond this cap closes the connection rather than evicting an existing one. Actual disconnect, EOF or shutdown retires the connection's native routes.
+
+### Independent MCP providers (QueryMT extension)
+
+This extension is separate from the MCP-over-ACP draft. Clients must not infer it from `agentCapabilities.mcpCapabilities.acp`. After initialization, supported stock SDK stdio, WebSocket, and embedded JSON connections list **both** `querymt/session/attachMcpProvider` and `querymt/session/detachMcpProvider` under `methods` in `_querymt/capabilities`. Do not use the extension unless both names are listed.
+
+The extension uses the stock ACP endpoint's existing trust and restrictions. It adds no provider-specific login, credential, or mesh ownership requirement. An initialized provider can offer a native server to an idle, already loaded local session. Attaching does not load the session, subscribe the provider to its transcript, or grant control or permission ownership. No UI is required. An independent provider gets the ordinary non-overriding client attachment exemption from the tool policy and allow list while attached, unless `strict_tools` is enabled. Denies, applicable session disables, name conflicts, and approval rules still apply.
+
+If the session tool configuration refuses an attachment at admission or at the recheck before publication, attach returns `-32002` with `error.data` set to `{ "reason": "tool_policy_denied" }`. Other `-32002` attachment failures omit `error.data`; unknown, unloaded, and remote targets return the same response.
+
+Wire shapes for the extension (illustrative IDs):
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"_querymt/session/attachMcpProvider","params":{"sessionId":"s7","server":{"type":"acp","name":"project","serverId":"p7"}}}
+{"jsonrpc":"2.0","id":1,"result":{"attachmentId":"36b8f84d-df4e-4d49-b662-bcde71a8764f"}}
+{"jsonrpc":"2.0","id":2,"method":"_querymt/session/detachMcpProvider","params":{"sessionId":"s7","attachmentId":"36b8f84d-df4e-4d49-b662-bcde71a8764f"}}
+{"jsonrpc":"2.0","id":2,"result":{}}
+```
+
+Attach returns the opaque handle after discovery and publication. Only the supplying connection can detach that handle on the same live actor, and detach also requires idle. `session/resume` still replaces just the ordinary client list. The independent reference ends on detach, registration loss, actor teardown, or provider disconnect; it is not restored later. A provider-only attachment has no draft setup evidence, so discovery and calls omit both `sessionId` and `toolCallId`. A provider that needs attribution must use ordinary setup instead.
+
 ## Remote/Mesh API
 
 ### Mesh Configuration

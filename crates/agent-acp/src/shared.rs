@@ -22,6 +22,7 @@ use querymt_agent_kernel::acp::protocol::{
     ToolCallUpdateFields, UsageUpdate,
 };
 use querymt_agent_kernel::agent::AgentRuntime as AgentHandle;
+use querymt_agent_kernel::agent::native_mcp::{NativeMcpScope, no_native_mcp_route};
 use querymt_agent_kernel::send_agent::SendAgent;
 use querymt_agent_kernel::session::config_projection::SessionConfigProjection;
 use querymt_agent_kernel::session::domain::ForkOrigin;
@@ -342,6 +343,17 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
     request: RpcMessage,
     context: RpcDispatchContext,
 ) {
+    dispatch_rpc_message_scoped(state, request, context, None).await;
+}
+
+/// Dispatch using the MCP return route of this initialized connection, if any.
+#[doc(hidden)]
+pub async fn dispatch_rpc_message_scoped<S: SendAgent>(
+    state: RpcDispatchState<S>,
+    request: RpcMessage,
+    context: RpcDispatchContext,
+    native_mcp: Option<&NativeMcpScope>,
+) {
     let RpcDispatchState {
         agent,
         session_owners,
@@ -349,16 +361,45 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
         conn_id,
         tx,
     } = state;
-    let output = handle_rpc_message_with_context(
+    let output = handle_rpc_message_scoped(
         agent.as_ref(),
         &session_owners,
         &pending_elicitations,
         &conn_id,
         request,
         context,
+        native_mcp,
     )
     .await;
+    queue_rpc_output(agent.as_ref(), &tx, output, |permit, json| {
+        permit.send(json);
+        true
+    })
+    .await;
+}
 
+/// The transport may commit scoped state atomically with enqueueing the response.
+#[doc(hidden)]
+pub async fn queue_rpc_output<S: SendAgent>(
+    agent: &S,
+    tx: &mpsc::Sender<String>,
+    output: RpcDispatchOutput,
+    commit: impl FnOnce(mpsc::Permit<'_, String>, String) -> bool,
+) {
+    queue_rpc_output_with_frames(agent, tx, output, Some, commit).await;
+}
+
+/// Queue ordinary RPC output in a transport's typed data lane. The commit
+/// callback runs after the response has a reserved place in that lane.
+/// Rejecting a notification stops replay before a subsequent response can commit.
+pub async fn queue_rpc_output_with_frames<S: SendAgent, F>(
+    agent: &S,
+    tx: &mpsc::Sender<F>,
+    output: RpcDispatchOutput,
+    frame: impl Fn(String) -> Option<F>,
+    commit: impl FnOnce(mpsc::Permit<'_, F>, String) -> bool,
+) {
+    let mut commit = Some(commit);
     let response_precedes_notifications = output.response_precedes_notifications();
     let RpcDispatchOutput {
         notifications,
@@ -372,15 +413,11 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
     // replay has to be delivered first. Other methods keep the original
     // respond-then-notify ordering so the client can bind the session before
     // catalog updates arrive.
-    if response_precedes_notifications && let Some(response) = response.take() {
-        match serde_json::to_string(&response) {
-            Ok(json) => {
-                if tx.send(json).await.is_err() {
-                    return;
-                }
-            }
-            Err(err) => log::warn!("Failed to serialize JSON-RPC response: {}", err),
-        }
+    if response_precedes_notifications
+        && let Some(response) = response.take()
+        && !queue_rpc_response(tx, response, commit.take().unwrap()).await
+    {
+        return;
     }
 
     for notification in notifications {
@@ -391,18 +428,18 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
                 continue;
             }
         };
-        if tx.send(json).await.is_err() {
+        let Some(notification) = frame(json) else {
+            return;
+        };
+        if tx.send(notification).await.is_err() {
             return;
         }
     }
 
-    if let Some(response) = response {
-        match serde_json::to_string(&response) {
-            Ok(json) => {
-                let _ = tx.send(json).await;
-            }
-            Err(err) => log::warn!("Failed to serialize JSON-RPC response: {}", err),
-        }
+    if let Some(response) = response
+        && !queue_rpc_response(tx, response, commit.take().unwrap()).await
+    {
+        return;
     }
 
     // The response is queued: the held live events follow it.
@@ -411,6 +448,24 @@ pub async fn dispatch_rpc_message_with_context<S: SendAgent>(
             Some(local) => hold.release_with(cut, local.config.event_sink.fanout()),
             None => hold.release(cut.unwrap_or_default(), None),
         }
+    }
+}
+
+async fn queue_rpc_response<F>(
+    tx: &mpsc::Sender<F>,
+    response: RpcResponse,
+    commit: impl FnOnce(mpsc::Permit<'_, F>, String) -> bool,
+) -> bool {
+    let json = match serde_json::to_string(&response) {
+        Ok(json) => json,
+        Err(err) => {
+            log::warn!("Failed to serialize JSON-RPC response: {}", err);
+            return false;
+        }
+    };
+    match tx.reserve().await {
+        Ok(permit) => commit(permit, json),
+        Err(_) => false,
     }
 }
 
@@ -3677,6 +3732,21 @@ pub async fn is_event_owned(
 #[cfg(test)]
 use querymt_agent_kernel::agent::session_registry::config_options as session_config_options;
 
+fn has_native_mcp_declarations(method: &str, params: &serde_json::Value) -> bool {
+    (method == AGENT_METHOD_NAMES.session_new
+        || method == AGENT_METHOD_NAMES.session_load
+        || method == AGENT_METHOD_NAMES.session_resume
+        || method == AGENT_METHOD_NAMES.session_fork)
+        && params
+            .get("mcpServers")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|servers| {
+                servers.iter().any(|server| {
+                    server.get("type").and_then(serde_json::Value::as_str) == Some("acp")
+                })
+            })
+}
+
 /// Handle an RPC request and return a response.
 ///
 /// This function routes JSON-RPC methods to the appropriate `SendAgent` trait methods.
@@ -3698,11 +3768,6 @@ pub async fn handle_rpc_message<S: SendAgent>(
     .await
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    clippy::too_many_lines,
-    reason = "baseline debt; split, do not copy"
-)]
 pub async fn handle_rpc_message_with_context<S: SendAgent>(
     agent: &S,
     session_owners: &SessionOwnerMap,
@@ -3711,6 +3776,49 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
     req: RpcMessage,
     context: RpcDispatchContext,
 ) -> RpcDispatchOutput {
+    handle_rpc_message_scoped(
+        agent,
+        session_owners,
+        pending_elicitations,
+        conn_id,
+        req,
+        context,
+        None,
+    )
+    .await
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    clippy::too_many_lines,
+    reason = "baseline debt; split, do not copy"
+)]
+#[doc(hidden)]
+pub async fn handle_rpc_message_scoped<S: SendAgent>(
+    agent: &S,
+    session_owners: &SessionOwnerMap,
+    pending_elicitations: &PendingElicitationMap,
+    conn_id: &str,
+    req: RpcMessage,
+    context: RpcDispatchContext,
+    native_mcp: Option<&NativeMcpScope>,
+) -> RpcDispatchOutput {
+    if req.method == crate::native_mcp::MESSAGE_METHOD {
+        return RpcDispatchOutput {
+            notifications: Vec::new(),
+            response: req.id.map(|id| RpcResponse {
+                jsonrpc: "2.0".into(),
+                result: None,
+                error: Some(serde_json::json!(crate::native_mcp::reverse_request_error())),
+                id,
+            }),
+            notify_before_response: false,
+            load_release: None,
+        };
+    }
+    let scoped = native_mcp
+        .filter(|scope| scope.is_live())
+        .zip(agent.local());
     let rpc_method = req.method.clone();
     let rpc_params = req.params.clone();
     let mut notifications = Vec::new();
@@ -3721,6 +3829,11 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
     let result: Result<serde_json::Value, Error> =
         run_with_acp_span(&rpc_method, &rpc_params, async {
             let method = req.method.clone();
+            if has_native_mcp_declarations(&method, &req.params)
+                && (scoped.is_none() || method == AGENT_METHOD_NAMES.session_fork)
+            {
+                return Err(no_native_mcp_route());
+            }
             match method.as_str() {
                 m if m == AGENT_METHOD_NAMES.initialize => {
                     match serde_json::from_value::<querymt_agent_kernel::acp::protocol::InitializeRequest>(
@@ -3739,8 +3852,11 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                                 AcpSessionLoadPreferences::from_client_capabilities(
                                     &params.client_capabilities,
                                 );
-                            let response = agent.initialize(params).await;
-                            if response.is_ok() {
+                            let mut response = agent.initialize(params).await;
+                            if let Ok(response) = &mut response {
+                                if scoped.is_some() {
+                                    crate::native_mcp::advertise_v1(response);
+                                }
                                 // Parse Preview capabilities once per connection
                                 // so gating stays isolated to this client.
                                 if let Some(translator) = context.translator.as_ref()
@@ -3784,7 +3900,10 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                         Ok(params) => {
                             // MCP attachments are now resolved internally by the
                             // materializer via the runtime attachment source.
-                            let response = agent.new_session(params).await;
+                            let response = match scoped {
+                                Some((scope, local)) => Box::pin(local.new_session_scoped(params, Some(scope))).await,
+                                None => agent.new_session(params).await,
+                            };
                             match response {
                                 Ok(r) => {
                                     let session_id = r.session_id.to_string();
@@ -3887,7 +4006,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     ) {
                         Ok(params) => {
                             rpc_session_load(
-                                agent,
+                                (agent, scoped),
                                 session_owners,
                                 conn_id,
                                 &context,
@@ -3907,7 +4026,10 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     ) {
                         Ok(params) => {
                             let session_id = params.session_id.to_string();
-                            let response = agent.resume_session(params).await;
+                            let response = match scoped {
+                                Some((scope, local)) => Box::pin(local.resume_session_scoped(params, Some(scope))).await,
+                                None => agent.resume_session(params).await,
+                            };
                             match response {
                                 Ok(r) => {
                                     attach_rpc_session(
@@ -4144,6 +4266,14 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
                     Ok(response)
                 }
 
+                m if crate::extension::is_mcp_provider_method(m) => {
+                    let (scope, local) = scoped.filter(|_| req.id.is_some())
+                        .ok_or_else(Error::method_not_found)?;
+                    let params = serde_json::value::to_raw_value(&req.params)
+                        .map_err(Error::into_internal_error)?;
+                    crate::extension::call_mcp_provider_method(local, Some(scope), m, &params).await
+                }
+
                 // Forward QueryMT extension methods to the agent's ext_method handler.
                 m if m.starts_with("_querymt/") || m.starts_with("querymt/") => {
                     rpc_querymt_ext_method(
@@ -4164,12 +4294,22 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
         .await;
 
     let response = match (req.id, result) {
-        (Some(id), Ok(res)) => Some(RpcResponse {
-            jsonrpc: "2.0".to_string(),
-            result: Some(res),
-            error: None,
-            id,
-        }),
+        (Some(id), Ok(mut response)) => {
+            if let Some((scope, local)) = scoped {
+                crate::extension::advertise_mcp_provider_methods(
+                    local,
+                    Some(scope),
+                    &rpc_method,
+                    &mut response,
+                );
+            }
+            Some(RpcResponse {
+                jsonrpc: "2.0".to_string(),
+                result: Some(response),
+                error: None,
+                id,
+            })
+        }
         (Some(id), Err(e)) => Some(RpcResponse {
             jsonrpc: "2.0".to_string(),
             result: None,
@@ -4199,7 +4339,7 @@ pub async fn handle_rpc_message_with_context<S: SendAgent>(
 /// dispatcher's stack frame does not grow with the sum of all arms
 /// (unoptimized builds give every arm's temporaries their own slots).
 fn rpc_session_load<'a, S: SendAgent>(
-    agent: &'a S,
+    (agent, scoped): (&'a S, Option<(&'a NativeMcpScope, &'a AgentHandle)>),
     session_owners: &'a SessionOwnerMap,
     conn_id: &'a str,
     context: &'a RpcDispatchContext,
@@ -4217,7 +4357,10 @@ fn rpc_session_load<'a, S: SendAgent>(
             .map(|delivery| delivery.begin_load(&session_id));
         // MCP attachments are now resolved internally by the
         // materializer via the runtime attachment source.
-        let response = agent.load_session(params).await;
+        let response = match scoped {
+            Some((scope, local)) => local.load_session_scoped(params, Some(scope)).await,
+            None => agent.load_session(params).await,
+        };
         match response {
             Ok(r) => {
                 // The cut and the translator seed read the

@@ -38,6 +38,7 @@ pub struct OfferedTool {
 #[derive(Clone)]
 pub(crate) enum OfferedBinding {
     Mcp(Arc<querymt::mcp::adapter::McpToolAdapter>),
+    Native(Arc<crate::agent::native_mcp::NativeTool>),
     Other,
 }
 
@@ -518,8 +519,9 @@ impl KernelContext {
         tool_config_override: Option<&crate::agent::core::ToolConfig>,
         tool_set: &crate::tools::ToolSet,
     ) -> (Vec<querymt::chat::Tool>, OfferedBindings) {
+        let mcp = runtime.map_or_else(Vec::new, |r| r.mcp_tool_state.ordered_servers());
         let (inventory, bindings) =
-            self.bound_tool_inventory(Some(provider), runtime, tool_config_override, tool_set);
+            self.bound_tool_inventory(Some(provider), mcp, tool_config_override, tool_set);
         let tools = inventory
             .offered
             .into_iter()
@@ -555,15 +557,16 @@ impl KernelContext {
         tool_config_override: Option<&crate::agent::core::ToolConfig>,
         tool_set: &crate::tools::ToolSet,
     ) -> ToolInventory {
-        self.bound_tool_inventory(provider, runtime, tool_config_override, tool_set)
+        let mcp = runtime.map_or_else(Vec::new, |r| r.mcp_tool_state.ordered_servers());
+        self.bound_tool_inventory(provider, mcp, tool_config_override, tool_set)
             .0
     }
 
     /// [`Self::tool_inventory`], with what each offered name is bound to.
-    fn bound_tool_inventory(
+    pub(crate) fn bound_tool_inventory(
         &self,
         provider: Option<&dyn querymt::LLMProvider>,
-        runtime: Option<&crate::agent::core::SessionRuntime>,
+        mcp_servers: Vec<crate::agent::core::OrderedMcpServer>,
         tool_config_override: Option<&crate::agent::core::ToolConfig>,
         tool_set: &crate::tools::ToolSet,
     ) -> (ToolInventory, OfferedBindings) {
@@ -634,21 +637,32 @@ impl KernelContext {
         // their serving server. One snapshot is loaded, so everything is from
         // the same generation. The policy was already chosen with MCP in mind
         // in builder_from_config.
-        if let Some(runtime) = runtime {
-            let snapshot = runtime.mcp_tool_state.load();
-            for server in &snapshot.servers {
-                for adapter in &server.tools {
-                    let tool = adapter.descriptor();
-                    let allowed = config.allows(ToolRef::mcp(&server.name, &tool.function.name));
-                    // An attached server is offered under any policy (D14).
-                    let included = config.includes_mcp_server(&server.name);
-                    visit(
-                        tool,
-                        ToolSource::mcp(&server.name),
-                        OfferedBinding::Mcp(Arc::clone(adapter)),
-                        included,
-                        allowed,
-                    );
+        use crate::agent::core::OrderedMcpServer;
+        let mut visit_mcp = |server: &str, tool: querymt::chat::Tool, binding| {
+            let allowed = config.allows(ToolRef::mcp(server, &tool.function.name));
+            visit(
+                tool,
+                ToolSource::mcp(server),
+                binding,
+                config.includes_mcp_server(server),
+                allowed,
+            );
+        };
+        for server in mcp_servers {
+            match server {
+                OrderedMcpServer::Peer(peer) => {
+                    for adapter in peer.tools {
+                        visit_mcp(
+                            &peer.name,
+                            adapter.descriptor(),
+                            OfferedBinding::Mcp(adapter),
+                        );
+                    }
+                }
+                OrderedMcpServer::Native(name, tools) => {
+                    for tool in tools {
+                        visit_mcp(&name, tool.descriptor.clone(), OfferedBinding::Native(tool));
+                    }
                 }
             }
         }

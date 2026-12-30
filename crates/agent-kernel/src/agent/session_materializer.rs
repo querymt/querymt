@@ -24,6 +24,7 @@ use crate::acp::protocol::{
 };
 use crate::agent::agent_config::KernelContext;
 use crate::agent::core::SessionRuntime;
+use crate::agent::native_mcp::{NativeMcpScope, check_setup_route};
 use crate::agent::session_actor::{SessionActor, catalog_window, config_binding, selection_event};
 use crate::agent::session_mcp::{
     ConnectedMcpPeer, SessionMaterializationKind, SessionMcpAttachmentContext,
@@ -251,6 +252,9 @@ impl SessionMaterializer {
                 base.push(attached);
             }
         }
+        let names = base.iter().map(crate::agent::mcp::get_mcp_server_name);
+        let peers = connected_peers.iter().map(|p| p.server_name.as_str());
+        self.validate_native_policy(request_mcp_servers, &names.chain(peers))?;
         let resolved = ResolvedSessionMcpInputs {
             base,
             client: request_mcp_servers.to_vec(),
@@ -279,9 +283,44 @@ impl SessionMaterializer {
     pub(crate) fn validate_request_mcp_servers(
         &self,
         request_mcp_servers: &[McpServer],
+        scope: Option<&NativeMcpScope>,
     ) -> Result<(), Error> {
+        check_setup_route(request_mcp_servers, scope)?;
         let connect_ctx = crate::agent::mcp::McpConnectContext::for_agent(&self.config);
-        crate::agent::mcp::validate_client_servers(request_mcp_servers, &connect_ctx)
+        crate::agent::mcp::validate_client_servers(request_mcp_servers, &connect_ctx)?;
+        let base = self.config.mcp_servers.iter().map(|server| server.name());
+        self.validate_native_policy(request_mcp_servers, &base)?;
+        crate::agent::native_mcp::check_setup_registrations(request_mcp_servers, scope, false)
+    }
+
+    // Preflight configured overrides before placement, then recheck with runtime attachments.
+    pub(crate) fn validate_native_policy<'a>(
+        &self,
+        servers: &[McpServer],
+        base: &(impl Iterator<Item = &'a str> + Clone),
+    ) -> Result<(), Error> {
+        let config = self.config.tool_config_snapshot();
+        for server in servers {
+            let McpServer::Acp(native) = server else {
+                continue;
+            };
+            let name = &native.name;
+            let attached = !config.strict_mcp && !base.clone().any(|s| s == name);
+            let denied = config
+                .deny
+                .covers(&crate::config::ToolSpec::McpAll(name.clone()));
+            let permitted = config.includes_provider()
+                && config
+                    .allow
+                    .as_ref()
+                    .is_none_or(|a| a.servers().any(|s| s == name));
+            if denied || !(attached || permitted) {
+                return Err(
+                    Error::invalid_params().data("Native MCP server is blocked by tool policy")
+                );
+            }
+        }
+        Ok(())
     }
 
     /// The placement provider of the composition, if it has one. Without one
@@ -458,8 +497,16 @@ impl SessionMaterializer {
         &self,
         req: NewSessionRequest,
     ) -> Result<PreparedSession, Error> {
+        self.prepare_new_session_scoped(req, None).await
+    }
+
+    pub(crate) async fn prepare_new_session_scoped(
+        &self,
+        req: NewSessionRequest,
+        scope: Option<&NativeMcpScope>,
+    ) -> Result<PreparedSession, Error> {
         // Keep the remote-feature materialization future off the caller's stack.
-        Box::pin(self.prepare_new_session_with_workspace(req, None)).await
+        Box::pin(self.prepare_new_session_with_workspace(req, None, scope)).await
     }
 
     #[expect(clippy::too_many_lines, reason = "baseline debt; split, do not copy")]
@@ -467,9 +514,10 @@ impl SessionMaterializer {
         &self,
         req: NewSessionRequest,
         preallocated: Option<PreallocatedWorkspace>,
+        scope: Option<&NativeMcpScope>,
     ) -> Result<PreparedSession, Error> {
         // Before the session row, a workspace or any connection exists.
-        self.validate_request_mcp_servers(&req.mcp_servers)?;
+        self.validate_request_mcp_servers(&req.mcp_servers, scope)?;
         let requested_cwd = acp_cwd_to_optional(&req.cwd)?;
 
         let parent_session_id = req
@@ -649,6 +697,8 @@ impl SessionMaterializer {
                 )
                 .await
                 .inspect_err(|_| mcp_inputs_rejected = true)?;
+            crate::agent::native_mcp::check_setup_registrations(&req.mcp_servers, scope, true)
+                .inspect_err(|_| mcp_inputs_rejected = true)?;
 
             // Materialize session actor (heavy: MCP startup, actor spawn)
             let materialization = self
@@ -658,6 +708,7 @@ impl SessionMaterializer {
                     &resolved,
                     parent_session_id.is_some(),
                     placement.as_ref(),
+                    scope,
                 )
                 .await?;
 
@@ -778,7 +829,17 @@ impl SessionMaterializer {
         req: LoadSessionRequest,
         registry: Option<&Mutex<SessionRegistry>>,
     ) -> Result<PreparedSessionResult, Error> {
-        self.prepare_load_session_inner(req, registry, false).await
+        self.prepare_load_session_scoped(req, registry, None).await
+    }
+
+    pub(crate) async fn prepare_load_session_scoped(
+        &self,
+        req: LoadSessionRequest,
+        registry: Option<&Mutex<SessionRegistry>>,
+        scope: Option<&NativeMcpScope>,
+    ) -> Result<PreparedSessionResult, Error> {
+        self.prepare_load_session_inner(req, registry, false, scope)
+            .await
     }
 
     pub async fn prepare_peer_load_session(
@@ -786,7 +847,7 @@ impl SessionMaterializer {
         req: LoadSessionRequest,
         registry: &Mutex<SessionRegistry>,
     ) -> Result<PreparedSessionResult, Error> {
-        self.prepare_load_session_inner(req, Some(registry), true)
+        self.prepare_load_session_inner(req, Some(registry), true, None)
             .await
     }
 
@@ -795,9 +856,10 @@ impl SessionMaterializer {
         req: LoadSessionRequest,
         registry: Option<&Mutex<SessionRegistry>>,
         peer_request: bool,
+        scope: Option<&NativeMcpScope>,
     ) -> Result<PreparedSessionResult, Error> {
         let session_id = req.session_id.to_string();
-        self.validate_request_mcp_servers(&req.mcp_servers)?;
+        self.validate_request_mcp_servers(&req.mcp_servers, scope)?;
 
         let single_flight_guard = self.acquire_session_lock(&session_id).await;
 
@@ -852,6 +914,7 @@ impl SessionMaterializer {
             )
             .await?;
 
+        crate::agent::native_mcp::check_setup_registrations(&req.mcp_servers, scope, true)?;
         // Materialize session actor (heavy: MCP startup, actor spawn)
         let materialization = self
             .materialize_session_actor(
@@ -860,6 +923,7 @@ impl SessionMaterializer {
                 &resolved,
                 false,
                 workspace.as_ref(),
+                scope,
             )
             .await?;
 
@@ -898,9 +962,9 @@ impl SessionMaterializer {
         req: ResumeSessionRequest,
         registry: Option<&Mutex<SessionRegistry>>,
     ) -> Result<PreparedSessionResult, Error> {
-        self.validate_request_mcp_servers(&req.mcp_servers)?;
+        self.validate_request_mcp_servers(&req.mcp_servers, None)?;
         let single_flight_guard = self.acquire_session_lock(req.session_id.0.as_ref()).await;
-        self.prepare_resume_session_locked(req, registry, single_flight_guard)
+        self.prepare_resume_session_locked(req, registry, single_flight_guard, None)
             .await
     }
 
@@ -912,6 +976,7 @@ impl SessionMaterializer {
         req: ResumeSessionRequest,
         registry: Option<&Mutex<SessionRegistry>>,
         single_flight_guard: SessionSingleFlightGuard,
+        scope: Option<&NativeMcpScope>,
     ) -> Result<PreparedSessionResult, Error> {
         let session_id = req.session_id.to_string();
 
@@ -960,6 +1025,7 @@ impl SessionMaterializer {
             )
             .await?;
 
+        crate::agent::native_mcp::check_setup_registrations(&req.mcp_servers, scope, true)?;
         // Materialize session actor (heavy: MCP startup, actor spawn)
         let materialization = self
             .materialize_session_actor(
@@ -968,6 +1034,7 @@ impl SessionMaterializer {
                 &resolved,
                 false,
                 workspace.as_ref(),
+                scope,
             )
             .await?;
 
@@ -1006,6 +1073,7 @@ impl SessionMaterializer {
         &self,
         req: ForkSessionRequest,
     ) -> Result<ForkSessionResponse, Error> {
+        check_setup_route(&req.mcp_servers, None)?;
         let source_session_id = req.session_id.to_string();
 
         // Validate source session exists (heavy I/O)
@@ -1564,6 +1632,16 @@ impl SessionMaterializer {
             .mcp_servers
             .iter()
             .map(|server| {
+                if let McpServer::Acp(native) = server {
+                    return Ok(querymt_agent_core::events::McpServerInfo {
+                        transport: "acp".into(),
+                        name: native.name.clone(),
+                        command: None,
+                        url: None,
+                        env_names: None,
+                        header_names: None,
+                    });
+                }
                 crate::config::McpServerConfig::from_acp(server)
                     .map(querymt_agent_core::config::mcp::McpServerConfig::server_info)
             })
@@ -1593,6 +1671,7 @@ impl SessionMaterializer {
         servers: &ResolvedSessionMcpInputs,
         initialize_fork: bool,
         placed: Option<&Placement>,
+        scope: Option<&NativeMcpScope>,
     ) -> Result<SessionMaterialization, Error> {
         // No run of this process can exist yet, so a free lease with an
         // unmatched run_started means the previous owner died.
@@ -1617,7 +1696,7 @@ impl SessionMaterializer {
         let connect_ctx =
             crate::agent::mcp::McpConnectContext::for_session(&self.config, &servers.client);
         let effective_servers = servers.effective();
-        let mcp_services = crate::agent::protocol::build_mcp_state(
+        let mcp_services = crate::agent::protocol::build_mcp_state_scoped(
             &effective_servers,
             &connect_ctx,
             self.config.pending_elicitations(),
@@ -1633,6 +1712,7 @@ impl SessionMaterializer {
             } else {
                 None
             },
+            scope,
         )
         .await?;
 
@@ -2664,6 +2744,74 @@ mod worktree_binding_tests {
 
     /// Covers mcp-server-connection / Invalid client-supplied server.
     #[tokio::test]
+    async fn mixed_list_fails_atomically() {
+        use crate::acp::protocol::{McpServerAcp, McpServerAcpId};
+        use crate::agent::native_mcp::{
+            NativeMcpFailure, NativeMcpOperation, NativeMcpPort, NativeMcpScope,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio_util::sync::CancellationToken;
+
+        #[derive(Default)]
+        struct CountingPort(AtomicUsize);
+
+        #[async_trait::async_trait]
+        impl NativeMcpPort for CountingPort {
+            fn check_registrations(&self, declarations: &[McpServerAcp]) -> Result<(), Error> {
+                if declarations
+                    .iter()
+                    .any(|server| server.server_id.0.as_ref() == "rebound")
+                {
+                    return Err(Error::invalid_params().data("Conflicting native MCP registration"));
+                }
+                Ok(())
+            }
+
+            fn admit_registrations(&self, _: &[McpServerAcp]) -> Result<(), Error> {
+                panic!("invalid mixed setup must not reserve registrations");
+            }
+
+            async fn request(
+                &self,
+                _: &McpServerAcpId,
+                _: NativeMcpOperation,
+            ) -> Result<serde_json::Value, NativeMcpFailure> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Err(NativeMcpFailure::InvalidCarrier)
+            }
+        }
+
+        let fx = worktree_fixture().await;
+        let runtime = crate::agent::handle::AgentRuntime::from_config_uninstalled(
+            fx.materializer.config.clone(),
+        );
+        let port = Arc::new(CountingPort::default());
+        let scope = NativeMcpScope::new(port.clone(), CancellationToken::new());
+        let native = |name, id: &str| McpServer::Acp(McpServerAcp::new(name, id.to_owned()));
+        let peer = crate::config::McpServerConfig::stdio("peer", "/bin/false").to_acp();
+        let before = fx.storage.list_sessions().await.unwrap().len();
+        for invalid in [
+            native("other", ""),
+            native("peer", "p2"),
+            native("other", "p1"),
+            native("other", "rebound"),
+        ] {
+            let req = NewSessionRequest::new(fx.repo.path().to_path_buf()).mcp_servers(vec![
+                peer.clone(),
+                native("native", "p1"),
+                invalid,
+            ]);
+            let err = runtime
+                .new_session_scoped(req, Some(&scope))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+            assert_eq!(fx.storage.list_sessions().await.unwrap().len(), before);
+            assert_eq!(port.0.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[tokio::test]
     async fn invalid_client_supplied_server() {
         // A working server before the invalid one must not be connected
         // either: validation runs first.
@@ -3317,7 +3465,7 @@ impl SessionMaterializer {
         req: NewSessionRequest,
         preallocated: Option<PreallocatedWorkspace>,
     ) -> Result<PreparedSession, Error> {
-        self.prepare_new_session_with_workspace(req, preallocated)
+        self.prepare_new_session_with_workspace(req, preallocated, None)
             .await
     }
 

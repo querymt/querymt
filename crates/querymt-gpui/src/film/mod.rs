@@ -1757,6 +1757,55 @@ fn remote_usage_previews() {
     }
 }
 
+/// Capture the live session approval card through the GPUI Kit driver.
+#[test]
+#[ignore = "writes review screenshots"]
+fn approval_card_previews() {
+    let dir = PathBuf::from(std::env::var_os("QMT_PREVIEW_OUT").expect("QMT_PREVIEW_OUT"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = "set -eu\n\nfor report in summary details; do\n    printf 'Checking %s\\n' \"$report\"\n    printf 'No files changed\\n'\ndone\n\nprintf 'Review complete\\n'\n";
+    for theme in ["light", "dark"] {
+        let scene = format!(
+            "version=1\nname=\"approval-card\"\nsize=[960,720]\ntheme=\"{theme}\"\n\
+             [world]\ncwd=\"/workspace\"\nsession={{id=\"film\",title=\"Review report script\"}}\n\
+             [[step]]\nat=1.0\nend=true"
+        );
+        let mut film = open(&scene::parse(&scene, None).unwrap());
+        film.store.update(&mut film.cx, |s, cx| {
+            s.request_for_test(
+                AGENT,
+                901,
+                "session/request_permission",
+                json!({
+                    "sessionId": "film",
+                    "toolCall": { "toolCallId": "preview", "title": "Run shell", "kind": "execute",
+                        "rawInput": { "command": script, "cwd": "/workspace", "timeout": 30 } },
+                    "options": [
+                        { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+                        { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+                    ]
+                }),
+                cx,
+            );
+        });
+        for _ in 0..3 {
+            film.cx.run_until_parked();
+            film.draw(film.main);
+        }
+        let path = dir.join(format!("{theme}.png"));
+        let command = format!("screenshot '{}'", path.display());
+        let reply = film
+            .cx
+            .update(|cx| film.driver.execute(&command, cx))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&reply).unwrap()["ok"],
+            true,
+            "{reply}"
+        );
+    }
+}
+
 /// Capture the stepped question card: the session pane's card and the Inbox
 /// card on the first question, the last question (Submit), the second after
 /// going back, and a single question. `QMT_PREVIEW_OUT` names the directory.

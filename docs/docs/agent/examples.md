@@ -264,7 +264,7 @@ cargo run --example replay_session -- <session-id>
 
 ## web_dashboard
 
-Starts the embedded QueryMT Desktop web dashboard without using the `qmtcode` binary. The browser communicates with the agent through same-origin ACP at `/acp/ws`.
+Starts the embedded QueryMT Desktop web dashboard without using the `qmtcode` binary. The dashboard page communicates with the agent through same-origin ACP at `/acp/ws`, which also accepts browser extension origins (`moz-extension`, `chrome-extension`, and `safari-web-extension`).
 
 ```bash
 cargo run --example web_dashboard --features dashboard
