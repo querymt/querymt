@@ -140,13 +140,21 @@ You only need to specify a provider if you want to override defaults or pin a ve
 
 For a server that accepts Chat Completions, reuse the OpenAI plugin under a unique
 `name` in `providers.toml`. Keep the plugin `path` and change the API root and model
-ID together. These entries can coexist with the built-in `openai` provider.
+ID together.
+
+The CLI loads only one provider file. In the default configuration directory,
+`providers.toml` takes precedence over the downloaded `providers.json`.
+Keep an entry for every provider you still need, including `openai`, in the same
+file. To return to the downloaded catalog, move the custom TOML file aside.
 
 Replace each placeholder **only in your private configuration** with the key for
 that endpoint. Keep the file out of version control and restrict read access.
 A custom name does not give the plugin a new environment variable. Omitting
 `api_key` can let the CLI reuse stored OpenAI credentials or `OPENAI_API_KEY`.
 Avoid passing a global key override when switching endpoints.
+
+If you store keys inline, disable debug logging. Debug output can include the
+provider configuration and its keys. Remove sensitive values before sharing logs.
 
 ```toml
 [[providers]]
