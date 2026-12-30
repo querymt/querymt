@@ -288,13 +288,21 @@ pub fn mock_plugin_registry_for(
     dir: &std::path::Path,
     factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
 ) -> Result<PluginRegistry> {
+    test_plugin_registry_for(dir, "mock", factory)
+}
+
+fn test_plugin_registry_for(
+    dir: &std::path::Path,
+    provider: &str,
+    factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
+) -> Result<PluginRegistry> {
     let wasm_path = dir.join("mock.wasm");
     std::fs::write(&wasm_path, "")?;
     let config_path = dir.join("providers.toml");
     std::fs::write(
         &config_path,
         format!(
-            "[[providers]]\nname = \"mock\"\npath = {}\n",
+            "[[providers]]\nname = {provider:?}\npath = {}\n",
             toml_path_value(&wasm_path)
         ),
     )?;
@@ -454,6 +462,26 @@ impl UndoTestFixture {
             Vec::new(),
             Some(commands),
             |builder| builder,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn with_named_factory(
+        factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
+        middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
+        configure: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
+    ) -> Result<Self> {
+        let config_dir = TempDir::new()?;
+        let registry =
+            test_plugin_registry_for(config_dir.path(), factory.name(), factory.clone())?;
+        Self::build(
+            registry,
+            config_dir,
+            Stages::none(),
+            middleware,
+            None,
+            configure,
         )
         .await
     }

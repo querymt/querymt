@@ -75,6 +75,8 @@ mod execution_tests;
 #[cfg(test)]
 mod history_consistency_tests;
 #[cfg(test)]
+mod image_dispatch_tests;
+#[cfg(test)]
 mod local_session_concurrency_tests;
 #[cfg(test)]
 mod prompt_usage_tests;
