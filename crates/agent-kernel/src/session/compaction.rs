@@ -111,14 +111,11 @@ fn summary_image_coverage(mut summary: String, omitted: bool) -> String {
 async fn prepare_summary_images(
     messages: Vec<querymt::chat::ChatMessage>,
     dispatch: &CompactionDispatch<'_>,
-    implementation: Option<&str>,
 ) -> Result<PreparedSummary, LLMError> {
     use querymt_agent_services::model_images::{ImageSet, prepare_recoverable};
     let (messages, omitted, recovery) = prepare_recoverable(
         messages,
-        implementation.unwrap_or_default(),
-        dispatch.ledger.operation.model(),
-        dispatch.provider.output_provenance().as_ref(),
+        dispatch.provider.capabilities().image_limits,
         dispatch.cancel,
         Some((ImageSet::default(), true)),
     )
@@ -140,7 +137,6 @@ struct PreparedSummary {
 #[derive(Clone)]
 pub struct SessionCompaction {
     estimator: Arc<dyn TokenEstimator>,
-    implementation: Option<Arc<str>>,
 }
 
 impl Default for SessionCompaction {
@@ -154,23 +150,12 @@ impl SessionCompaction {
     pub fn new() -> Self {
         Self {
             estimator: Arc::new(SimpleTokenEstimator),
-            implementation: None,
         }
     }
 
     /// Create a new SessionCompaction with custom token estimator
     pub fn with_estimator(estimator: Arc<dyn TokenEstimator>) -> Self {
-        Self {
-            estimator,
-            implementation: None,
-        }
-    }
-
-    pub(crate) fn for_implementation(&self, implementation: Option<Arc<str>>) -> Self {
-        Self {
-            estimator: self.estimator.clone(),
-            implementation,
-        }
+        Self { estimator }
     }
 
     /// Process messages and generate a compaction summary
@@ -254,9 +239,7 @@ impl SessionCompaction {
                     max_prompt_bytes,
                     instructions,
                 )?;
-                let mut prepared =
-                    prepare_summary_images(chat_messages, dispatch, self.implementation.as_deref())
-                        .await?;
+                let mut prepared = prepare_summary_images(chat_messages, dispatch).await?;
                 let summary = self
                     .call_with_retry(
                         &mut prepared,
@@ -351,9 +334,7 @@ impl SessionCompaction {
                     instructions,
                 );
                 async move {
-                    let prepared =
-                        prepare_summary_images(request?, dispatch, self.implementation.as_deref())
-                            .await?;
+                    let prepared = prepare_summary_images(request?, dispatch).await?;
                     let messages = &prepared.messages;
                     Ok::<_, anyhow::Error>((
                         crate::session::pruning::estimate_chat_tokens(

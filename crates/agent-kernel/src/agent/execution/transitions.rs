@@ -337,9 +337,7 @@ pub(super) async fn transition_before_llm_call(
     );
     let Ok((mut messages, _, plan)) = querymt_agent_services::model_images::prepare_recoverable(
         messages,
-        env.session_handle.image_provider(),
-        env.model_name(),
-        env.model.provenance.as_ref(),
+        env.model.profile.capabilities.image_limits,
         &env.cancellation_token,
         Some(recovery),
     )

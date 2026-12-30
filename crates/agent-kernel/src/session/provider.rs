@@ -496,9 +496,7 @@ impl SessionProvider {
         &self,
         req: ProviderRequest<'_>,
     ) -> SessionResult<ProviderSnapshot> {
-        self.build_provider_snapshot_with_route(req, false)
-            .await
-            .map(|built| built.snapshot)
+        self.build_provider_snapshot_with_route(req, false).await
     }
 
     /// Builds the provider on this node, whatever node the request names.
@@ -506,21 +504,14 @@ impl SessionProvider {
         &self,
         req: ProviderRequest<'_>,
     ) -> SessionResult<ProviderSnapshot> {
-        let model = req.model;
-        let mut built = self.build_provider_snapshot_with_route(req, true).await?;
-        built.snapshot.provider = querymt_agent_services::model_images::for_peer_dispatch(
-            built.snapshot.provider,
-            built.implementation.as_deref().unwrap_or_default(),
-            model,
-        );
-        Ok(built.snapshot)
+        self.build_provider_snapshot_with_route(req, true).await
     }
 
     async fn build_provider_snapshot_with_route(
         &self,
         req: ProviderRequest<'_>,
         local_only: bool,
-    ) -> SessionResult<BoundSnapshot> {
+    ) -> SessionResult<ProviderSnapshot> {
         let provider_name = req.provider_name;
         let model = req.model;
         let params = req.params;
@@ -546,7 +537,7 @@ impl SessionProvider {
                 )));
             }
             if let Some(built) = route.build_on_node(&req).await {
-                return built.map(BoundSnapshot::remote);
+                return built;
             }
         }
 
@@ -569,23 +560,13 @@ impl SessionProvider {
                     && let Some(route) = &route
                     && let Some(found) = route.fallback(&req, &local_error).await
                 {
-                    return found.map(BoundSnapshot::remote);
+                    return found;
                 }
                 return Err(SessionError::ProviderError(local_error));
             }
         };
 
         let factory = binding.factory.clone();
-        let local = |snapshot| {
-            Ok(BoundSnapshot {
-                snapshot,
-                implementation: Some(Arc::from(
-                    factory
-                        .as_http()
-                        .map_or_else(|| factory.name(), |http| http.name()),
-                )),
-            })
-        };
         let resolved_cfg = resolve_provider_config(
             &binding,
             &self.initial_config,
@@ -613,9 +594,27 @@ impl SessionProvider {
                 self.cache_ttl_secs.load(Ordering::Relaxed),
             )
             .await?;
-        let system_prompt = serde_json::from_str::<serde_json::Value>(&pruned_config_str)
-            .ok()
-            .and_then(|config| config.get("system").cloned());
+        let effective =
+            serde_json::from_str::<serde_json::Value>(&pruned_config_str).unwrap_or_default();
+        let system_prompt = effective.get("system").cloned();
+        let local = |snapshot: ProviderSnapshot| {
+            Ok(snapshot.map_provider(|provider| {
+                querymt_agent_services::model_images::for_resolved_dispatch(
+                    provider,
+                    factory
+                        .as_http()
+                        .map_or_else(|| factory.name(), |http| http.name()),
+                    effective
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(model),
+                    effective
+                        .get("base_url")
+                        .and_then(serde_json::Value::as_str),
+                    local_only,
+                )
+            }))
+        };
         let pruned_keys = resolved_cfg.pruned_keys;
         let _use_oauth_resolver = resolved_cfg.use_oauth_resolver;
 
@@ -1110,7 +1109,6 @@ pub(crate) struct CompactionModel {
     /// The provider's name, as the accounting attempts record it.
     pub(crate) provider_name: String,
     pub(crate) model: String,
-    pub(crate) implementation: Option<Arc<str>>,
     pub(crate) basis: BillingBasis,
     /// Output caps resolved with the provider (the configured `max_tokens`
     /// among them); `None` when unknown.
@@ -1133,27 +1131,6 @@ pub struct ProviderSnapshot {
     pub output_caps: Option<OutputCaps>,
     /// Reasoning effort the provider was configured with, when any.
     pub reasoning_effort: Option<querymt::chat::ReasoningEffort>,
-}
-
-struct BoundSnapshot {
-    snapshot: ProviderSnapshot,
-    implementation: Option<Arc<str>>,
-}
-
-impl BoundSnapshot {
-    fn remote(snapshot: ProviderSnapshot) -> Self {
-        Self {
-            snapshot,
-            implementation: None,
-        }
-    }
-}
-
-impl std::ops::Deref for BoundSnapshot {
-    type Target = ProviderSnapshot;
-    fn deref(&self) -> &Self::Target {
-        &self.snapshot
-    }
 }
 
 impl ProviderSnapshot {
@@ -1194,7 +1171,7 @@ pub struct SessionHandle {
     /// all clones resolve the same provider; sharing means it is built once per
     /// turn instead of once per clone (the state machine clones the handle on
     /// every step). A failed init is not cached, so retries still rebuild.
-    cached_llm_provider: Arc<tokio::sync::OnceCell<BoundSnapshot>>,
+    cached_llm_provider: Arc<tokio::sync::OnceCell<ProviderSnapshot>>,
     /// Who asked for this turn, when it is not the host's own, and the
     /// context window to fall back on when the model reports none.
     principal: Option<(Arc<dyn crate::extension::TurnPrincipal>, Option<usize>)>,
@@ -1367,7 +1344,7 @@ impl SessionHandle {
 
     /// The provider with what was resolved alongside it, built on first use
     /// and shared by every clone of the handle. A failed build is not cached.
-    async fn snapshot(&self) -> SessionResult<&BoundSnapshot> {
+    async fn snapshot(&self) -> SessionResult<&ProviderSnapshot> {
         self.cached_llm_provider
             .get_or_try_init(|| async {
                 let config = self.llm_config.as_ref().ok_or_else(|| {
@@ -1404,8 +1381,8 @@ impl SessionHandle {
                 )
                 .await?;
                 if let Some((principal, context_fallback)) = hosted {
-                    built.snapshot = principal.wrap_provider(
-                        built.snapshot,
+                    built = principal.wrap_provider(
+                        built,
                         (&config.provider, &config.model),
                         *context_fallback,
                     )?;
@@ -1422,13 +1399,6 @@ impl SessionHandle {
     /// Builds (and caches) the provider if needed and returns the error when
     /// that fails: there is no empty profile to fall back on. A model switch
     /// builds a new handle and so a new model.
-    pub(crate) fn image_provider(&self) -> &str {
-        self.cached_llm_provider
-            .get()
-            .and_then(|built| built.implementation.as_deref())
-            .unwrap_or_default()
-    }
-
     pub(crate) async fn resolve_model(&self) -> SessionResult<ResolvedModel> {
         let built = self.snapshot().await?;
         Ok(ResolvedModel {
@@ -1505,7 +1475,6 @@ impl SessionHandle {
                 provider: Arc::clone(&built.provider),
                 provider_name: target.provider.clone(),
                 model: target.model.clone(),
-                implementation: built.implementation.clone(),
                 basis: self.billing_basis_for_model(model),
                 output_caps: built.output_caps,
                 is_session_model: true,
@@ -1540,8 +1509,7 @@ impl SessionHandle {
         Ok(CompactionModel {
             basis: resolve_billing_basis(provider_name, model, oauth_backed),
             output_caps: built.output_caps,
-            provider: built.snapshot.provider,
-            implementation: built.implementation,
+            provider: built.provider,
             provider_name: target.provider.clone(),
             model: target.model.clone(),
             is_session_model: false,

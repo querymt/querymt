@@ -11,17 +11,17 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use parking_lot::Mutex;
 use querymt::chat::{
     ChatInputPart, ChatMessage, ChatMessageItem, ChatMessagePart, ChatOutput, ChatOutputItem,
-    ChatOutputProvenance, MediaKind, MediaPart, MediaSource, ToolResult, ToolResultPart,
+    ChatOutputProvenance, ImageLimits, MediaKind, MediaPart, MediaSource, ToolResult,
+    ToolResultPart,
 };
 use querymt_agent_core::hash::RapidHash;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_SOURCE_PIXELS: u64 = 20_000_000;
-const MAX_DECODE_BYTES: u64 = 160 * 1024 * 1024;
-// Local codec budget for encoded derivatives, not a provider request body limit.
-const MAX_COPY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
+const SINGLE_SLOT_PIXELS: u64 = 20_000_000;
+const MAX_SOURCE_PIXELS: u64 = 100_000_000;
+const MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;
 // Bound the per-image base64 representation, not the combined request.
 const CLAUDE_BASE64_BYTES: usize = 10_000_000;
 const BEDROCK_BASE64_BYTES: usize = 5_000_000;
@@ -48,34 +48,35 @@ fn is_bedrock_endpoint(endpoint: &str) -> bool {
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         })
 }
-/// Apply the local provider's image policy to calls received from a peer.
-/// The provider has already been resolved; the configuration alias is not used.
-pub fn for_peer_dispatch(
+/// Publish the resolved policy, not a declaration supplied by the plugin.
+/// Hosted providers also prepare inputs for callers that did not negotiate it.
+pub fn for_resolved_dispatch(
     inner: Arc<dyn querymt::LLMProvider>,
     implementation: &str,
     model: &str,
+    endpoint: Option<&str>,
+    hosted: bool,
 ) -> Arc<dyn querymt::LLMProvider> {
-    let provenance = inner.output_provenance();
-    if recipe(implementation, model).is_none()
-        && provenance
-            .as_ref()
-            .is_none_or(|origin| recipe(&origin.provider, &origin.model).is_none())
-    {
+    let limits = resolved_limits(
+        implementation,
+        model,
+        endpoint,
+        inner.output_provenance().as_ref(),
+    );
+    if limits.is_none() && inner.capabilities().image_limits.is_none() {
         return inner;
     }
     Arc::new(PeerImages {
         inner,
-        implementation: implementation.into(),
-        model: model.into(),
-        provenance,
+        limits,
+        hosted,
     })
 }
 
 struct PeerImages {
     inner: Arc<dyn querymt::LLMProvider>,
-    implementation: String,
-    model: String,
-    provenance: Option<ChatOutputProvenance>,
+    limits: Option<ImageLimits>,
+    hosted: bool,
 }
 
 impl PeerImages {
@@ -84,29 +85,24 @@ impl PeerImages {
         call: &querymt::chat::ChatCall<'_>,
         cancel: &CancellationToken,
     ) -> Result<Option<Vec<ChatMessage>>, querymt::error::LLMError> {
-        if !call.messages.iter().any(has_image) {
+        if !self.hosted || self.limits.is_none() || !call.messages.iter().any(has_image) {
             return Ok(None);
         }
-        prepare_recoverable(
-            call.messages.to_vec(),
-            &self.implementation,
-            &self.model,
-            self.provenance.as_ref(),
-            cancel,
-            None,
-        )
-        .await
-        .map(|(messages, _, _)| Some(messages))
+        prepare_recoverable(call.messages.to_vec(), self.limits, cancel, None)
+            .await
+            .map(|(messages, _, _)| Some(messages))
     }
 }
 
 #[async_trait::async_trait]
 impl querymt::chat::ChatProvider for PeerImages {
     fn capabilities(&self) -> querymt::chat::ChatCapabilities {
-        self.inner.capabilities()
+        let mut capabilities = self.inner.capabilities();
+        capabilities.image_limits = self.limits;
+        capabilities
     }
     fn output_provenance(&self) -> Option<ChatOutputProvenance> {
-        self.provenance.clone()
+        self.inner.output_provenance()
     }
     async fn chat(
         &self,
@@ -243,6 +239,29 @@ fn recipe(provider: &str, model: &str) -> Option<Recipe> {
     })
 }
 
+fn resolved_limits(
+    implementation: &str,
+    model: &str,
+    endpoint: Option<&str>,
+    provenance: Option<&ChatOutputProvenance>,
+) -> Option<ImageLimits> {
+    let recipe = recipe(implementation, model)?;
+    let endpoint = provenance
+        .filter(|origin| origin.provider == implementation && !origin.endpoint.is_empty())
+        .map(|origin| origin.endpoint.as_str())
+        .or(endpoint);
+    let base64_bytes = if endpoint.is_some_and(is_bedrock_endpoint) {
+        BEDROCK_BASE64_BYTES
+    } else {
+        recipe.base64_limit
+    };
+    Some(ImageLimits {
+        long_edge: recipe.edge,
+        patches_28px: (recipe.patches != u32::MAX).then_some(recipe.patches),
+        base64_bytes: base64_bytes as u32,
+    })
+}
+
 /// The image-free alternatives are derived from original parts, never by matching label text.
 #[derive(Default)]
 pub struct ImageRecoveryPlan {
@@ -295,35 +314,40 @@ impl ImageRecoveryPlan {
 /// `None` disables the plan; a supplied empty set tracks the initial request.
 pub async fn prepare_recoverable(
     messages: Vec<ChatMessage>,
-    provider: &str,
-    model: &str,
-    provenance: Option<&ChatOutputProvenance>,
+    limits: Option<ImageLimits>,
     cancel: &CancellationToken,
     rejected: Option<(ImageSet, bool)>,
 ) -> Result<(Vec<ChatMessage>, bool, ImageRecoveryPlan), querymt::error::LLMError> {
     use querymt::error::LLMError;
-    let (provider, model) = provenance.map_or((provider, model), |origin| {
-        if provider.is_empty() || provider == origin.provider {
-            (&origin.provider, &origin.model)
-        } else {
-            (provider, model)
-        }
-    });
-    let recipe = recipe(provider, model).map(|mut recipe| {
-        if let Some(origin) = provenance.filter(|origin| origin.provider == provider)
-            && is_bedrock_endpoint(&origin.endpoint)
-        {
-            recipe.base64_limit = BEDROCK_BASE64_BYTES;
-        }
-        recipe
-    });
+    let recipe = limits
+        .and_then(ImageLimits::validated)
+        .map(|limits| Recipe {
+            edge: limits.long_edge,
+            patches: limits.patches_28px.unwrap_or(u32::MAX),
+            base64_limit: limits.base64_bytes as usize,
+        });
     if (recipe.is_none() && rejected.is_none()) || !messages.iter().any(has_image) {
         return Ok((messages, false, ImageRecoveryPlan::default()));
+    }
+    let mut slots = 1;
+    if recipe.is_some() {
+        for message in &messages {
+            visit_images(message, |media, _| {
+                if needs_both_slots(media) {
+                    slots = 2;
+                }
+            });
+        }
     }
     let permit = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err(LLMError::Cancelled),
-        permit = CPU.acquire() => permit.expect("image preparation semaphore is never closed"),
+        permit = CPU.acquire_many(slots) => permit.expect("image preparation semaphore is never closed"),
+    };
+    let max_pixels = if slots == 2 {
+        MAX_SOURCE_PIXELS
+    } else {
+        SINGLE_SLOT_PIXELS
     };
     let worker_cancel = cancel.clone();
     let worker = tokio::task::spawn_blocking(move || {
@@ -356,7 +380,7 @@ pub async fn prepare_recoverable(
                 let edit = if suppress {
                     Some(omit(REFUSED))
                 } else {
-                    recipe.and_then(|recipe| prepare_image(media, recipe))
+                    recipe.and_then(|recipe| prepare_image(media, recipe, max_pixels))
                 };
                 let omission = edit.as_ref().filter(|edit| edit.replacement.is_none());
                 omitted.set(omitted.get() || omission.is_some());
@@ -436,11 +460,7 @@ struct Edit {
     label: String,
 }
 
-fn project_message(
-    message: &ChatMessage,
-    project: impl Fn(&MediaPart, Option<&str>) -> Option<Edit>,
-) -> Option<ChatMessage> {
-    let mut edits = VecDeque::new();
+fn visit_images(message: &ChatMessage, mut visit: impl FnMut(&MediaPart, Option<&str>)) {
     if let Some(output) = message.output() {
         for item in &output.items {
             if let ChatOutputItem::Message(item) = item {
@@ -448,7 +468,7 @@ fn project_message(
                     if let ChatMessagePart::Media(media) = part
                         && is_image(media)
                     {
-                        edits.push_back(project(media, item.id.as_deref()));
+                        visit(media, item.id.as_deref());
                     }
                 }
             }
@@ -456,9 +476,7 @@ fn project_message(
     } else if let Some(parts) = message.input() {
         for part in parts {
             match part {
-                ChatInputPart::Attachment(media) if is_image(media) => {
-                    edits.push_back(project(media, None))
-                }
+                ChatInputPart::Attachment(media) if is_image(media) => visit(media, None),
                 ChatInputPart::ToolResult(result) => {
                     for media in result
                         .parts
@@ -466,13 +484,21 @@ fn project_message(
                         .filter_map(ToolResultPart::as_attachment)
                         .filter(|media| is_image(media))
                     {
-                        edits.push_back(project(media, Some(&result.call_id)));
+                        visit(media, Some(&result.call_id));
                     }
                 }
                 _ => {}
             }
         }
     }
+}
+
+fn project_message(
+    message: &ChatMessage,
+    project: impl Fn(&MediaPart, Option<&str>) -> Option<Edit>,
+) -> Option<ChatMessage> {
+    let mut edits = VecDeque::new();
+    visit_images(message, |media, id| edits.push_back(project(media, id)));
     if edits.iter().all(Option::is_none) {
         return None;
     }
@@ -633,7 +659,22 @@ impl Cache {
     }
 }
 
-fn prepare_image(media: &MediaPart, recipe: Recipe) -> Option<Edit> {
+fn needs_both_slots(media: &MediaPart) -> bool {
+    match media.source() {
+        MediaSource::Inline { data } if data.len() <= MAX_SOURCE_BYTES => {
+            imagesize::blob_size(data).map_or(true, |size| {
+                size.width
+                    .checked_mul(size.height)
+                    .is_none_or(|pixels| pixels as u64 > SINGLE_SLOT_PIXELS)
+            })
+        }
+        // Do not decode a whole data URL while waiting for admission.
+        MediaSource::DataUrl { .. } => true,
+        _ => false,
+    }
+}
+
+fn prepare_image(media: &MediaPart, recipe: Recipe, max_pixels: u64) -> Option<Edit> {
     let format = ImageFormat::from_mime_type(media.media_type()?.as_ref())?;
     if !matches!(
         format,
@@ -646,15 +687,16 @@ fn prepare_image(media: &MediaPart, recipe: Recipe) -> Option<Edit> {
             Cow::Borrowed(data.as_slice())
         }
         MediaSource::DataUrl { url } if url.len() <= MAX_SOURCE_BYTES.div_ceil(3) * 4 + 128 => {
-            let (header, data) = url.split_once(',')?;
-            if !header.ends_with(";base64") {
-                return None;
+            let Some((header, data)) = url.split_once(',') else {
+                return Some(omit("invalid image data URL"));
+            };
+            if !header.starts_with("data:") || !header.ends_with(";base64") {
+                return Some(omit("invalid image data URL"));
             }
-            Cow::Owned(
-                base64::engine::general_purpose::STANDARD
-                    .decode(data)
-                    .ok()?,
-            )
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
+                return Some(omit("invalid image data URL"));
+            };
+            Cow::Owned(bytes)
         }
         MediaSource::Inline { .. } | MediaSource::DataUrl { .. } => {
             return Some(omit("encoded image exceeds the local preparation limit"));
@@ -664,7 +706,7 @@ fn prepare_image(media: &MediaPart, recipe: Recipe) -> Option<Edit> {
     let cached = CACHE.lock().get(&bytes, format, recipe);
     let copy = match cached {
         Some(copy) => copy,
-        None => match convert(&bytes, format, recipe) {
+        None => match convert(&bytes, format, recipe, max_pixels) {
             Ok(None) => return None,
             Ok(Some(copy)) => {
                 CACHE.lock().insert(&bytes, format, recipe, copy.clone());
@@ -735,6 +777,7 @@ fn convert(
     bytes: &[u8],
     format: ImageFormat,
     recipe: Recipe,
+    max_pixels: u64,
 ) -> Result<Option<CopyImage>, &'static str> {
     if bytes.len() > MAX_SOURCE_BYTES {
         return Err("encoded image exceeds the local preparation limit");
@@ -751,7 +794,7 @@ fn convert(
     let encoded_dimensions = (width, height);
     if width == 0
         || height == 0
-        || u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS
+        || u64::from(width) * u64::from(height) > max_pixels
         || decoder.total_bytes() > MAX_DECODE_BYTES
     {
         return Err("decoded image exceeds the local preparation limit");
@@ -777,10 +820,10 @@ fn convert(
     original.apply_orientation(orientation);
     let (width, height) = (original.width(), original.height());
     let mut edge = best_edge(width, height, recipe);
-    let output = if format == ImageFormat::Jpeg {
-        ImageFormat::Jpeg
-    } else {
-        ImageFormat::Png
+    let output = match format {
+        ImageFormat::Jpeg => ImageFormat::Jpeg,
+        ImageFormat::Png => ImageFormat::WebP,
+        _ => ImageFormat::Png,
     };
     loop {
         let fitted = if width.max(height) <= edge {
@@ -789,11 +832,25 @@ fn convert(
             Cow::Owned(original.resize(edge, edge, image::imageops::FilterType::Lanczos3))
         };
         let mut encoded = Cursor::new(Vec::new());
-        fitted
-            .write_to(&mut encoded, output)
-            .map_err(|_| "model copy could not be encoded")?;
+        if output == ImageFormat::WebP {
+            let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut encoded);
+            let (width, height) = (fitted.width(), fitted.height());
+            let result = if let Some(rgb) = fitted.as_rgb8() {
+                encoder.encode(rgb, width, height, image::ExtendedColorType::Rgb8)
+            } else if let Some(rgba) = fitted.as_rgba8() {
+                encoder.encode(rgba, width, height, image::ExtendedColorType::Rgba8)
+            } else {
+                let pixels = fitted.to_rgba8();
+                encoder.encode(&pixels, width, height, image::ExtendedColorType::Rgba8)
+            };
+            result.map_err(|_| "model copy could not be encoded")?;
+        } else {
+            fitted
+                .write_to(&mut encoded, output)
+                .map_err(|_| "model copy could not be encoded")?;
+        }
         let encoded = encoded.into_inner();
-        if encoded.len() <= MAX_COPY_BYTES && fits_encoded(encoded.len(), recipe.base64_limit) {
+        if fits_encoded(encoded.len(), recipe.base64_limit) {
             let frame = if first_frame {
                 "; first frame only"
             } else {
@@ -861,9 +918,7 @@ mod tests {
     ) -> Vec<ChatMessage> {
         prepare_recoverable(
             messages,
-            provider,
-            model,
-            provenance,
+            resolved_limits(provider, model, None, provenance),
             &CancellationToken::new(),
             None,
         )
@@ -896,8 +951,9 @@ mod tests {
         let first = high(vec![source.clone()]).await.pop().unwrap();
         let parts = first.input().unwrap();
         let shown = parts[1].as_attachment().unwrap();
+        assert_eq!(shown.media_type().unwrap().as_ref(), "image/webp");
         let MediaSource::Inline { data } = shown.source() else {
-            panic!("expected inline PNG")
+            panic!("expected inline WebP")
         };
         assert_eq!(image_dimensions(data), (2576, 597));
         assert!(
@@ -907,7 +963,7 @@ mod tests {
                 .contains("2576 x 597 from an original of 3886 x 900")
         );
         if let Some(directory) = directory {
-            std::fs::write(directory.join("dense-prepared.png"), data).unwrap();
+            std::fs::write(directory.join("dense-prepared.webp"), data).unwrap();
         }
         let other = prepare(vec![source.clone()], "openai", "claude-opus-5-6", None).await;
         assert!(
@@ -940,9 +996,14 @@ mod tests {
     #[test]
     fn proof_codec_shapes_orientation_and_animation() {
         let policy = recipe("anthropic", "claude-opus-5-6").unwrap();
-        let tall = convert(&synthetic_png(900, 3886), ImageFormat::Png, policy)
-            .unwrap()
-            .unwrap();
+        let tall = convert(
+            &synthetic_png(900, 3886),
+            ImageFormat::Png,
+            policy,
+            MAX_SOURCE_PIXELS,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(image_dimensions(&tall.bytes), (597, 2576));
         let rgba = image::RgbaImage::from_fn(3886, 90, |x, _| {
             image::Rgba([90, 150, 210, if x < 1900 { 0 } else { 255 }])
@@ -951,12 +1012,21 @@ mod tests {
         DynamicImage::ImageRgba8(rgba)
             .write_to(&mut png, ImageFormat::Png)
             .unwrap();
-        let transparent = convert(png.get_ref(), ImageFormat::Png, policy)
+        let transparent = convert(png.get_ref(), ImageFormat::Png, policy, MAX_SOURCE_PIXELS)
             .unwrap()
             .unwrap();
         let pixels = image::load_from_memory(&transparent.bytes)
             .unwrap()
             .to_rgba8();
+        assert_eq!(transparent.format, ImageFormat::WebP);
+        let resized_reference = image::load_from_memory(png.get_ref())
+            .unwrap()
+            .resize(2576, 2576, image::imageops::FilterType::Lanczos3)
+            .to_rgba8();
+        assert!(
+            pixels == resized_reference,
+            "lossless WebP preserves the resized RGBA raster"
+        );
         assert_eq!((pixels.width(), pixels.height()), (2576, 60));
         assert_eq!(pixels.get_pixel(14, 30).0[3], 0);
         assert_eq!(pixels.get_pixel(2500, 30).0[3], 255);
@@ -970,7 +1040,7 @@ mod tests {
         let jpeg = jpeg.into_inner();
         let exif = b"\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
         let rotated = [&jpeg[..2], exif, &jpeg[2..]].concat();
-        let prepared = convert(&rotated, ImageFormat::Jpeg, policy)
+        let prepared = convert(&rotated, ImageFormat::Jpeg, policy, MAX_SOURCE_PIXELS)
             .unwrap()
             .unwrap();
         let pixels = image::load_from_memory(&prepared.bytes).unwrap().to_rgb8();
@@ -996,7 +1066,9 @@ mod tests {
                     .unwrap();
             }
         }
-        let first = convert(&gif, ImageFormat::Gif, policy).unwrap().unwrap();
+        let first = convert(&gif, ImageFormat::Gif, policy, MAX_SOURCE_PIXELS)
+            .unwrap()
+            .unwrap();
         assert!(first.label.contains("first frame only"));
         let pixels = image::load_from_memory(&first.bytes).unwrap().to_rgba8();
         assert_eq!((pixels.width(), pixels.height()), (2576, 60));
@@ -1130,9 +1202,7 @@ mod tests {
         original.push_input_part(ChatInputPart::text(lookalike));
         let (ready, _, plan) = prepare_recoverable(
             vec![original.clone()],
-            "anthropic",
-            "claude-opus-5-6",
-            None,
+            resolved_limits("anthropic", "claude-opus-5-6", None, None),
             &cancel,
             Some((ImageSet::default(), true)),
         )
@@ -1147,9 +1217,7 @@ mod tests {
         let later = message(synthetic_png(90, 3886));
         let (continuation, _, plan) = prepare_recoverable(
             vec![original, later],
-            "anthropic",
-            "claude-opus-5-6",
-            None,
+            resolved_limits("anthropic", "claude-opus-5-6", None, None),
             &cancel,
             Some((refused, false)),
         )

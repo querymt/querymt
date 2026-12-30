@@ -960,6 +960,35 @@ where
     Ok(Option::<u64>::deserialize(deserializer)?.and_then(NonZeroU64::new))
 }
 
+/// Per-image preparation limits advertised by a mesh host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ImageLimits {
+    pub long_edge: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patches_28px: Option<u32>,
+    pub base64_bytes: u32,
+}
+
+impl ImageLimits {
+    /// Accept only the known numeric recipes; never size work from an arbitrary declaration.
+    pub fn validated(self) -> Option<Self> {
+        (matches!(
+            (self.long_edge, self.patches_28px),
+            (1568, Some(1568)) | (2576, Some(4784)) | (3000, None)
+        ) && matches!(self.base64_bytes, 5_000_000 | 10_000_000))
+        .then_some(self)
+    }
+}
+
+fn image_limits_or_none<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ImageLimits>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<ImageLimits>(value)
+        .ok()
+        .and_then(ImageLimits::validated))
+}
+
 /// What a provider supports for chat calls.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -991,6 +1020,13 @@ pub struct ChatCapabilities {
         deserialize_with = "window_or_none"
     )]
     pub context_window: Option<NonZeroU64>,
+    /// Per-image preparation policy negotiated with a mesh host.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "image_limits_or_none"
+    )]
+    pub image_limits: Option<ImageLimits>,
 }
 
 impl ChatCapabilities {
@@ -1002,6 +1038,7 @@ impl ChatCapabilities {
         options: GenerationOptionSupport::NONE,
         tool_updates: false,
         context_window: None,
+        image_limits: None,
     };
 
     /// Sets the context window of the configured model, in tokens.

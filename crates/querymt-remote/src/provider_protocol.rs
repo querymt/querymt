@@ -716,6 +716,38 @@ mod rmp_wire_tests {
         assert_eq!(original, decoded);
     }
 
+    #[test]
+    fn image_limits_are_optional_in_named_provider_contracts() {
+        let mut info = ProviderContractInfo {
+            item_aware_chat_version: Some(ITEM_AWARE_CHAT_CONTRACT_VERSION),
+            protocol_version: Some(MESH_PROTOCOL_VERSION),
+            capabilities: ChatCapabilities::NONE,
+            generation: ProviderGenerationProfile::default(),
+            charged_peer: None,
+        };
+        let old_wire = rmp_serde::to_vec_named(&info).unwrap();
+        let read: ProviderContractInfo = rmp_serde::from_slice(&old_wire).unwrap();
+        assert_eq!(read.capabilities.image_limits, None);
+
+        info.capabilities.image_limits = Some(querymt::chat::ImageLimits {
+            long_edge: 2576,
+            patches_28px: Some(4784),
+            base64_bytes: 10_000_000,
+        });
+        assert_rmp_round_trip_equal(&info);
+
+        let mut malformed = serde_json::to_value(&info).unwrap();
+        malformed["capabilities"]["image_limits"] = json!({
+            "long_edge": 8_000_000_000_u64,
+            "patches_28px": [1],
+            "base64_bytes": 10_000_000,
+        });
+        let read: ProviderContractInfo =
+            rmp_serde::from_slice(&rmp_serde::to_vec_named(&malformed).unwrap()).unwrap();
+        info.capabilities.image_limits = None;
+        assert_eq!(read, info);
+    }
+
     fn chat_request(messages: Vec<ChatMessage>) -> ProviderChatRequest {
         ProviderChatRequest {
             provider: "llama_cpp".into(),
