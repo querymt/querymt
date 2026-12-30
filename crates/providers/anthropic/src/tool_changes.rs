@@ -112,7 +112,7 @@ impl Anthropic {
                 .collect();
             strict.retain(|(name, _)| !removed.contains(name) && !replaced.contains(name));
             let reserved: Vec<Value> = strict.iter().map(|(_, schema)| schema.clone()).collect();
-            let built = self.build_tools_reserving(&change.added, &reserved);
+            let built = self.build_tools_reserving(&change.added, &reserved)?;
             for tool in &built {
                 if tool.strict == Some(true) {
                     strict.push((tool.name.clone(), tool.schema.as_ref().clone()));

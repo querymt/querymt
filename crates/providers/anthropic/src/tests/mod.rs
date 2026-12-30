@@ -8,6 +8,7 @@ mod cache_breakpoints;
 mod config;
 mod error;
 mod replay;
+mod schema_compat;
 mod stream_blocks;
 mod stream_tools;
 mod strict_tools;
