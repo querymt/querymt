@@ -4,9 +4,9 @@ QueryMT uses a single configuration file to discover and manage all types of plu
 
 ## Configuration File Format
 
-The configuration can be in TOML, JSON, or YAML format. By default, QueryMT looks for a file named `plugins.toml`. The host determines the plugin type automatically based on the file extension (`.wasm`, `.so`, `.dll`, `.dylib`) or from metadata within OCI images.
+The configuration can be in TOML, JSON, or YAML format. By default, QueryMT looks for a file named `providers.toml`. The host determines the plugin type automatically based on the file extension (`.wasm`, `.so`, `.dll`, `.dylib`) or from metadata within OCI images.
 
-### TOML Example (`plugins.toml`)
+### TOML Example (`providers.toml`)
 
 This example shows the configuration for both an Extism/Wasm plugin and a Native plugin.
 
@@ -28,9 +28,7 @@ name = "my_openai_wasm_plugin"
 path = "/path/to/openai_plugin.wasm"
 # Optional plugin-specific configuration
 [providers.config]
-api_key_env = "MY_OPENAI_API_KEY"
 model = "gpt-4"
-timeout_ms = 30000
 
 # Example 2: A Native (shared library) plugin
 [[providers]]
@@ -49,6 +47,14 @@ path = "oci://ghcr.io/my-org/my-plugin:latest"
 [providers.config]
 # Config specific to this OCI plugin
 ```
+
+### Reusing a plugin
+
+Multiple `[[providers]]` entries can use the same plugin `path`. Give each a
+different `name` and put its own `[providers.config]` immediately below it.
+The OpenAI plugin accepts `base_url` here. See
+[OpenAI-compatible endpoints](../core/available-providers.md#openai-compatible-endpoints)
+for two instances with separate API roots, model IDs and credentials.
 
 ## Configuration Fields
 

@@ -136,6 +136,45 @@ You only need to specify a provider if you want to override defaults or pin a ve
     path = "oci://ghcr.io/querymt/codex:stable"
     ```
 
+### OpenAI-compatible endpoints
+
+For a server that accepts Chat Completions, reuse the OpenAI plugin under a unique
+`name` in `providers.toml`. Keep the plugin `path` and change the API root and model
+ID together. These entries can coexist with the built-in `openai` provider.
+
+Replace each placeholder **only in your private configuration** with the key for
+that endpoint. Keep the file out of version control and restrict read access.
+A custom name does not give the plugin a new environment variable. Omitting
+`api_key` can let the CLI reuse stored OpenAI credentials or `OPENAI_API_KEY`.
+Avoid passing a global key override when switching endpoints.
+
+```toml
+[[providers]]
+name = "fireworks"
+path = "oci://ghcr.io/querymt/openai:stable"
+[providers.config]
+base_url = "https://api.fireworks.ai/inference/v1"
+model = "accounts/fireworks/models/glm-5p3-flash"
+api_key = "<Fireworks key>"
+
+[[providers]]
+name = "deftrouter"
+path = "oci://ghcr.io/querymt/openai:stable"
+[providers.config]
+base_url = "https://api.deftrouter.com/v1"
+model = "gpt-6.3-astra"
+api_key = "<Deftrouter key>"
+```
+
+Select the instance and model with `-p fireworks --model accounts/fireworks/models/glm-5p3-flash`
+or `-p deftrouter --model gpt-6.3-astra`. Use the exact model ID
+available to your account. For example, [Fireworks](https://docs.fireworks.ai/getting-started/quickstart)
+uses a namespaced ID and an `/inference/v1` root, while the
+[Deftrouter example](https://deftrouter.com/help) uses a bare chat ID and `/v1`.
+The plugin appends `chat/completions` for chat and `models` for discovery.
+If you see a 404, check for a missing path prefix or a duplicated suffix before
+changing the model. Chat compatibility alone does not imply Responses support.
+
 ---
 
 ## Native Providers (local inference)
