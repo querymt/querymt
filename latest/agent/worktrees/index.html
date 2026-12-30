@@ -3430,8 +3430,7 @@ materializes again, so it cannot reload as a local or shared session inside
 the checkout it gave away:</p>
 <ul>
 <li><code>session/load</code> replays its history and discloses
-  <code>_meta.querymt.sessionAccess = {"mode": "read_only", "reason":
-  "owner_transferred", "ownerSessionId": "&lt;current owner&gt;"}</code>.</li>
+  <code>_meta.querymt.sessionAccess = {"mode": "read_only", "reason": "owner_transferred", "ownerSessionId": "&lt;current owner&gt;"}</code>.</li>
 <li>Prompts (including native commands), queued or steered input, undo/redo and
   forks are refused with <code>owner_transferred</code> before any tool can run; worktree
   operations addressed by that session id report the same code.</li>
@@ -3444,8 +3443,7 @@ the checkout it gave away:</p>
 <code>worktree_ownership_transferred</code> event on the previous owner's stream and sends
 it as an <code>agent_message_chunk</code> with the stable <code>message_id</code>
 <code>worktree-handoff-&lt;workspace_id&gt;-&lt;successor&gt;</code> and
-<code>_meta.querymt.worktreeHandoff = {workspaceId, successorSessionId,
-summarySeeded}</code>. Every client attached to the previous owner receives it before
+<code>_meta.querymt.worktreeHandoff = {workspaceId, successorSessionId, summarySeeded}</code>. Every client attached to the previous owner receives it before
 a native <code>/worktree handoff</code> response, and it is replayed after the history
 whenever the session is loaded. If the event cannot be recorded the failure is
 logged and the handoff still succeeds.</p>
@@ -3545,8 +3543,7 @@ returns <code>workspace_not_archived</code>.</p>
 <p><strong>Read-only archived owners.</strong> Like a previous owner after a handoff, an archived
 owner stays listable and loadable but never materializes an actor:</p>
 <ul>
-<li><code>session/load</code> replays history and discloses <code>_meta.querymt.sessionAccess =
-  {"mode": "read_only", "reason": "workspace_archived", "workspaceId": "&lt;id&gt;"}</code>,
+<li><code>session/load</code> replays history and discloses <code>_meta.querymt.sessionAccess = {"mode": "read_only", "reason": "workspace_archived", "workspaceId": "&lt;id&gt;"}</code>,
   with no configuration update.</li>
 <li>Prompts, queued or steered input, undo/redo, forks and model/mode/config changes
   are refused with <code>workspace_archived</code>.</li>
@@ -3686,8 +3683,7 @@ runtime code, not a prompt:</p>
 <li>A refusal or conflict is final for that result. Delegate the underlying change
   again from the current state rather than patching by hand.</li>
 <li>After a successful acceptance (or one that finds the result already
-  integrated, or the branch already holding all of it), <code>[agent.workspace]
-  after_accept</code> retires the worktree: <code>keep</code>
+  integrated, or the branch already holding all of it), <code>[agent.workspace] after_accept</code> retires the worktree: <code>keep</code>
   (default) leaves it, <code>archive</code> archives it, <code>remove</code> archives it and removes
   the checkout. It is the same step as <code>/worktree merge --archive</code> /
   <code>--remove</code>: the idle delegate session that owns the worktree is unloaded
@@ -3967,8 +3963,7 @@ baseline-relative delta is applied, uncommitted files the worktree inherited fro
 a dirty source are not committed, unlike <code>git merge &lt;managed-branch&gt;</code>.</p>
 <p><strong><code>--keep-commits</code>.</strong> Instead of squashing, the commits the worktree branch made
 after its baseline are replayed onto the source branch with their own messages and
-authors, followed by one commit for the uncommitted remainder (<code>Merge worktree
-&lt;name&gt;</code>) when there is one. It is the same chain as <code>history = "commits"</code> in
+authors, followed by one commit for the uncommitted remainder (<code>Merge worktree &lt;name&gt;</code>) when there is one. It is the same chain as <code>history = "commits"</code> in
 <a href="#keeping-the-delegates-commits-history">accepting a delegate result</a>: linear
 history only (<code>history_not_linear</code> otherwise), <code>pre-commit</code> once and
 <code>prepare-commit-msg</code> / <code>commit-msg</code> per commit, one reference transaction, and a
@@ -4036,8 +4031,7 @@ collects them in one pass over a repository:</p>
 </code></pre></div></td></tr></table></div>
 <p>The same operation is <code>querymt/worktree/gc</code> (<code>{"session_id":"&lt;id&gt;"}</code>, optional
 <code>"dry_run":true</code>; the repository is the one of the session's working
-directory), and <code>agent.worktrees().gc(dry_run)</code> in Rust and <code>await
-agent.worktrees.gc(dry_run=False)</code> in Python (the repository of the agent's
+directory), and <code>agent.worktrees().gc(dry_run)</code> in Rust and <code>await agent.worktrees.gc(dry_run=False)</code> in Python (the repository of the agent's
 configured working directory). The reply is a <code>WorktreeGcReport</code>
 (typeshare type): the repository, <code>dry_run</code>, a list of entries and an optional
 <code>note</code>. Each entry names the workspace and its branch, the lifecycle before and
