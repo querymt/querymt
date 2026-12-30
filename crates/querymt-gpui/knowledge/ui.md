@@ -541,7 +541,9 @@ first line (`error_preview`, as `shell_preview` does for a shell call). The foot
 count and size, wrap and "Copy result" (the output exactly as it came). The row of a generic call
 shows that line count where an edit shows `+N -M` (`result_meta`), and its subtitle comes from the
 arguments, never the result (`tool_preview_raw`: the named keys first, then `arg_preview`, the
-first text argument, else up to three numbers and flags as `key: value`). An
+first text argument, else up to three numbers and flags as `key: value`). For a running MCP tool
+identified by the session inventory, the collapsed row and composer activity bar instead show the
+latest live progress text on one line; the expanded row still shows the input. An
 `accept_delegation_result` call (ACP kind `edit`, but no file edit: `normalized_tool_name` and
 `concrete_tool_name` keep its name) is "Accept result" with a commit icon. Its row names the
 delegation it merges, joined by id through `RenderCtx::delegations` (`accepted_delegation`, part of

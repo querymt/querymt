@@ -221,6 +221,29 @@ pub(super) fn tool_preview(call: &ToolCall, cwd: &str) -> String {
     workspace_relative(&tool_preview_raw(call), cwd)
 }
 
+/// The wire shape is shared by the shell heartbeat. Only show it for a tool
+/// the agent's inventory identifies as MCP; an unknown source is not enough.
+pub(super) fn tool_progress<'a>(
+    call: &'a ToolCall,
+    inventory: Option<&crate::store::mcp_tools::ToolInventory>,
+) -> Option<&'a str> {
+    let progress = call.progress_text.as_deref().filter(|_| call.running())?;
+    let name = call.title.strip_prefix("Run ").unwrap_or(&call.title);
+    inventory?
+        .tools
+        .iter()
+        .any(|tool| {
+            tool.name == name && tool.source.kind == crate::store::mcp_tools::SourceKind::Mcp
+        })
+        .then_some(progress)
+}
+
+fn tool_row_preview(progress: Option<&str>, fallback: impl FnOnce() -> String) -> String {
+    progress
+        .map(compact)
+        .unwrap_or_else(|| compact(&fallback()))
+}
+
 pub(super) fn tool_preview_raw(call: &ToolCall) -> String {
     let name = concrete_tool_name(call);
     if is_skill(call)
@@ -662,14 +685,15 @@ pub(super) fn diff_card_heights(
 pub(super) fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
     // As tall as the diff, up to the density's block, which scrolls.
     let height = rc
-        .diff_card_h
+        .diff_cards
+        .heights
         .get(&call.id)
         .copied()
         .unwrap_or_else(|| rc.diff_block_h());
     let selector = format!("diff-card-{}", call.id);
     let wrap_id = tool_cards::wrap_key(&call.id);
     let wrapped = rc.expanded.contains(&wrap_id);
-    let body = match rc.diff_cards.get(&call.id) {
+    let body = match rc.diff_cards.views.get(&call.id) {
         Some(view) => div()
             .relative()
             .w_full()
@@ -1387,7 +1411,6 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     // generic one, under the same header strip.
     let attached = open && expandable;
     let generic = !has_own_card(call);
-    let accepted = accepted_delegation(call, rc);
     // Opening an edit whose arguments a load shortened fetches them, so its
     // diff can be built (desktop `editNeedsFullArguments`).
     let fetch_args = !open
@@ -1402,6 +1425,12 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     // The HUD shows a tool call as a one-line chip: a faint white fill that
     // is as wide as its text, with no border (design D15).
     let chip = rc.density.is_compact() && !attached;
+    let progress = if open {
+        None
+    } else {
+        tool_progress(call, rc.tool_inventory.as_deref())
+    };
+    let url = fetch_url(call).filter(|_| is_fetch(call) && progress.is_none());
     let row = h_flex()
         .id(SharedString::from(format!("tool-{}", call.id)))
         .debug_selector(move || row_selector)
@@ -1437,7 +1466,7 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                 .text_color(p.text.opacity(0.88))
                 .child(tool_label(call)),
         )
-        .child(match fetch_url(call).filter(|_| is_fetch(call)) {
+        .child(match url {
             // A fetch's URL opens in the browser; the rest of the row toggles.
             Some(url) => h_flex()
                 .flex_1()
@@ -1465,10 +1494,11 @@ pub(super) fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
                 .truncate()
                 .font_family(rc.mono.clone())
                 .text_color(p.dim)
-                .child(compact(&match accepted.and_then(|d| d.objective.clone()) {
+                .child(tool_row_preview(progress, || {
                     // An acceptance names the delegation it merges.
-                    Some(objective) => objective,
-                    None => tool_preview(call, &rc.cwd),
+                    accepted_delegation(call, rc)
+                        .and_then(|d| d.objective.clone())
+                        .unwrap_or_else(|| tool_preview(call, &rc.cwd))
                 }))
                 .into_any_element(),
         })

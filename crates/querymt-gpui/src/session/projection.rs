@@ -904,6 +904,7 @@ fn build_tool_call(entry: &ToolCallEntry) -> ToolCall {
         title: entry.title.clone(),
         kind: entry.kind.clone(),
         status: entry.status.clone(),
+        progress_text: entry.progress_text.clone(),
         truncated_result: entry.result_full_bytes,
         truncated_args: entry.arguments_full_bytes,
         child_session: entry.child_session_id.clone(),

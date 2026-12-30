@@ -2675,3 +2675,108 @@ fn picks_attached_views() {
     assert!(is_shell(&call("shell", "execute")));
     assert!(!is_shell(&call("read_tool", "other")));
 }
+
+mod progress {
+    use super::super::{tool_preview, tool_progress, tool_row_preview};
+    use crate::session::SessionView;
+    use crate::store::mcp_tools::ToolInventory;
+    use crate::ui::session_view::activity;
+    use serde_json::json;
+
+    #[test]
+    fn collapsed_row_and_composer_show_only_live_mcp_progress() {
+        let check = |view: &SessionView, id, inventory: Option<&ToolInventory>, expected: &str| {
+            let call = last_call(view);
+            assert_eq!(call.id, id);
+            assert_eq!(
+                tool_row_preview(tool_progress(call, inventory), || tool_preview(
+                    call, &view.cwd
+                )),
+                expected
+            );
+            let activity = activity(view, inventory);
+            if call.running() {
+                assert_eq!(activity.1.as_deref(), Some(expected));
+            } else {
+                assert_eq!(activity, ("Working…".into(), None));
+            }
+        };
+        let inventory = serde_json::from_value(json!({"tools": [
+            {"name": "counter", "source": {"kind": "mcp"}},
+            {"name": "shell", "source": {"kind": "builtin"}},
+            {"name": "index", "source": {"kind": "provider"}}
+        ]}))
+        .unwrap();
+        let mut view = SessionView::new("agent", "s", "/w", "Progress");
+        view.apply(
+            &json!({"sessionUpdate": "user_message_chunk", "messageId": "u1",
+            "content": {"type": "text", "text": "Count"}}),
+        );
+        view.apply(
+            &json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run counter",
+            "kind": "other", "status": "in_progress", "rawInput": {"path": "input.txt"}}),
+        );
+        check(&view, "t1", Some(&inventory), "input.txt");
+        let progress = |id, kind, text| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id,
+            "kind": kind, "status": "in_progress",
+            "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
+        };
+        view.apply(&progress("t1", "other", "Counting 1 of 60"));
+        check(&view, "t1", Some(&inventory), "Counting 1 of 60");
+        check(&view, "t1", None, "input.txt");
+        view.apply(&progress("t1", "other", "Counting\n13 of 60"));
+        check(&view, "t1", Some(&inventory), "Counting 13 of 60");
+        let long = "x".repeat(130);
+        view.apply(&progress("t1", "other", &long));
+        check(
+            &view,
+            "t1",
+            Some(&inventory),
+            &format!("{}…", "x".repeat(109)),
+        );
+        assert_eq!(
+            last_call(&view).input,
+            Some(json!({"path": "input.txt"})),
+            "progress must not replace the input"
+        );
+        let mut output = progress("t1", "other", "partial result");
+        output["rawOutput"] = json!("partial result");
+        view.apply(&output);
+        check(&view, "t1", Some(&inventory), "input.txt");
+        view.apply(&progress("t1", "other", "Counting 60 of 60"));
+        view.apply(
+            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "status": "completed"}),
+        );
+        check(&view, "t1", Some(&inventory), "input.txt");
+
+        for (id, name, kind, input, expected) in [
+            (
+                "t2",
+                "Run shell",
+                "execute",
+                json!({"command": "echo hi"}),
+                "echo hi",
+            ),
+            ("t3", "Run index", "other", json!({"path": "src"}), "src"),
+        ] {
+            view.apply(
+                &json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": name,
+                "kind": kind, "status": "in_progress", "rawInput": input}),
+            );
+            view.apply(&progress(id, kind, "running 10s, 2 B of output"));
+            check(&view, id, Some(&inventory), expected);
+        }
+    }
+
+    fn last_call(view: &SessionView) -> &crate::session::ToolCall {
+        let crate::session::ItemKind::Work(entries) = &view.items.last().unwrap().kind else {
+            panic!("expected a work row");
+        };
+        let crate::session::WorkEntry::Tool(call) = entries.last().unwrap() else {
+            panic!("expected a tool row");
+        };
+        call
+    }
+}

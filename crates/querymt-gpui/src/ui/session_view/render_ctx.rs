@@ -159,6 +159,14 @@ pub(super) struct ToolFetch {
     pub(super) image: bool,
 }
 
+/// Expanded edit-card views and their measured heights, indexed by tool call.
+#[derive(Default)]
+pub(super) struct DiffCards {
+    pub(super) views: HashMap<String, diff_view::DiffView>,
+    /// Fitted to the diff, capped by the density's diff block.
+    pub(super) heights: HashMap<String, Pixels>,
+}
+
 /// Per-render facts the item renderer needs besides the item itself.
 pub(super) struct RenderCtx {
     pub(super) p: Palette,
@@ -177,12 +185,7 @@ pub(super) struct RenderCtx {
     pub(super) turn_end: HashMap<usize, (usize, usize, usize)>,
     pub(super) copied: Option<String>,
     pub(super) block_scrolls: Rc<RefCell<HashMap<String, ScrollHandle>>>,
-    /// Viewers of the expanded edit cards, by tool call id.
-    pub(super) diff_cards: HashMap<String, diff_view::DiffView>,
-    /// Height of each expanded edit card's viewer, by tool call id: fitted
-    /// to its diff, at most the density's diff block. Part of the row
-    /// signature, so a card that changes height is measured again.
-    pub(super) diff_card_h: HashMap<String, Pixels>,
+    pub(super) diff_cards: DiffCards,
     /// Workspace of the session: paths inside it are shown relative.
     pub(super) cwd: String,
     /// Items that close a turn → message id of that turn's user prompt.
@@ -213,6 +216,7 @@ pub(super) struct RenderCtx {
     pub(super) quotable: bool,
     /// What tool content the agent returns on request.
     pub(super) tool_fetch: ToolFetch,
+    pub(super) tool_inventory: Option<std::sync::Arc<crate::store::mcp_tools::ToolInventory>>,
     /// Developer mode: message metadata, `exit 0` of shell calls.
     pub(super) developer: bool,
     /// The window's rem size: text sizes and the line heights paired with
@@ -339,12 +343,14 @@ impl RenderCtx {
                     .filter(|k| k.contains(call.id.as_str()))
                     .hash(h);
                 // An edit card's height follows its layout and folds.
-                self.diff_card_h
+                self.diff_cards
+                    .heights
                     .get(&call.id)
                     .map(|h| f32::from(*h).to_bits())
                     .hash(h);
                 // An acceptance's row names its delegation once it is known.
                 accepted_delegation(call, self).hash(h);
+                tools::tool_progress(call, self.tool_inventory.as_deref()).hash(h);
             }
         }
     }
