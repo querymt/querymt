@@ -265,14 +265,18 @@ pub(super) async fn transition_before_llm_call(
     };
     let leading_hash = querymt_agent_core::hash::RapidHash::new(&leading_json);
 
-    // Prepare request copies before context estimation, prefix attribution and cache hints.
-    let mut messages = querymt_agent_services::model_images::prepare(
-        projected.messages,
-        env.provider_name(),
-        env.model_name(),
-        env.model.provenance.as_ref(),
-    )
-    .await;
+    let prepare = |messages| {
+        querymt_agent_services::model_images::prepare(
+            messages,
+            env.provider_name(),
+            env.model_name(),
+            env.model.provenance.as_ref(),
+            &env.cancellation_token,
+        )
+    };
+    let Ok((mut messages, _)) = prepare(projected.messages).await else {
+        return Ok(Step::Break(CycleOutcome::Cancelled));
+    };
     let context_window =
         config.context_window(&env.model.profile, env.provider_name(), env.model_name());
     let hook_span = info_span!(
@@ -284,9 +288,9 @@ pub(super) async fn transition_before_llm_call(
         .await
         .map_err(anyhow::Error::from)?;
     // No handler: the messages go on unchanged (the default outcome has none).
-    let hook_result = if env.policy().restricted
-        || !config.handles::<crate::extension::hook_stages::ContextHookRequest>()
-    {
+    let with_hook = !env.policy().restricted
+        && config.handles::<crate::extension::hook_stages::ContextHookRequest>();
+    let hook_result = if !with_hook {
         crate::extension::hook_stages::ContextHookResult {
             estimated_tokens: crate::session::pruning::estimate_chat_tokens(&messages),
             messages: Some(messages),
@@ -321,6 +325,19 @@ pub(super) async fn transition_before_llm_call(
         );
     }
     messages = hook_result.messages.unwrap_or_default();
+    let mut history_tokens = hook_result.estimated_tokens;
+    if with_hook {
+        let estimate = crate::session::pruning::estimate_chat_tokens;
+        let before = estimate(&messages);
+        let Ok((prepared, _)) = prepare(messages).await else {
+            return Ok(Step::Break(CycleOutcome::Cancelled));
+        };
+        let after = estimate(&prepared);
+        history_tokens = history_tokens
+            .saturating_add(after.saturating_sub(before))
+            .saturating_sub(before.saturating_sub(after));
+        messages = prepared;
+    }
     let request_tail = request_tail(objective, &hook_result.additional_context);
     // Providers reject a tool call without its result. Reaching this point
     // with one is a bug upstream; answer it so the run survives, and make it loud.
@@ -359,8 +376,7 @@ pub(super) async fn transition_before_llm_call(
     let tail_tokens = request_tail.as_ref().map_or(0, |tail| {
         crate::session::pruning::estimate_chat_tokens(std::slice::from_ref(tail))
     });
-    let estimated_tokens = hook_result
-        .estimated_tokens
+    let estimated_tokens = history_tokens
         .saturating_add(tool_tokens)
         .saturating_add(tail_tokens);
     // Size the request that is about to go out, not the previous reply: the

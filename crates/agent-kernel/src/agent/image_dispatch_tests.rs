@@ -47,6 +47,9 @@ enum Mode {
     RefuseTwice,
     Auth,
     AfterOutput,
+    Incident,
+    Context,
+    Transport,
 }
 
 #[derive(Clone, Default)]
@@ -104,9 +107,9 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
             Mode::Limit => {
                 dimensions.len() > 20 && dimensions.iter().any(|&(w, h)| w.max(h) > 3000)
             }
-            Mode::RefuseOnce | Mode::AfterOutput => seen.is_empty(),
+            Mode::RefuseOnce | Mode::AfterOutput | Mode::Incident => seen.is_empty(),
             Mode::RefuseTwice => seen.len() < 2,
-            Mode::Auth => false,
+            Mode::Auth | Mode::Context | Mode::Transport => false,
         };
         seen.push(Dispatch {
             summary,
@@ -114,17 +117,23 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
             rejected,
             omission,
         });
-        if matches!(self.1, Mode::Auth) {
-            Err(LLMError::AuthError(
-                "synthetic authentication failure".into(),
-            ))
-        } else if rejected {
-            Err(LLMError::ProviderResponseError(Box::new(
-                ProviderFailure::new(ProviderErrorKind::InvalidRequest, REFUSAL)
+        let invalid = |message| {
+            LLMError::ProviderResponseError(Box::new(
+                ProviderFailure::new(ProviderErrorKind::InvalidRequest, message)
                     .with_error_type(Some("invalid_request_error".into())),
-            )))
-        } else {
-            Ok(done_saying("synthetic response", 10))
+            ))
+        };
+        match self.1 {
+            Mode::Auth => Err(LLMError::AuthError(
+                "synthetic authentication failure".into(),
+            )),
+            Mode::Context => Err(invalid("context length exceeds the maximum allowed tokens")),
+            Mode::Transport => Err(LLMError::HttpError("synthetic transport failure".into())),
+            Mode::Incident if rejected => Err(invalid(
+                "messages.33.content.1.image.source.base64.data: At least one of the image dimensions exceed max allowed size for many-image requests: 3000 pixels",
+            )),
+            _ if rejected => Err(invalid(REFUSAL)),
+            _ => Ok(done_saying("synthetic response", 10)),
         }
     }
 }
@@ -252,16 +261,20 @@ async fn session_with_model(route: Route, model: &ImageLimitModel) -> (UndoTestF
         .await
         .unwrap();
     let session = fixture.create_session().await.unwrap();
+    bind_model(&fixture, &session, model.name(), MODEL).await;
+    (fixture, session)
+}
+
+async fn bind_model(fixture: &UndoTestFixture, session: &str, provider: &str, model: &str) {
     let store = fixture.storage.session_store();
     let config = store
-        .create_or_get_llm_config(&LLMParams::new().provider(model.name()).model(MODEL))
+        .create_or_get_llm_config(&LLMParams::new().provider(provider).model(model))
         .await
         .unwrap();
     store
-        .set_session_llm_config(&session, config.id)
+        .set_session_llm_config(session, config.id)
         .await
         .unwrap();
-    (fixture, session)
 }
 
 async fn dispatch(route: Route, count: usize, wide: bool) {
@@ -389,7 +402,20 @@ async fn recovery_dispatch(route: Route, mode: Mode) {
     };
     let result = fixture.prompt(&session, prompt).await;
     let seen = model.0.lock().unwrap();
-    let count = if matches!(mode, Mode::Auth | Mode::AfterOutput) {
+    if matches!(mode, Mode::Transport) {
+        assert!(!seen.is_empty());
+        assert!(
+            seen.iter()
+                .all(|call| !call.omission && call.dimensions == [(2576, 597)])
+        );
+        assert!(result.is_err());
+        println!(
+            "{route:?}: {} ordinary transport attempts, none omitted images",
+            seen.len()
+        );
+        return;
+    }
+    let count = if matches!(mode, Mode::Auth | Mode::AfterOutput | Mode::Context) {
         1
     } else {
         2
@@ -401,7 +427,10 @@ async fn recovery_dispatch(route: Route, mode: Mode) {
         assert!(seen[1].dimensions.is_empty());
         assert!(seen[1].omission);
     }
-    assert_eq!(result.is_ok(), matches!(mode, Mode::RefuseOnce));
+    assert_eq!(
+        result.is_ok(),
+        matches!(mode, Mode::RefuseOnce | Mode::Incident)
+    );
 }
 
 #[tokio::test]
@@ -417,9 +446,23 @@ async fn image_refusal_allows_one_different_summary_request() {
 }
 
 #[tokio::test]
+async fn exact_incident_wording_allows_one_different_request() {
+    recovery_dispatch(Route::Chat, Mode::Incident).await;
+    recovery_dispatch(Route::Manual, Mode::Incident).await;
+}
+
+#[tokio::test]
 async fn authentication_error_never_omits_images() {
     recovery_dispatch(Route::Chat, Mode::Auth).await;
     recovery_dispatch(Route::Manual, Mode::Auth).await;
+}
+
+#[tokio::test]
+async fn unrelated_context_and_transport_errors_never_omit_images() {
+    for route in [Route::Chat, Route::Manual] {
+        recovery_dispatch(route, Mode::Context).await;
+        recovery_dispatch(route, Mode::Transport).await;
+    }
 }
 
 #[tokio::test]
@@ -463,4 +506,148 @@ async fn new_user_image_is_prepared_only_for_the_model() {
     let sent = model.0.lock().unwrap();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].dimensions, [(2576, 597)]);
+}
+
+#[tokio::test]
+async fn forked_and_reloaded_history_uses_the_selected_summary_model() {
+    use crate::acp::protocol::{CloseSessionRequest, ForkSessionRequest, LoadSessionRequest};
+    use crate::send_agent::SendAgent;
+    use crate::worktree::HandoffHost;
+
+    let model = ImageLimitModel::default();
+    let fixture = UndoTestFixture::with_named_factory(Arc::new(model.clone()), vec![], |builder| {
+        builder.with_compaction_config(crate::config::CompactionConfig {
+            auto: false,
+            model: Some("claude-sonnet-4-6".into()),
+            ..Default::default()
+        })
+    })
+    .await
+    .unwrap();
+    let cwd = fixture.worktree.path().to_path_buf();
+    let source = fixture.create_session().await.unwrap();
+    bind_model(&fixture, &source, model.name(), MODEL).await;
+    let (_, originals) = seed_history(&fixture, &source, 1, true, Route::Chat).await;
+    let fork = SendAgent::fork_session(
+        &fixture.handle,
+        ForkSessionRequest::new(source.clone(), cwd.clone()),
+    )
+    .await
+    .expect("fork the stored source");
+    let fork = fork.session_id.to_string();
+    SendAgent::load_session(
+        &fixture.handle,
+        LoadSessionRequest::new(fork.clone(), cwd.clone()),
+    )
+    .await
+    .expect("load the fork");
+    fixture
+        .prompt_to_completion(&fork, "Continue the fork")
+        .await
+        .expect("prompt the fork");
+    SendAgent::close_session(&fixture.handle, CloseSessionRequest::new(source.clone()))
+        .await
+        .expect("unload the source actor");
+    SendAgent::load_session(
+        &fixture.handle,
+        LoadSessionRequest::new(source.clone(), cwd),
+    )
+    .await
+    .expect("reload the source");
+    fixture
+        .prompt_to_completion(&source, "Continue the reloaded source")
+        .await
+        .expect("prompt after loading");
+    HandoffHost::summarize(&fixture.handle, &source)
+        .await
+        .expect("generate the actual handoff summary");
+    fixture
+        .prompt_to_completion(&fork, "/compact")
+        .await
+        .expect("compact the fork");
+    for id in [&source, &fork] {
+        let history = fixture
+            .storage
+            .session_store()
+            .get_history(id)
+            .await
+            .unwrap();
+        assert!(history.iter().flat_map(|message| &message.parts).any(|part| matches!(part, MessagePart::ToolResult { content, .. } if content == &originals)), "stored original image changed or disappeared");
+    }
+    let requests = model.0.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    for (index, call) in requests.iter().enumerate() {
+        assert_eq!(call.summary, index >= 2);
+        assert!(!call.omission);
+        assert_eq!(
+            call.dimensions,
+            [if index < 2 { (2576, 597) } else { (1568, 363) }]
+        );
+    }
+}
+
+#[tokio::test]
+async fn local_image_omission_is_disclosed_in_handoff_and_manual_summaries() {
+    use crate::worktree::{HandoffHost, HandoffSummary};
+
+    let model = ImageLimitModel::default();
+    let (fixture, session) = session_with_model(Route::Manual, &model).await;
+    seed_history(&fixture, &session, 1, false, Route::Manual).await;
+    let mut call = AgentMessage::new(session.clone(), ChatRole::Assistant);
+    call.created_at = 5;
+    call.parts.push(MessagePart::ToolUse(mock_querymt_tool_call(
+        "broken-image",
+        "capture",
+        "{}",
+    )));
+    let mut result = AgentMessage::new(session.clone(), ChatRole::User);
+    result.created_at = 6;
+    result.parts.push(MessagePart::ToolResult {
+        call_id: "broken-image".into(),
+        content: vec![picture(b"not a PNG".to_vec())],
+        is_error: false,
+        tool_name: Some("capture".into()),
+        tool_arguments: None,
+        compacted_at: None,
+    });
+    let store = fixture.storage.session_store();
+    store.add_message(&session, call).await.unwrap();
+    store.add_message(&session, result).await.unwrap();
+    let HandoffSummary::Summary(handoff) = HandoffHost::summarize(&fixture.handle, &session)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a handoff summary");
+    };
+    fixture
+        .prompt_to_completion(&session, "/compact")
+        .await
+        .unwrap();
+    let stored = store.get_history(&session).await.unwrap();
+    let manual = stored
+        .iter()
+        .flat_map(|message| &message.parts)
+        .find_map(|part| {
+            if let MessagePart::Compaction { summary, .. } = part {
+                Some(summary)
+            } else {
+                None
+            }
+        })
+        .expect("stored manual summary");
+    for summary in [&handoff, manual] {
+        assert_eq!(
+            summary
+                .matches("Images were omitted from the summary request.")
+                .count(),
+            1
+        );
+    }
+    let requests = model.0.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|call| call.summary && call.omission && call.dimensions == [(48, 32)])
+    );
 }

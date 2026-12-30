@@ -98,15 +98,25 @@ pub struct CompactionDispatch<'a> {
     pub ledger: &'a DispatchLedger,
 }
 
+fn summary_image_coverage(mut summary: String, omitted: bool) -> String {
+    const NOTE: &str = "[Images were omitted from the summary request. The original conversation still contains them.]";
+    if omitted && !summary.lines().any(|line| line == NOTE) {
+        summary.push_str("\n\n");
+        summary.push_str(NOTE);
+    }
+    summary
+}
+
 async fn prepare_summary_images(
     messages: Vec<querymt::chat::ChatMessage>,
     dispatch: &CompactionDispatch<'_>,
-) -> Vec<querymt::chat::ChatMessage> {
+) -> Result<(Vec<querymt::chat::ChatMessage>, bool), LLMError> {
     querymt_agent_services::model_images::prepare(
         messages,
         dispatch.ledger.operation.provider(),
         dispatch.ledger.operation.model(),
         dispatch.provider.output_provenance().as_ref(),
+        dispatch.cancel,
     )
     .await
 }
@@ -217,7 +227,8 @@ impl SessionCompaction {
                     max_prompt_bytes,
                     instructions,
                 )?;
-                let chat_messages = prepare_summary_images(chat_messages, dispatch).await;
+                let (chat_messages, omitted) =
+                    prepare_summary_images(chat_messages, dispatch).await?;
                 let summary = self
                     .call_with_retry(
                         &chat_messages,
@@ -225,6 +236,7 @@ impl SessionCompaction {
                         dispatch,
                         authority,
                         false,
+                        omitted,
                     )
                     .await?;
                 (summary, ShrinkLevel::Whole)
@@ -312,7 +324,7 @@ impl SessionCompaction {
                     instructions,
                 );
                 async move {
-                    let prepared = prepare_summary_images(request?, dispatch).await;
+                    let (prepared, _) = prepare_summary_images(request?, dispatch).await?;
                     Ok::<_, anyhow::Error>(crate::session::pruning::estimate_chat_tokens(
                         &prepared[..prepared.len() - 1],
                     ))
@@ -327,7 +339,7 @@ impl SessionCompaction {
                 max_prompt_bytes,
                 instructions,
             )?;
-            let chat_messages = prepare_summary_images(chat_messages, dispatch).await;
+            let (chat_messages, omitted) = prepare_summary_images(chat_messages, dispatch).await?;
             let options = cap.map_or(GenerationOptions::NONE, |cap| {
                 GenerationOptions::NONE.with_max_tokens(cap)
             });
@@ -363,7 +375,14 @@ impl SessionCompaction {
             // as it is: a shorter history leaves more room.
             let squeezed = cap.is_some_and(|cap| cap < fit.output_cap());
             let error = match self
-                .call_with_retry(&chat_messages, options, dispatch, authority, squeezed)
+                .call_with_retry(
+                    &chat_messages,
+                    options,
+                    dispatch,
+                    authority,
+                    squeezed,
+                    omitted,
+                )
                 .await
             {
                 Ok(summary) => return Ok((summary, shrunk.level)),
@@ -485,6 +504,7 @@ impl SessionCompaction {
         dispatch: &CompactionDispatch<'_>,
         authority: &TurnAuthority,
         cut_off_ends: bool,
+        omitted: bool,
     ) -> Result<String> {
         let CompactionDispatch {
             provider,
@@ -573,9 +593,7 @@ impl SessionCompaction {
                         Ok(Reply::Summary { text, output }) => {
                             attempts.succeeded();
                             genai::output(&output);
-                            Ok(format!(
-                                "{text}\n\n[Images were omitted from the summary request after the model refused them. The original conversation still contains them.]"
-                            ))
+                            Ok(summary_image_coverage(text, true))
                         }
                         Ok(Reply::ImageRefused(error) | Reply::Rejected { error, .. })
                         | Err(error) => {
@@ -587,7 +605,7 @@ impl SessionCompaction {
                 }
                 Ok(Reply::Summary { text, output }) => {
                     genai::output(&output);
-                    return Ok(text);
+                    return Ok(summary_image_coverage(text, omitted));
                 }
                 Ok(Reply::Rejected { error, cut_off }) if cut_off && cut_off_ends => {
                     // Resent as it is, it would be cut off the same way.

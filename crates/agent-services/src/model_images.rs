@@ -10,16 +10,23 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use parking_lot::Mutex;
 use querymt::chat::{
-    ChatInputPart, ChatMessage, ChatOutputProvenance, MediaKind, MediaPart, MediaSource,
-    ToolResultPart,
+    ChatInputPart, ChatMessage, ChatMessageItem, ChatMessagePart, ChatOutput, ChatOutputItem,
+    ChatOutputProvenance, MediaKind, MediaPart, MediaSource, ToolResult, ToolResultPart,
 };
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
 
 const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SOURCE_PIXELS: u64 = 20_000_000;
 const MAX_DECODE_BYTES: u64 = 160 * 1024 * 1024;
 // Local codec budget for encoded derivatives, not a provider request body limit.
 const MAX_COPY_BYTES: usize = 4 * 1024 * 1024;
+// Bound the per-image base64 representation, not the combined request.
+const MAX_BASE64_BYTES: usize = 5_000_000;
+
+fn fits_encoded(raw_bytes: usize) -> bool {
+    raw_bytes.div_ceil(3) <= MAX_BASE64_BYTES / 4
+}
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 256;
 static CPU: Semaphore = Semaphore::const_new(2);
@@ -76,27 +83,47 @@ pub async fn prepare(
     provider: &str,
     model: &str,
     provenance: Option<&ChatOutputProvenance>,
-) -> Vec<ChatMessage> {
+    cancel: &CancellationToken,
+) -> Result<(Vec<ChatMessage>, bool), querymt::error::LLMError> {
+    use querymt::error::LLMError;
     let (provider, model) = provenance.map_or((provider, model), |origin| {
         (&origin.provider, &origin.model)
     });
     let Some(recipe) = recipe(provider, model).filter(|_| messages.iter().any(has_image)) else {
-        return messages;
+        return Ok((messages, false));
     };
-    let permit = CPU
-        .acquire()
-        .await
-        .expect("image preparation semaphore is never closed");
-    tokio::task::spawn_blocking(move || {
+    let permit = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Err(LLMError::Cancelled),
+        permit = CPU.acquire() => permit.expect("image preparation semaphore is never closed"),
+    };
+    let worker_cancel = cancel.clone();
+    let worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let mut messages = messages;
+        let omitted = std::cell::Cell::new(false);
         for message in &mut messages {
-            project_message(message, |media| prepare_image(media, recipe));
+            if worker_cancel.is_cancelled() {
+                return Err(LLMError::Cancelled);
+            }
+            project_message(message, |media| {
+                if worker_cancel.is_cancelled() {
+                    return None;
+                }
+                let edit = prepare_image(media, recipe)?;
+                if edit.replacement.is_none() {
+                    omitted.set(true);
+                }
+                Some(edit)
+            });
         }
-        messages
-    })
-    .await
-    .expect("model image preparation worker panicked")
+        Ok((messages, omitted.get()))
+    });
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(LLMError::Cancelled),
+        result = worker => result.expect("model image preparation worker panicked"),
+    }
 }
 
 fn is_image(media: &MediaPart) -> bool {
@@ -104,7 +131,13 @@ fn is_image(media: &MediaPart) -> bool {
 }
 
 fn has_image(message: &ChatMessage) -> bool {
-    message.input().is_some_and(|parts| {
+    message.output().is_some_and(|output| {
+        output.items.iter().any(|item| {
+            matches!(item, ChatOutputItem::Message(item) if item.parts.iter().any(|part| {
+                matches!(part, ChatMessagePart::Media(media) if is_image(media))
+            }))
+        })
+    }) || message.input().is_some_and(|parts| {
         parts.iter().any(|part| match part {
             ChatInputPart::Attachment(media) => is_image(media),
             ChatInputPart::ToolResult(result) => result
@@ -128,6 +161,15 @@ fn project_message(
     if !has_image(message) {
         return false;
     }
+    if let Some(output) = message.output() {
+        if let Some(output) = project_output(output, project) {
+            message
+                .replace_output(output)
+                .expect("projection preserves output roles");
+            return true;
+        }
+        return false;
+    }
     let Some(parts) = message.input() else {
         return false;
     };
@@ -144,8 +186,13 @@ fn project_message(
                 None => projected.push(part.clone()),
             },
             ChatInputPart::ToolResult(result) => {
-                let mut copied = result.clone();
-                copied.parts.clear();
+                let mut copied = ToolResult {
+                    call_id: result.call_id.clone(),
+                    name: result.name.clone(),
+                    is_error: result.is_error,
+                    parts: Vec::with_capacity(result.parts.len()),
+                    extensions: result.extensions.clone(),
+                };
                 for item in &result.parts {
                     if let Some(edit) = item
                         .as_attachment()
@@ -170,6 +217,56 @@ fn project_message(
         message.replace_input(projected);
     }
     changed
+}
+
+fn project_output(
+    output: &ChatOutput,
+    project: impl Fn(&MediaPart) -> Option<Edit>,
+) -> Option<ChatOutput> {
+    let mut changed = false;
+    let items = output
+        .items
+        .iter()
+        .map(|item| {
+            let ChatOutputItem::Message(item_message) = item else {
+                return item.clone();
+            };
+            let mut parts = Vec::with_capacity(item_message.parts.len());
+            for part in &item_message.parts {
+                if let ChatMessagePart::Media(media) = part
+                    && is_image(media)
+                    && let Some(edit) = project(media)
+                {
+                    changed = true;
+                    parts.extend(edit.replacement.map(ChatMessagePart::Media));
+                    parts.push(ChatMessagePart::Text {
+                        text: edit.label,
+                        annotations: Vec::new(),
+                        extensions: Default::default(),
+                    });
+                } else {
+                    parts.push(part.clone());
+                }
+            }
+            ChatOutputItem::Message(ChatMessageItem {
+                id: item_message.id.clone(),
+                role: item_message.role,
+                phase: item_message.phase.clone(),
+                status: item_message.status,
+                parts,
+                extensions: item_message.extensions.clone(),
+            })
+        })
+        .collect();
+    changed.then(|| ChatOutput {
+        response_id: output.response_id.clone(),
+        items,
+        status: output.status,
+        usage: output.usage.clone(),
+        finish_reason: output.finish_reason,
+        provenance: output.provenance.clone(),
+        extensions: output.extensions.clone(),
+    })
 }
 
 #[derive(Clone)]
@@ -303,6 +400,9 @@ pub fn is_image_refusal(error: &querymt::error::LLMError) -> bool {
         && message.contains("3000")
         && message.contains("dimension"))
         || (message.contains("image dimensions") && message.contains("maximum allowed"))
+        || message.contains(
+            "image dimensions exceed max allowed size for many-image requests: 3000 pixels",
+        )
         || message.contains("too many images in the request")
         || message.contains("image exceeds the maximum allowed size")
 }
@@ -347,6 +447,7 @@ fn convert(
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(fail)?;
     let (width, height) = decoder.dimensions();
+    let encoded_dimensions = (width, height);
     if width == 0
         || height == 0
         || u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS
@@ -355,7 +456,10 @@ fn convert(
         return Err("decoded image exceeds the local preparation limit");
     }
     let orientation = decoder.orientation().map_err(fail)?;
-    if fits(width, height, recipe) && orientation == Orientation::NoTransforms {
+    if fits(width, height, recipe)
+        && fits_encoded(bytes.len())
+        && orientation == Orientation::NoTransforms
+    {
         return Ok(None);
     }
     let first_frame = match format {
@@ -388,14 +492,24 @@ fn convert(
             .write_to(&mut encoded, output)
             .map_err(|_| "model copy could not be encoded")?;
         let encoded = encoded.into_inner();
-        if encoded.len() <= MAX_COPY_BYTES {
+        if encoded.len() <= MAX_COPY_BYTES && fits_encoded(encoded.len()) {
             let frame = if first_frame {
                 "; first frame only"
             } else {
                 ""
             };
+            let orientation_note = if orientation == Orientation::NoTransforms {
+                String::new()
+            } else {
+                format!(
+                    " Encoded original: {} x {}, EXIF orientation {}. Undo that orientation to use coordinates on the encoded raster.",
+                    encoded_dimensions.0,
+                    encoded_dimensions.1,
+                    orientation.to_exif()
+                )
+            };
             let label = format!(
-                "[Image shown at {} x {} from an original of {width} x {height} (display orientation{frame}). For original-image coordinates, scale x and y by original width/shown width and original height/shown height respectively.]",
+                "[Image shown at {} x {} from an original of {width} x {height} (display orientation{frame}). For displayed original coordinates, scale x and y by original width/shown width and original height/shown height respectively.{orientation_note}]",
                 fitted.width(),
                 fitted.height()
             );
@@ -437,6 +551,24 @@ fn best_edge(width: u32, height: u32, recipe: Recipe) -> u32 {
 mod tests {
     use super::*;
     use crate::test_helpers::{image_dimensions, synthetic_png};
+
+    async fn prepare(
+        messages: Vec<ChatMessage>,
+        provider: &str,
+        model: &str,
+        provenance: Option<&ChatOutputProvenance>,
+    ) -> Vec<ChatMessage> {
+        super::prepare(
+            messages,
+            provider,
+            model,
+            provenance,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .0
+    }
 
     fn message(data: Vec<u8>) -> ChatMessage {
         let media = MediaPart::new(
@@ -501,5 +633,136 @@ mod tests {
             .text("Leave me exactly as supplied.")
             .build();
         assert!(high(vec![text.clone()]).await[0] == text);
+    }
+
+    #[test]
+    fn proof_codec_shapes_orientation_and_animation() {
+        let policy = recipe("anthropic", "claude-opus-5-6").unwrap();
+        let tall = convert(&synthetic_png(900, 3886), ImageFormat::Png, policy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(image_dimensions(&tall.bytes), (597, 2576));
+        let rgba = image::RgbaImage::from_fn(3886, 90, |x, _| {
+            image::Rgba([90, 150, 210, if x < 1900 { 0 } else { 255 }])
+        });
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let transparent = convert(png.get_ref(), ImageFormat::Png, policy)
+            .unwrap()
+            .unwrap();
+        let pixels = image::load_from_memory(&transparent.bytes)
+            .unwrap()
+            .to_rgba8();
+        assert_eq!((pixels.width(), pixels.height()), (2576, 60));
+        assert_eq!(pixels.get_pixel(14, 30).0[3], 0);
+        assert_eq!(pixels.get_pixel(2500, 30).0[3], 255);
+
+        let mut jpeg = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(image::RgbImage::from_fn(3886, 90, |x, _| {
+            image::Rgb([if x < 1900 { 0 } else { 255 }; 3])
+        }))
+        .write_to(&mut jpeg, ImageFormat::Jpeg)
+        .unwrap();
+        let jpeg = jpeg.into_inner();
+        let exif = b"\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let rotated = [&jpeg[..2], exif, &jpeg[2..]].concat();
+        let prepared = convert(&rotated, ImageFormat::Jpeg, policy)
+            .unwrap()
+            .unwrap();
+        let pixels = image::load_from_memory(&prepared.bytes).unwrap().to_rgb8();
+        assert_eq!((pixels.width(), pixels.height()), (60, 2576));
+        assert!(pixels.get_pixel(29, 100).0[0] < 16);
+        assert!(pixels.get_pixel(29, 2500).0[0] > 239);
+        assert!(
+            prepared
+                .label
+                .contains("60 x 2576 from an original of 90 x 3886")
+        );
+
+        let mut gif = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+            for color in [[200, 1, 0, 255], [0, 2, 200, 255]] {
+                encoder
+                    .encode_frame(image::Frame::new(image::RgbaImage::from_pixel(
+                        3886,
+                        90,
+                        image::Rgba(color),
+                    )))
+                    .unwrap();
+            }
+        }
+        let first = convert(&gif, ImageFormat::Gif, policy).unwrap().unwrap();
+        assert!(first.label.contains("first frame only"));
+        let pixels = image::load_from_memory(&first.bytes).unwrap().to_rgba8();
+        assert_eq!((pixels.width(), pixels.height()), (2576, 60));
+        assert_eq!(pixels.get_pixel(100, 30).0, [200, 1, 0, 255]);
+    }
+
+    #[tokio::test]
+    async fn replayed_assistant_media_keeps_structured_output() {
+        use querymt::chat::{
+            ChatMessageItem, ChatMessagePart, ChatOpaquePart, ChatOutput, ChatOutputItem, ChatRole,
+        };
+        let source = message(synthetic_png(3886, 900));
+        let opaque = ChatMessagePart::Opaque(ChatOpaquePart {
+            original_type: "opaque-fixture".into(),
+            payload: serde_json::json!({"fixture": true}),
+        });
+        let media = source.input().unwrap()[1].as_attachment().unwrap().clone();
+        let mut output = ChatOutput::default();
+        output.items.push(ChatOutputItem::Message(ChatMessageItem {
+            id: Some("fixture-id".into()),
+            role: ChatRole::Assistant,
+            phase: None,
+            status: None,
+            parts: vec![opaque.clone(), ChatMessagePart::Media(Box::new(media))],
+            extensions: Default::default(),
+        }));
+        let request = prepare(
+            vec![ChatMessage::from_assistant_output(output)],
+            "anthropic",
+            "claude-opus-5-6",
+            None,
+        )
+        .await;
+        let Some(ChatOutputItem::Message(item)) =
+            request[0].output().and_then(|output| output.items.first())
+        else {
+            panic!("structured assistant output must be retained");
+        };
+        assert_eq!(item.id.as_deref(), Some("fixture-id"));
+        assert!(item.parts[0] == opaque);
+        let ChatMessagePart::Media(media) = &item.parts[1] else {
+            panic!("image expected");
+        };
+        let MediaSource::Inline { data } = media.source() else {
+            panic!("inline image expected");
+        };
+        assert_eq!(image_dimensions(data), (2576, 597));
+        assert!(
+            matches!(&item.parts[2], ChatMessagePart::Text { text, .. } if text.contains("2576 x 597"))
+        );
+    }
+
+    #[tokio::test]
+    async fn proof_recomputed_bytes_and_label_after_cache_eviction() {
+        let source = message(synthetic_png(3886, 900));
+        let prepare_one = || prepare(vec![source.clone()], "anthropic", "claude-opus-5-6", None);
+        let first = prepare_one().await;
+        let warm = prepare_one().await;
+        assert!(first == warm, "warm bytes/label drift");
+        CACHE.lock().entries.clear();
+        CACHE.lock().bytes = 0;
+        let cold = prepare_one().await;
+        assert!(first == cold, "cold bytes/label drift");
+    }
+
+    #[test]
+    fn per_image_base64_budget_accounts_for_final_padding() {
+        assert!(fits_encoded(3_750_000));
+        assert!(!fits_encoded(3_750_001));
     }
 }
