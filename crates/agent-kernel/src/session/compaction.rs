@@ -9,7 +9,7 @@ use crate::agent::session_actor::TurnAuthority;
 use crate::agent::utils::genai;
 use crate::session::context_budget::SHRINK_STEPS;
 use crate::session::pruning::{SimpleTokenEstimator, TokenEstimator};
-use crate::session::summary_fit::{SummaryFit, shrink_with};
+use crate::session::summary_fit::SummaryFit;
 use anyhow::Result;
 use futures_util::{FutureExt, StreamExt};
 use querymt::chat::{
@@ -17,7 +17,7 @@ use querymt::chat::{
     ChatStreamFinish, FinishReason, GenerationOptions,
 };
 use querymt::error::LLMError;
-use querymt_agent_services::session::summary_text::ShrinkLevel;
+use querymt_agent_services::session::summary_text::{ShrinkLevel, shrink_with};
 // Kept for the `querymt_agent::session::compaction` path.
 pub use querymt_agent_core::history::{
     filter_to_effective_history, merge_consecutive_tool_result_messages,

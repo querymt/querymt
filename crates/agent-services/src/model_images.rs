@@ -112,11 +112,7 @@ impl querymt::chat::ChatProvider for PeerImages {
         let _cancel_on_drop = cancel.clone().drop_guard();
         let prepared = self.prepare(call, &cancel).await?;
         self.inner
-            .chat(
-                &querymt::chat::ChatCall::new(prepared.as_deref().unwrap_or(call.messages))
-                    .maybe_tools(call.tools)
-                    .options(call.options),
-            )
+            .chat(&call.with_messages(prepared.as_deref().unwrap_or(call.messages)))
             .await
     }
     async fn chat_stream(
@@ -127,11 +123,7 @@ impl querymt::chat::ChatProvider for PeerImages {
         let _cancel_on_drop = cancel.clone().drop_guard();
         let prepared = self.prepare(call, &cancel).await?;
         self.inner
-            .chat_stream(
-                &querymt::chat::ChatCall::new(prepared.as_deref().unwrap_or(call.messages))
-                    .maybe_tools(call.tools)
-                    .options(call.options),
-            )
+            .chat_stream(&call.with_messages(prepared.as_deref().unwrap_or(call.messages)))
             .await
     }
 }
@@ -193,14 +185,12 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
     entries: VecDeque::new(),
 });
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Recipe {
-    edge: u32,
-    patches: u32,
-    base64_limit: usize,
-}
-
-fn recipe(provider: &str, model: &str) -> Option<Recipe> {
+fn resolved_limits(
+    provider: &str,
+    model: &str,
+    endpoint: Option<&str>,
+    provenance: Option<&ChatOutputProvenance>,
+) -> Option<ImageLimits> {
     if provider != "anthropic" {
         return None;
     }
@@ -220,44 +210,23 @@ fn recipe(provider: &str, model: &str) -> Option<Recipe> {
             .filter(|major| *major <= 4)
             .map(|major| (major, 0))
     };
-    Some(match version {
-        Some((4, 7..) | (5.., _)) => Recipe {
-            edge: 2576,
-            patches: 4784,
-            base64_limit: CLAUDE_BASE64_BYTES,
-        },
-        Some(_) => Recipe {
-            edge: 1568,
-            patches: 1568,
-            base64_limit: CLAUDE_BASE64_BYTES,
-        },
-        None => Recipe {
-            edge: 3000,
-            patches: u32::MAX,
-            base64_limit: CLAUDE_BASE64_BYTES,
-        },
-    })
-}
-
-fn resolved_limits(
-    implementation: &str,
-    model: &str,
-    endpoint: Option<&str>,
-    provenance: Option<&ChatOutputProvenance>,
-) -> Option<ImageLimits> {
-    let recipe = recipe(implementation, model)?;
+    let (long_edge, patches_28px) = match version {
+        Some((4, 7..) | (5.., _)) => (2576, Some(4784)),
+        Some(_) => (1568, Some(1568)),
+        None => (3000, None),
+    };
     let endpoint = provenance
-        .filter(|origin| origin.provider == implementation && !origin.endpoint.is_empty())
+        .filter(|origin| origin.provider == provider && !origin.endpoint.is_empty())
         .map(|origin| origin.endpoint.as_str())
         .or(endpoint);
     let base64_bytes = if endpoint.is_some_and(is_bedrock_endpoint) {
         BEDROCK_BASE64_BYTES
     } else {
-        recipe.base64_limit
+        CLAUDE_BASE64_BYTES
     };
     Some(ImageLimits {
-        long_edge: recipe.edge,
-        patches_28px: (recipe.patches != u32::MAX).then_some(recipe.patches),
+        long_edge,
+        patches_28px,
         base64_bytes: base64_bytes as u32,
     })
 }
@@ -319,13 +288,7 @@ pub async fn prepare_recoverable(
     rejected: Option<(ImageSet, bool)>,
 ) -> Result<(Vec<ChatMessage>, bool, ImageRecoveryPlan), querymt::error::LLMError> {
     use querymt::error::LLMError;
-    let recipe = limits
-        .and_then(ImageLimits::validated)
-        .map(|limits| Recipe {
-            edge: limits.long_edge,
-            patches: limits.patches_28px.unwrap_or(u32::MAX),
-            base64_limit: limits.base64_bytes as usize,
-        });
+    let recipe = limits.and_then(ImageLimits::validated);
     if (recipe.is_none() && rejected.is_none()) || !messages.iter().any(has_image) {
         return Ok((messages, false, ImageRecoveryPlan::default()));
     }
@@ -621,14 +584,14 @@ struct Cache {
 }
 
 struct CacheEntry {
-    recipe: Recipe,
+    recipe: ImageLimits,
     format: ImageFormat,
     original: Box<[u8]>,
     copy: CopyImage,
 }
 
 impl Cache {
-    fn get(&mut self, data: &[u8], format: ImageFormat, recipe: Recipe) -> Option<CopyImage> {
+    fn get(&mut self, data: &[u8], format: ImageFormat, recipe: ImageLimits) -> Option<CopyImage> {
         let index = self.entries.iter().position(|entry| {
             entry.recipe == recipe && entry.format == format && *entry.original == *data
         })?;
@@ -638,7 +601,7 @@ impl Cache {
         Some(copy)
     }
 
-    fn insert(&mut self, data: &[u8], format: ImageFormat, recipe: Recipe, copy: CopyImage) {
+    fn insert(&mut self, data: &[u8], format: ImageFormat, recipe: ImageLimits, copy: CopyImage) {
         let size = data.len() + copy.bytes.len() + copy.label.len();
         if size > CACHE_BYTES || self.get(data, format, recipe).is_some() {
             return;
@@ -674,7 +637,7 @@ fn needs_both_slots(media: &MediaPart) -> bool {
     }
 }
 
-fn prepare_image(media: &MediaPart, recipe: Recipe, max_pixels: u64) -> Option<Edit> {
+fn prepare_image(media: &MediaPart, recipe: ImageLimits, max_pixels: u64) -> Option<Edit> {
     let format = ImageFormat::from_mime_type(media.media_type()?.as_ref())?;
     if !matches!(
         format,
@@ -776,7 +739,7 @@ fn omit(reason: &str) -> Edit {
 fn convert(
     bytes: &[u8],
     format: ImageFormat,
-    recipe: Recipe,
+    recipe: ImageLimits,
     max_pixels: u64,
 ) -> Result<Option<CopyImage>, &'static str> {
     if bytes.len() > MAX_SOURCE_BYTES {
@@ -801,7 +764,7 @@ fn convert(
     }
     let orientation = decoder.orientation().map_err(fail)?;
     if fits(width, height, recipe)
-        && fits_encoded(bytes.len(), recipe.base64_limit)
+        && fits_encoded(bytes.len(), recipe.base64_bytes as usize)
         && orientation == Orientation::NoTransforms
     {
         return Ok(None);
@@ -850,7 +813,7 @@ fn convert(
                 .map_err(|_| "model copy could not be encoded")?;
         }
         let encoded = encoded.into_inner();
-        if fits_encoded(encoded.len(), recipe.base64_limit) {
+        if fits_encoded(encoded.len(), recipe.base64_bytes as usize) {
             let frame = if first_frame {
                 "; first frame only"
             } else {
@@ -884,14 +847,17 @@ fn convert(
     }
 }
 
-fn fits(width: u32, height: u32, recipe: Recipe) -> bool {
-    width.max(height) <= recipe.edge && width.div_ceil(28) * height.div_ceil(28) <= recipe.patches
+fn fits(width: u32, height: u32, recipe: ImageLimits) -> bool {
+    width.max(height) <= recipe.long_edge
+        && recipe
+            .patches_28px
+            .is_none_or(|patches| width.div_ceil(28) * height.div_ceil(28) <= patches)
 }
 
-fn best_edge(width: u32, height: u32, recipe: Recipe) -> u32 {
+fn best_edge(width: u32, height: u32, recipe: ImageLimits) -> u32 {
     let long = width.max(height);
     let short = width.min(height);
-    let (mut low, mut high) = (1, long.min(recipe.edge));
+    let (mut low, mut high) = (1, long.min(recipe.long_edge));
     while low < high {
         let edge = (low + high).div_ceil(2);
         // Round outward so the resizer's rounded short edge cannot overflow.
@@ -995,7 +961,7 @@ mod tests {
 
     #[test]
     fn proof_codec_shapes_orientation_and_animation() {
-        let policy = recipe("anthropic", "claude-opus-5-6").unwrap();
+        let policy = resolved_limits("anthropic", "claude-opus-5-6", None, None).unwrap();
         let tall = convert(
             &synthetic_png(900, 3886),
             ImageFormat::Png,

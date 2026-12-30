@@ -3,7 +3,7 @@
 //! A compaction sends the whole history to a model with a window of its own,
 //! and asks for a reply of up to [`SUMMARY_OUTPUT_TOKENS`]. History that fills
 //! the session's window therefore often does not fit the summary request: the
-//! reply needs room, and our token estimate runs low. [`shrink_with`] shortens the
+//! reply needs room, and our token estimate runs low. [`querymt_agent_services::session::summary_text::shrink_with`] shortens the
 //! history just far enough, oldest and bulkiest first, and
 //! [`SummaryFit::output_options`] sizes the reply to what is left.
 //!
@@ -17,45 +17,21 @@
 //!
 //! The user's recent prompts are appended verbatim to the summary from the
 //! full history, and a summary written from a shortened history says what its
-//! writer did not see ([`ShrinkLevel::coverage_note`]), so the next request
+//! writer did not see ([`querymt_agent_services::session::summary_text::ShrinkLevel::coverage_note`]), so the next request
 //! (or a worktree successor seeded with it) knows to look in the stored
 //! transcript.
 
 use crate::session::context_budget::{self, summary_room, usable_window};
 #[cfg(test)]
 use querymt::chat::{GenerationOptions, ToolResultPart};
+#[cfg(test)]
 use querymt_agent_core::model::AgentMessage;
 #[cfg(test)]
 use querymt_agent_core::model::MessagePart;
-use querymt_agent_services::session::summary_text::ShrinkLevel;
 #[cfg(test)]
 use querymt_agent_services::session::summary_text::{
-    clip_middle, clip_tool_outputs, exchange_starts,
+    ShrinkLevel, Shrunk, clip_middle, clip_tool_outputs, exchange_starts, shrink_with,
 };
-
-pub(crate) struct Shrunk<T> {
-    pub messages: T,
-    pub level: ShrinkLevel,
-    pub tokens: usize,
-}
-
-pub(crate) async fn shrink_with<T, E, F: Future<Output = Result<(usize, T), E>>>(
-    messages: &[AgentMessage],
-    target: usize,
-    margin: f64,
-    overhead: usize,
-    estimate: impl Fn(&[AgentMessage]) -> F,
-) -> Result<Shrunk<T>, E> {
-    let planned = querymt_agent_services::session::summary_text::shrink_with(
-        messages, target, margin, overhead, estimate,
-    )
-    .await?;
-    Ok(Shrunk {
-        messages: planned.messages,
-        level: planned.level,
-        tokens: planned.tokens,
-    })
-}
 
 /// The reply a summary is sized for. Summaries are asked to be concise, so
 /// this is far more than they take.
@@ -126,12 +102,12 @@ impl SummaryFit {
     }
 }
 
-/// Opening tag of [`ShrinkLevel::coverage_note`].
+/// Opening tag of [`querymt_agent_services::session::summary_text::ShrinkLevel::coverage_note`].
 const COVERAGE_TAG: &str = "<summary_coverage";
 
 /// `summary` as seeded into a handoff successor of `previous`.
 ///
-/// A summary carrying a [`ShrinkLevel::coverage_note`] points at a transcript
+/// A summary carrying a [`querymt_agent_services::session::summary_text::ShrinkLevel::coverage_note`] points at a transcript
 /// the successor cannot read: `session_history` reads only the calling
 /// session. The successor is told so, and that the missing material has to
 /// be brought forward by an operator authorized to replay `previous`.

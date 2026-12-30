@@ -277,9 +277,9 @@ pub(super) async fn transition_before_llm_call(
         .await
         .map_err(anyhow::Error::from)?;
     // No handler: the messages go on unchanged (the default outcome has none).
-    let with_hook = !env.policy().restricted
-        && config.handles::<crate::extension::hook_stages::ContextHookRequest>();
-    let hook_result = if !with_hook {
+    let hook_result = if env.policy().restricted
+        || !config.handles::<crate::extension::hook_stages::ContextHookRequest>()
+    {
         crate::extension::hook_stages::ContextHookResult {
             estimated_tokens: crate::session::pruning::estimate_chat_tokens(&messages),
             messages: Some(messages),
