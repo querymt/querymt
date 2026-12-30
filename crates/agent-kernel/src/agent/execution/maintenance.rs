@@ -574,6 +574,7 @@ pub(crate) async fn summarize_history(
         let fit = summary_fit(&built, turn);
         match config
             .compaction
+            .for_implementation(built.implementation)
             .process_fitted(
                 messages,
                 prompt_limit,

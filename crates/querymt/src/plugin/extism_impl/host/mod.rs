@@ -127,6 +127,7 @@ macro_rules! with_host_functions {
 pub struct ExtismFactory {
     plugin: Arc<Mutex<Plugin>>,
     name: String,
+    implementation: String,
     user_data: Option<extism::UserData<functions::HostState>>,
     allowed_hosts: Vec<String>,
     /// Hosts the plugin declared for account requests through its optional
@@ -285,7 +286,7 @@ impl ExtismFactory {
             }
             cfg_name.to_string()
         } else {
-            plugin_name
+            plugin_name.clone()
         };
         let plugin_default_base_url =
             call_plugin_str(init_plugin.clone(), "base_url", &Value::Null).ok();
@@ -337,6 +338,7 @@ impl ExtismFactory {
         Ok(Self {
             plugin,
             name,
+            implementation: plugin_name,
             user_data: Some(user_data),
             allowed_hosts,
             account_hosts,
@@ -454,7 +456,7 @@ impl LLMProviderFactory for ExtismFactory {
 
         if self.supports_http_adapter_abi() {
             let http_provider: Box<dyn HTTPLLMProvider> = Box::new(provider);
-            let name = LLMProviderFactory::name(self).to_string();
+            let name = self.name.clone();
             return Ok(Box::new(
                 LLMProviderFromHTTP::new(http_provider).with_name(name),
             ));
@@ -610,7 +612,7 @@ impl LLMProviderFactory for ExtismFactory {
 
 impl HTTPLLMProviderFactory for ExtismFactory {
     fn name(&self) -> &str {
-        (self as &dyn LLMProviderFactory).name()
+        &self.implementation
     }
 
     fn config_schema(&self) -> String {
@@ -1735,6 +1737,7 @@ mod tests {
         ExtismFactory {
             plugin: Arc::new(Mutex::new(plugin)),
             name: "test".to_string(),
+            implementation: "test".to_string(),
             user_data: None,
             allowed_hosts: vec!["127.0.0.1".to_string()],
             account_hosts: Vec::new(),
@@ -1944,6 +1947,7 @@ mod tests {
             ExtismFactory {
                 plugin: Arc::new(Mutex::new(wat_plugin(&exports))),
                 name: "test".to_string(),
+                implementation: "test".to_string(),
                 user_data: None,
                 allowed_hosts: allowed_hosts.iter().map(|h| h.to_string()).collect(),
                 account_hosts: account_hosts.iter().map(|h| h.to_string()).collect(),

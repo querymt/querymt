@@ -1,7 +1,7 @@
 //! Request-only projections for model inputs. These are unrelated to UI previews.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ use querymt::chat::{
     ChatInputPart, ChatMessage, ChatMessageItem, ChatMessagePart, ChatOutput, ChatOutputItem,
     ChatOutputProvenance, MediaKind, MediaPart, MediaSource, ToolResult, ToolResultPart,
 };
+use querymt_agent_core::hash::RapidHash;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
@@ -77,21 +78,76 @@ fn recipe(provider: &str, model: &str) -> Option<Recipe> {
     })
 }
 
-/// Prepare an owned model request for its actual target, without modifying its source.
-pub async fn prepare(
+/// The image-free alternatives are derived from original parts, never by matching label text.
+#[derive(Default)]
+pub struct ImageRecoveryPlan {
+    alternatives: HashMap<usize, ChatMessage>,
+    images: ImageSet,
+}
+
+type ImageKey = (Option<RapidHash>, RapidHash, usize);
+
+fn image_key(media: &MediaPart, container: Option<&str>) -> ImageKey {
+    let source = match media.source() {
+        MediaSource::Inline { data } => data.as_slice(),
+        MediaSource::DataUrl { url } | MediaSource::Url { url } => url.as_bytes(),
+        MediaSource::ProviderFile { file_id, .. } => file_id.as_bytes(),
+    };
+    (
+        container.map(|id| RapidHash::new(id.as_bytes())),
+        RapidHash::new(source),
+        source.len(),
+    )
+}
+
+/// Counts of rejected image occurrences, scoped to one turn.
+#[derive(Clone, Default)]
+pub struct ImageSet(Arc<HashMap<ImageKey, usize>>);
+
+impl ImageRecoveryPlan {
+    /// Replace only messages with images, preserving the cache hints set after preparation.
+    pub fn recover(mut self, messages: &[ChatMessage]) -> Option<(Vec<ChatMessage>, ImageSet)> {
+        if self.alternatives.is_empty() {
+            return None;
+        }
+        let messages = messages
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let mut message = self
+                    .alternatives
+                    .remove(&index)
+                    .unwrap_or_else(|| source.clone());
+                message.cache.clone_from(&source.cache);
+                message
+            })
+            .collect();
+        Some((messages, self.images))
+    }
+}
+
+/// Prepare final request parts and optionally track images for a one-time refusal recovery.
+/// `None` disables the plan; a supplied empty set tracks the initial request.
+pub async fn prepare_recoverable(
     messages: Vec<ChatMessage>,
     provider: &str,
     model: &str,
     provenance: Option<&ChatOutputProvenance>,
     cancel: &CancellationToken,
-) -> Result<(Vec<ChatMessage>, bool), querymt::error::LLMError> {
+    rejected: Option<(ImageSet, bool)>,
+) -> Result<(Vec<ChatMessage>, bool, ImageRecoveryPlan), querymt::error::LLMError> {
     use querymt::error::LLMError;
     let (provider, model) = provenance.map_or((provider, model), |origin| {
-        (&origin.provider, &origin.model)
+        if provider.is_empty() || provider == origin.provider {
+            (&origin.provider, &origin.model)
+        } else {
+            (provider, model)
+        }
     });
-    let Some(recipe) = recipe(provider, model).filter(|_| messages.iter().any(has_image)) else {
-        return Ok((messages, false));
-    };
+    let recipe = recipe(provider, model);
+    if (recipe.is_none() && rejected.is_none()) || !messages.iter().any(has_image) {
+        return Ok((messages, false, ImageRecoveryPlan::default()));
+    }
     let permit = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err(LLMError::Cancelled),
@@ -102,22 +158,76 @@ pub async fn prepare(
         let _permit = permit;
         let mut messages = messages;
         let omitted = std::cell::Cell::new(false);
-        for message in &mut messages {
+        let (rejected, track) = rejected.unwrap_or_default();
+        let seen = std::cell::RefCell::new(HashMap::new());
+        let included = std::cell::RefCell::new(HashMap::new());
+        let mut alternatives = HashMap::new();
+        for (index, message) in messages.iter_mut().enumerate() {
             if worker_cancel.is_cancelled() {
                 return Err(LLMError::Cancelled);
             }
-            project_message(message, |media| {
+            let decisions = std::cell::RefCell::new(Vec::new());
+            let prepared = project_message(message, |media, container| {
                 if worker_cancel.is_cancelled() {
                     return None;
                 }
-                let edit = prepare_image(media, recipe)?;
-                if edit.replacement.is_none() {
-                    omitted.set(true);
+                let key = (track || !rejected.0.is_empty()).then(|| image_key(media, container));
+                let suppress = key.is_some_and(|key| {
+                    let mut seen = seen.borrow_mut();
+                    let count = seen.entry(key).or_insert(0);
+                    *count += 1;
+                    rejected
+                        .0
+                        .get(&key)
+                        .is_some_and(|rejected| *count <= *rejected)
+                });
+                let edit = if suppress {
+                    Some(omit(REFUSED))
+                } else {
+                    recipe.and_then(|recipe| prepare_image(media, recipe))
+                };
+                let omission = edit.as_ref().filter(|edit| edit.replacement.is_none());
+                omitted.set(omitted.get() || omission.is_some());
+                if track {
+                    decisions
+                        .borrow_mut()
+                        .push(omission.map(|edit| edit.label.clone()));
+                    if omission.is_none()
+                        && let Some(key) = key
+                    {
+                        *included.borrow_mut().entry(key).or_insert(0) += 1;
+                    }
                 }
-                Some(edit)
+                edit
             });
+            if worker_cancel.is_cancelled() {
+                return Err(LLMError::Cancelled);
+            }
+            let decisions = decisions.into_inner();
+            if decisions.iter().any(Option::is_none) {
+                let decisions = std::cell::RefCell::new(decisions.into_iter());
+                let alternate = project_message(message, |_, _| {
+                    let mut edit = omit(REFUSED);
+                    if let Some(Some(label)) = decisions.borrow_mut().next() {
+                        edit.label = label;
+                    }
+                    Some(edit)
+                })
+                .expect("at least one image was sent");
+                alternatives.insert(index, alternate);
+            }
+            if let Some(prepared) = prepared {
+                *message = prepared;
+            }
         }
-        Ok((messages, omitted.get()))
+        Ok((
+            messages,
+            omitted.get(),
+            ImageRecoveryPlan {
+                alternatives,
+                images: ImageSet(Arc::new(included.into_inner())),
+            },
+        ))
     });
     tokio::select! {
         biased;
@@ -155,29 +265,58 @@ struct Edit {
 }
 
 fn project_message(
-    message: &mut ChatMessage,
-    project: impl Fn(&MediaPart) -> Option<Edit>,
-) -> bool {
-    if !has_image(message) {
-        return false;
-    }
+    message: &ChatMessage,
+    project: impl Fn(&MediaPart, Option<&str>) -> Option<Edit>,
+) -> Option<ChatMessage> {
+    let mut edits = VecDeque::new();
     if let Some(output) = message.output() {
-        if let Some(output) = project_output(output, project) {
-            message
-                .replace_output(output)
-                .expect("projection preserves output roles");
-            return true;
+        for item in &output.items {
+            if let ChatOutputItem::Message(item) = item {
+                for part in &item.parts {
+                    if let ChatMessagePart::Media(media) = part
+                        && is_image(media)
+                    {
+                        edits.push_back(project(media, item.id.as_deref()));
+                    }
+                }
+            }
         }
-        return false;
+    } else if let Some(parts) = message.input() {
+        for part in parts {
+            match part {
+                ChatInputPart::Attachment(media) if is_image(media) => {
+                    edits.push_back(project(media, None))
+                }
+                ChatInputPart::ToolResult(result) => {
+                    for media in result
+                        .parts
+                        .iter()
+                        .filter_map(ToolResultPart::as_attachment)
+                        .filter(|media| is_image(media))
+                    {
+                        edits.push_back(project(media, Some(&result.call_id)));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    let Some(parts) = message.input() else {
-        return false;
-    };
+    if edits.iter().all(Option::is_none) {
+        return None;
+    }
+    let edits = std::cell::RefCell::new(edits);
+    let project = |_: &MediaPart, _: Option<&str>| edits.borrow_mut().pop_front().flatten();
+    if let Some(output) = message.output() {
+        let mut copy = ChatMessage::from_assistant_output(project_output(output, project)?);
+        copy.cache.clone_from(&message.cache);
+        return Some(copy);
+    }
+    let parts = message.input()?;
     let mut changed = false;
     let mut projected = Vec::with_capacity(parts.len());
     for part in parts {
         match part {
-            ChatInputPart::Attachment(media) if is_image(media) => match project(media) {
+            ChatInputPart::Attachment(media) if is_image(media) => match project(media, None) {
                 Some(edit) => {
                     changed = true;
                     projected.extend(edit.replacement.map(ChatInputPart::Attachment));
@@ -197,7 +336,7 @@ fn project_message(
                     if let Some(edit) = item
                         .as_attachment()
                         .filter(|p| is_image(p))
-                        .and_then(&project)
+                        .and_then(|media| project(media, Some(&result.call_id)))
                     {
                         changed = true;
                         copied
@@ -213,15 +352,17 @@ fn project_message(
             _ => projected.push(part.clone()),
         }
     }
-    if changed {
-        message.replace_input(projected);
-    }
-    changed
+    changed.then(|| {
+        let mut copy = querymt::chat::ChatMessageBuilder::new(message.role).build();
+        copy.replace_input(projected);
+        copy.cache.clone_from(&message.cache);
+        copy
+    })
 }
 
 fn project_output(
     output: &ChatOutput,
-    project: impl Fn(&MediaPart) -> Option<Edit>,
+    project: impl Fn(&MediaPart, Option<&str>) -> Option<Edit>,
 ) -> Option<ChatOutput> {
     let mut changed = false;
     let items = output
@@ -235,7 +376,7 @@ fn project_output(
             for part in &item_message.parts {
                 if let ChatMessagePart::Media(media) = part
                     && is_image(media)
-                    && let Some(edit) = project(media)
+                    && let Some(edit) = project(media, item_message.id.as_deref())
                 {
                     changed = true;
                     parts.extend(edit.replacement.map(ChatMessagePart::Media));
@@ -407,19 +548,7 @@ pub fn is_image_refusal(error: &querymt::error::LLMError) -> bool {
         || message.contains("image exceeds the maximum allowed size")
 }
 
-/// Produce a different request for a definite image refusal, with no tool or text changes.
-pub fn without_images(messages: &[ChatMessage]) -> Option<Vec<ChatMessage>> {
-    if !messages.iter().any(has_image) {
-        return None;
-    }
-    let mut messages = messages.to_vec();
-    for message in &mut messages {
-        project_message(message, |_| {
-            Some(omit("the model refused the image request"))
-        });
-    }
-    Some(messages)
-}
+const REFUSED: &str = "the model refused the image request";
 
 fn omit(reason: &str) -> Edit {
     Edit {
@@ -558,12 +687,13 @@ mod tests {
         model: &str,
         provenance: Option<&ChatOutputProvenance>,
     ) -> Vec<ChatMessage> {
-        super::prepare(
+        prepare_recoverable(
             messages,
             provider,
             model,
             provenance,
             &CancellationToken::new(),
+            None,
         )
         .await
         .unwrap()
@@ -764,5 +894,51 @@ mod tests {
     fn per_image_base64_budget_accounts_for_final_padding() {
         assert!(fits_encoded(3_750_000));
         assert!(!fits_encoded(3_750_001));
+    }
+
+    #[tokio::test]
+    async fn refusal_preserves_user_label_and_does_not_suppress_new_picture() {
+        let cancel = CancellationToken::new();
+        let prior = synthetic_png(3886, 90);
+        let mut original = message(prior);
+        let lookalike = "[Image shown at 2576 x 60 in user text.]";
+        original.push_input_part(ChatInputPart::text(lookalike));
+        let (ready, _, plan) = prepare_recoverable(
+            vec![original.clone()],
+            "anthropic",
+            "claude-opus-5-6",
+            None,
+            &cancel,
+            Some((ImageSet::default(), true)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ready[0].input().unwrap().len(), 4);
+        let (recovered, refused) = plan.recover(&ready).unwrap();
+        let parts = recovered[0].input().unwrap();
+        assert_eq!(parts.len(), 3);
+        assert!(parts[1].as_text().unwrap().contains(REFUSED));
+        assert_eq!(parts[2].as_text(), Some(lookalike));
+        let later = message(synthetic_png(90, 3886));
+        let (continuation, _, plan) = prepare_recoverable(
+            vec![original, later],
+            "anthropic",
+            "claude-opus-5-6",
+            None,
+            &cancel,
+            Some((refused, false)),
+        )
+        .await
+        .unwrap();
+        assert!(continuation[0] == recovered[0]);
+        let MediaSource::Inline { data } = continuation[1].input().unwrap()[1]
+            .as_attachment()
+            .unwrap()
+            .source()
+        else {
+            panic!("expected a prepared image");
+        };
+        assert_eq!(image_dimensions(data), (60, 2576));
+        assert!(plan.recover(&continuation).is_none());
     }
 }

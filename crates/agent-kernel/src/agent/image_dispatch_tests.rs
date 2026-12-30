@@ -21,6 +21,7 @@ use crate::test_utils::helpers::{UndoTestFixture, mock_querymt_tool_call};
 use crate::test_utils::history_rig::done_saying;
 
 const MODEL: &str = "claude-opus-4-7";
+const ALIAS: &str = "image-dispatch-fixture";
 const WIDE: (u32, u32) = (3886, 900);
 const REFUSAL: &str = "For requests with more than 20 images, each image must be at most 3000 pixels in either dimension.";
 
@@ -37,6 +38,8 @@ struct Dispatch {
     dimensions: Vec<(u32, u32)>,
     rejected: bool,
     omission: bool,
+    shown_labels: usize,
+    streamed: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -48,6 +51,10 @@ enum Mode {
     Auth,
     AfterOutput,
     Incident,
+    StreamingIncident,
+    StreamingLimit,
+    IncidentThenTool,
+    UnrelatedImplementation,
     Context,
     Transport,
 }
@@ -58,13 +65,32 @@ struct ImageLimitModel(Arc<Mutex<Vec<Dispatch>>>, Mode);
 #[async_trait]
 impl querymt::chat::ChatProvider for ImageLimitModel {
     fn capabilities(&self) -> querymt::chat::ChatCapabilities {
-        querymt::chat::ChatCapabilities::NONE.with_streaming(matches!(self.1, Mode::AfterOutput))
+        querymt::chat::ChatCapabilities::NONE.with_streaming(matches!(
+            self.1,
+            Mode::AfterOutput | Mode::StreamingIncident | Mode::StreamingLimit
+        ))
     }
 
     async fn chat_stream(
         &self,
         call: &ChatCall<'_>,
     ) -> Result<querymt::chat::ChatStream, LLMError> {
+        if matches!(self.1, Mode::StreamingIncident | Mode::StreamingLimit) {
+            use querymt::chat::{FinishReason, StreamChunk};
+            let result = self.chat(call).await;
+            self.0.lock().unwrap().last_mut().unwrap().streamed = true;
+            let chunks = match result {
+                Err(error) => vec![Err(error)],
+                Ok(output) => vec![
+                    Ok(StreamChunk::Text("synthetic response".into())),
+                    Ok(StreamChunk::Usage(output.usage.unwrap())),
+                    Ok(StreamChunk::Done {
+                        finish_reason: FinishReason::Stop,
+                    }),
+                ],
+            };
+            return Ok(Box::pin(futures_util::stream::iter(chunks)));
+        }
         let Err(error) = self.chat(call).await else {
             panic!("expected a scripted image refusal");
         };
@@ -77,6 +103,7 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
         let mut summary = false;
         let mut omission = false;
+        let mut shown_labels = 0;
         let mut dimensions = Vec::new();
         for part in call
             .messages
@@ -93,6 +120,7 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
                                 read_dimensions(&media, &mut dimensions)
                             }
                             ToolResultPart::Text { text } => {
+                                shown_labels += usize::from(text.starts_with("[Image shown at "));
                                 omission |=
                                     text.starts_with("[Image omitted from this model request:")
                             }
@@ -104,18 +132,24 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
         }
         let mut seen = self.0.lock().unwrap();
         let rejected = match self.1 {
-            Mode::Limit => {
+            Mode::Limit | Mode::StreamingLimit => {
                 dimensions.len() > 20 && dimensions.iter().any(|&(w, h)| w.max(h) > 3000)
             }
-            Mode::RefuseOnce | Mode::AfterOutput | Mode::Incident => seen.is_empty(),
+            Mode::RefuseOnce
+            | Mode::AfterOutput
+            | Mode::Incident
+            | Mode::StreamingIncident
+            | Mode::IncidentThenTool => seen.is_empty(),
             Mode::RefuseTwice => seen.len() < 2,
-            Mode::Auth | Mode::Context | Mode::Transport => false,
+            Mode::Auth | Mode::Context | Mode::Transport | Mode::UnrelatedImplementation => false,
         };
         seen.push(Dispatch {
             summary,
             dimensions,
             rejected,
             omission,
+            shown_labels,
+            streamed: false,
         });
         let invalid = |message| {
             LLMError::ProviderResponseError(Box::new(
@@ -129,8 +163,21 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
             )),
             Mode::Context => Err(invalid("context length exceeds the maximum allowed tokens")),
             Mode::Transport => Err(LLMError::HttpError("synthetic transport failure".into())),
-            Mode::Incident if rejected => Err(invalid(
-                "messages.33.content.1.image.source.base64.data: At least one of the image dimensions exceed max allowed size for many-image requests: 3000 pixels",
+            Mode::Incident | Mode::StreamingIncident | Mode::IncidentThenTool if rejected => {
+                Err(invalid(
+                    "messages.33.content.1.image.source.base64.data: At least one of the image dimensions exceed max allowed size for many-image requests: 3000 pixels",
+                ))
+            }
+            Mode::IncidentThenTool if seen.len() == 2 => Ok(ChatOutput::from_projections(
+                None,
+                None,
+                Some(vec![mock_querymt_tool_call(
+                    "only-write",
+                    "write_file",
+                    r#"{"path":"recovery-fixture.txt","content":"synthetic fixture"}"#,
+                )]),
+                done_saying("", 10).usage,
+                Some(querymt::chat::FinishReason::ToolCalls),
             )),
             _ if rejected => Err(invalid(REFUSAL)),
             _ => Ok(done_saying("synthetic response", 10)),
@@ -165,7 +212,11 @@ impl LLMProvider for ImageLimitModel {}
 
 impl LLMProviderFactory for ImageLimitModel {
     fn name(&self) -> &str {
-        "anthropic"
+        if matches!(self.1, Mode::UnrelatedImplementation) {
+            "openai"
+        } else {
+            "anthropic"
+        }
     }
     fn config_schema(&self) -> String {
         "{}".into()
@@ -248,8 +299,11 @@ async fn session_with_model(route: Route, model: &ImageLimitModel) -> (UndoTestF
     } else {
         Vec::new()
     };
-    let fixture =
-        UndoTestFixture::with_named_factory(Arc::new(model.clone()), middleware, |builder| {
+    let fixture = UndoTestFixture::with_named_factory(
+        ALIAS,
+        Arc::new(model.clone()),
+        middleware,
+        |builder| {
             if route == Route::Automatic {
                 builder
                     .with_compaction_enabled()
@@ -257,11 +311,12 @@ async fn session_with_model(route: Route, model: &ImageLimitModel) -> (UndoTestF
             } else {
                 builder
             }
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
     let session = fixture.create_session().await.unwrap();
-    bind_model(&fixture, &session, model.name(), MODEL).await;
+    bind_model(&fixture, &session, ALIAS, MODEL).await;
     (fixture, session)
 }
 
@@ -509,24 +564,71 @@ async fn new_user_image_is_prepared_only_for_the_model() {
 }
 
 #[tokio::test]
+async fn streaming_history_grows_through_the_many_image_boundary() {
+    use crate::acp::protocol::{ContentBlock, ImageContent, PromptRequest, TextContent};
+    use crate::send_agent::SendAgent;
+    use base64::Engine as _;
+
+    let model = ImageLimitModel(Arc::default(), Mode::StreamingLimit);
+    let (fixture, session) = session_with_model(Route::Chat, &model).await;
+    seed_history(&fixture, &session, 12, true, Route::Chat).await;
+    let small = base64::engine::general_purpose::STANDARD.encode(synthetic_png(48, 32));
+    for added in [0, 8, 1, 2] {
+        let mut blocks = vec![ContentBlock::Text(TextContent::new("Continue"))];
+        blocks.extend(
+            (0..added).map(|_| ContentBlock::Image(ImageContent::new(small.clone(), "image/png"))),
+        );
+        assert!(
+            SendAgent::prompt(&fixture.handle, PromptRequest::new(session.clone(), blocks))
+                .await
+                .is_ok()
+        );
+    }
+    let calls = model.0.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    for (call, count) in calls.iter().zip([12, 20, 21, 23]) {
+        assert!(call.streamed && !call.omission && !call.rejected);
+        assert_eq!(call.dimensions.len(), count);
+        assert_eq!(call.dimensions[0], (2576, 597));
+        assert_eq!(call.shown_labels, 1);
+    }
+}
+
+#[tokio::test]
+async fn unrelated_implementation_does_not_get_claude_image_policy() {
+    let model = ImageLimitModel(Arc::default(), Mode::UnrelatedImplementation);
+    let (fixture, session) = session_with_model(Route::Chat, &model).await;
+    seed_history(&fixture, &session, 1, true, Route::Chat).await;
+    fixture
+        .prompt_to_completion(&session, "Describe the picture")
+        .await
+        .unwrap();
+    let calls = model.0.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].dimensions, [WIDE]);
+    assert!(!calls[0].omission);
+}
+
+#[tokio::test]
 async fn forked_and_reloaded_history_uses_the_selected_summary_model() {
     use crate::acp::protocol::{CloseSessionRequest, ForkSessionRequest, LoadSessionRequest};
     use crate::send_agent::SendAgent;
     use crate::worktree::HandoffHost;
 
     let model = ImageLimitModel::default();
-    let fixture = UndoTestFixture::with_named_factory(Arc::new(model.clone()), vec![], |builder| {
-        builder.with_compaction_config(crate::config::CompactionConfig {
-            auto: false,
-            model: Some("claude-sonnet-4-6".into()),
-            ..Default::default()
+    let fixture =
+        UndoTestFixture::with_named_factory(ALIAS, Arc::new(model.clone()), vec![], |builder| {
+            builder.with_compaction_config(crate::config::CompactionConfig {
+                auto: false,
+                model: Some("claude-sonnet-4-6".into()),
+                ..Default::default()
+            })
         })
-    })
-    .await
-    .unwrap();
+        .await
+        .unwrap();
     let cwd = fixture.worktree.path().to_path_buf();
     let source = fixture.create_session().await.unwrap();
-    bind_model(&fixture, &source, model.name(), MODEL).await;
+    bind_model(&fixture, &source, ALIAS, MODEL).await;
     let (_, originals) = seed_history(&fixture, &source, 1, true, Route::Chat).await;
     let fork = SendAgent::fork_session(
         &fixture.handle,
@@ -649,5 +751,99 @@ async fn local_image_omission_is_disclosed_in_handoff_and_manual_summaries() {
         requests
             .iter()
             .all(|call| call.summary && call.omission && call.dimensions == [(48, 32)])
+    );
+}
+
+#[tokio::test]
+async fn proof_chat_image_recovery_uses_one_logical_operation() {
+    for mode in [Mode::Incident, Mode::StreamingIncident] {
+        let model = ImageLimitModel(Arc::default(), mode);
+        let (fixture, session) = session_with_model(Route::Chat, &model).await;
+        seed_history(&fixture, &session, 1, true, Route::Chat).await;
+        fixture
+            .prompt_to_completion(&session, "Describe the picture")
+            .await
+            .unwrap();
+        let events = fixture
+            .storage
+            .event_journal()
+            .load_session_stream(&session, None, None)
+            .await
+            .unwrap();
+        let mut starts = 0;
+        let mut end = None;
+        let mut settled = Vec::new();
+        for event in events {
+            match event.kind {
+                AgentEventKind::LlmRequestStart { .. } => starts += 1,
+                AgentEventKind::LlmRequestEnd { accounting, .. } => end = accounting,
+                AgentEventKind::LlmAttemptSettled { settlement } => settled.push(settlement),
+                _ => {}
+            }
+        }
+        assert!(
+            model
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|call| call.streamed == matches!(mode, Mode::StreamingIncident)),
+            "exercise both dispatch branches"
+        );
+        assert_eq!(starts, 1, "one logical request start");
+        assert_eq!(settled.len(), 2, "physical attempts must each settle");
+        let a = &settled[0].attempt;
+        let b = &settled[1].attempt;
+        assert_ne!(a.attempt_id, b.attempt_id);
+        assert_eq!((a.attempt_index, b.attempt_index), (0, 1));
+        assert_eq!(
+            a.operation_id, b.operation_id,
+            "two settlements belong to distinct logical operations"
+        );
+        assert_eq!(a.cycle_id, b.cycle_id);
+        assert!(settled[0].usage.is_none());
+        assert!(settled[1].usage.is_some());
+        let end = end.expect("logical request accounting");
+        assert_eq!(end.operation_id, a.operation_id);
+        assert_eq!(
+            end.attempt_ids,
+            [a.attempt_id.clone(), b.attempt_id.clone()]
+        );
+    }
+}
+
+#[tokio::test]
+async fn refused_picture_stays_omitted_after_a_real_tool_runs_once() {
+    let model = ImageLimitModel(Arc::default(), Mode::IncidentThenTool);
+    let (fixture, session) = session_with_model(Route::Chat, &model).await;
+    seed_history(&fixture, &session, 1, true, Route::Chat).await;
+    fixture
+        .prompt_to_completion(&session, "Describe the picture")
+        .await
+        .unwrap();
+    {
+        let requests = model.0.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0].dimensions, [(2576, 597)]);
+        assert_eq!(requests[0].shown_labels, 1);
+        assert!(
+            requests[1..]
+                .iter()
+                .all(|call| call.dimensions.is_empty() && call.omission && call.shown_labels == 0)
+        );
+    }
+    let stored = fixture
+        .storage
+        .session_store()
+        .get_history(&session)
+        .await
+        .unwrap();
+    let results = stored.iter().flat_map(|message| &message.parts).filter(|part| {
+        matches!(part, MessagePart::ToolResult { call_id, is_error: false, .. } if call_id == "only-write")
+    }).count();
+    assert_eq!(results, 1);
+    assert_eq!(
+        std::fs::read_to_string(fixture.worktree.path().join("recovery-fixture.txt")).unwrap(),
+        "synthetic fixture"
     );
 }

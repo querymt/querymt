@@ -265,18 +265,7 @@ pub(super) async fn transition_before_llm_call(
     };
     let leading_hash = querymt_agent_core::hash::RapidHash::new(&leading_json);
 
-    let prepare = |messages| {
-        querymt_agent_services::model_images::prepare(
-            messages,
-            env.provider_name(),
-            env.model_name(),
-            env.model.provenance.as_ref(),
-            &env.cancellation_token,
-        )
-    };
-    let Ok((mut messages, _)) = prepare(projected.messages).await else {
-        return Ok(Step::Break(CycleOutcome::Cancelled));
-    };
+    let mut messages = projected.messages;
     let context_window =
         config.context_window(&env.model.profile, env.provider_name(), env.model_name());
     let hook_span = info_span!(
@@ -325,19 +314,6 @@ pub(super) async fn transition_before_llm_call(
         );
     }
     messages = hook_result.messages.unwrap_or_default();
-    let mut history_tokens = hook_result.estimated_tokens;
-    if with_hook {
-        let estimate = crate::session::pruning::estimate_chat_tokens;
-        let before = estimate(&messages);
-        let Ok((prepared, _)) = prepare(messages).await else {
-            return Ok(Step::Break(CycleOutcome::Cancelled));
-        };
-        let after = estimate(&prepared);
-        history_tokens = history_tokens
-            .saturating_add(after.saturating_sub(before))
-            .saturating_sub(before.saturating_sub(after));
-        messages = prepared;
-    }
     let request_tail = request_tail(objective, &hook_result.additional_context);
     // Providers reject a tool call without its result. Reaching this point
     // with one is a bug upstream; answer it so the run survives, and make it loud.
@@ -353,6 +329,30 @@ pub(super) async fn transition_before_llm_call(
             "request had unanswered tool calls: {unanswered:?}"
         );
     }
+    let estimate = crate::session::pruning::estimate_chat_tokens;
+    let before = estimate(&messages);
+    let recovery = (
+        turn.refused_images.clone(),
+        turn.budgets.image_recovery == ImageRecovery::Unused,
+    );
+    let Ok((mut messages, _, plan)) = querymt_agent_services::model_images::prepare_recoverable(
+        messages,
+        env.session_handle.image_provider(),
+        env.model_name(),
+        env.model.provenance.as_ref(),
+        &env.cancellation_token,
+        Some(recovery),
+    )
+    .await
+    else {
+        return Ok(Step::Break(CycleOutcome::Cancelled));
+    };
+    turn.image_plan = plan;
+    let after = estimate(&messages);
+    let history_tokens = hook_result
+        .estimated_tokens
+        .saturating_add(after.saturating_sub(before))
+        .saturating_sub(before.saturating_sub(after));
     // Attribute any cache prefix change against the last completed request.
     // Durable history only: the request tail is rebuilt every time.
     let prefix_fingerprint = super::prefix::PrefixFingerprint::new(
@@ -734,15 +734,17 @@ fn fail_before_output(
     turn: &mut Turn,
     request: &PreparedModelRequest,
 ) -> Result<Step, TurnError> {
-    use querymt_agent_services::model_images::{is_image_refusal, without_images};
+    use querymt_agent_services::model_images::is_image_refusal;
     if turn.budgets.image_recovery == ImageRecovery::Sending {
         return map_failed_llm_call(error, streaming, env);
     }
     if is_image_refusal(&error)
         && turn.budgets.image_recovery == ImageRecovery::Unused
         && !env.cancellation_token.is_cancelled()
-        && let Some(messages) = without_images(&request.messages)
+        && let Some((messages, refused)) =
+            std::mem::take(&mut turn.image_plan).recover(&request.messages)
     {
+        turn.refused_images = refused;
         turn.budgets.image_recovery = ImageRecovery::Queued;
         env.runtime
             .cache_prefix
@@ -753,10 +755,17 @@ fn fail_before_output(
             .estimated_tokens
             .saturating_sub(estimate(&request.messages))
             .saturating_add(estimate(&messages));
+        let window =
+            config.context_window(&env.model.profile, env.provider_name(), env.model_name());
+        let fit = RequestFit::assess(config, env, turn, window, estimated_tokens);
+        if let Some(stop) = fit.over_ceiling() {
+            return Ok(super::stopping(StopType::ContextThreshold, stop));
+        }
         return Ok(Step::Continue(Stage::CallModel(Box::new(
             PreparedModelRequest {
                 messages: messages.into(),
                 estimated_tokens,
+                options: fit.fitted_options(turn.request_overrides, &env.model.profile),
                 ..request.clone()
             },
         ))));
@@ -1261,16 +1270,18 @@ pub(super) async fn transition_call_llm(
             request.options, options
         );
     }
-    config.emit_event(
-        session_id,
-        AgentEventKind::LlmRequestStart {
-            message_count: u32_from_usize(
-                request_messages.len(),
-                "request_messages.len",
-                Some(session_id),
-            ),
-        },
-    );
+    if !recovery {
+        config.emit_event(
+            session_id,
+            AgentEventKind::LlmRequestStart {
+                message_count: u32_from_usize(
+                    request_messages.len(),
+                    "request_messages.len",
+                    Some(session_id),
+                ),
+            },
+        );
+    }
 
     let session_handle = &env.session_handle;
     let provider = Arc::clone(&env.model.provider);
@@ -1281,8 +1292,18 @@ pub(super) async fn transition_call_llm(
         env.model_name(),
         &env.cancellation_token,
     );
-    let operation =
-        info_span!("agent.accounting.open").in_scope(|| main_attempt_operation(config, env));
+    let operation = if recovery {
+        turn.model_operation
+            .take()
+            .expect("recovery follows a dispatched model attempt")
+    } else {
+        Arc::new(
+            info_span!("agent.accounting.open").in_scope(|| main_attempt_operation(config, env)),
+        )
+    };
+    if turn.budgets.image_recovery == ImageRecovery::Unused {
+        turn.model_operation = Some(Arc::clone(&operation));
+    }
 
     // Pre-allocated message_id for streaming path so that delta events and the
     // final AssistantMessageStored share the same ID.

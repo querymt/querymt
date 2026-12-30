@@ -468,13 +468,13 @@ impl UndoTestFixture {
 
     #[cfg(test)]
     pub(crate) async fn with_named_factory(
+        provider: &str,
         factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
         configure: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
     ) -> Result<Self> {
         let config_dir = TempDir::new()?;
-        let registry =
-            test_plugin_registry_for(config_dir.path(), factory.name(), factory.clone())?;
+        let registry = test_plugin_registry_for(config_dir.path(), provider, factory)?;
         Self::build(
             registry,
             config_dir,

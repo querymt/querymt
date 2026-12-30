@@ -9,7 +9,7 @@ use crate::agent::session_actor::TurnAuthority;
 use crate::agent::utils::genai;
 use crate::session::context_budget::SHRINK_STEPS;
 use crate::session::pruning::{SimpleTokenEstimator, TokenEstimator};
-use crate::session::summary_fit::{ShrinkLevel, SummaryFit, shrink_with};
+use crate::session::summary_fit::{SummaryFit, shrink_with};
 use anyhow::Result;
 use futures_util::{FutureExt, StreamExt};
 use querymt::chat::{
@@ -17,6 +17,7 @@ use querymt::chat::{
     ChatStreamFinish, FinishReason, GenerationOptions,
 };
 use querymt::error::LLMError;
+use querymt_agent_services::session::summary_text::ShrinkLevel;
 // Kept for the `querymt_agent::session::compaction` path.
 pub use querymt_agent_core::history::{
     filter_to_effective_history, merge_consecutive_tool_result_messages,
@@ -110,21 +111,36 @@ fn summary_image_coverage(mut summary: String, omitted: bool) -> String {
 async fn prepare_summary_images(
     messages: Vec<querymt::chat::ChatMessage>,
     dispatch: &CompactionDispatch<'_>,
-) -> Result<(Vec<querymt::chat::ChatMessage>, bool), LLMError> {
-    querymt_agent_services::model_images::prepare(
+    implementation: Option<&str>,
+) -> Result<PreparedSummary, LLMError> {
+    use querymt_agent_services::model_images::{ImageSet, prepare_recoverable};
+    let (messages, omitted, recovery) = prepare_recoverable(
         messages,
-        dispatch.ledger.operation.provider(),
+        implementation.unwrap_or_default(),
         dispatch.ledger.operation.model(),
         dispatch.provider.output_provenance().as_ref(),
         dispatch.cancel,
+        Some((ImageSet::default(), true)),
     )
-    .await
+    .await?;
+    Ok(PreparedSummary {
+        messages,
+        omitted,
+        recovery,
+    })
+}
+
+struct PreparedSummary {
+    messages: Vec<querymt::chat::ChatMessage>,
+    omitted: bool,
+    recovery: querymt_agent_services::model_images::ImageRecoveryPlan,
 }
 
 /// Service for generating AI-powered conversation summaries
 #[derive(Clone)]
 pub struct SessionCompaction {
     estimator: Arc<dyn TokenEstimator>,
+    implementation: Option<Arc<str>>,
 }
 
 impl Default for SessionCompaction {
@@ -138,12 +154,23 @@ impl SessionCompaction {
     pub fn new() -> Self {
         Self {
             estimator: Arc::new(SimpleTokenEstimator),
+            implementation: None,
         }
     }
 
     /// Create a new SessionCompaction with custom token estimator
     pub fn with_estimator(estimator: Arc<dyn TokenEstimator>) -> Self {
-        Self { estimator }
+        Self {
+            estimator,
+            implementation: None,
+        }
+    }
+
+    pub(crate) fn for_implementation(&self, implementation: Option<Arc<str>>) -> Self {
+        Self {
+            estimator: self.estimator.clone(),
+            implementation,
+        }
     }
 
     /// Process messages and generate a compaction summary
@@ -227,16 +254,16 @@ impl SessionCompaction {
                     max_prompt_bytes,
                     instructions,
                 )?;
-                let (chat_messages, omitted) =
-                    prepare_summary_images(chat_messages, dispatch).await?;
+                let mut prepared =
+                    prepare_summary_images(chat_messages, dispatch, self.implementation.as_deref())
+                        .await?;
                 let summary = self
                     .call_with_retry(
-                        &chat_messages,
+                        &mut prepared,
                         GenerationOptions::NONE,
                         dispatch,
                         authority,
                         false,
-                        omitted,
                     )
                     .await?;
                 (summary, ShrinkLevel::Whole)
@@ -324,9 +351,15 @@ impl SessionCompaction {
                     instructions,
                 );
                 async move {
-                    let (prepared, _) = prepare_summary_images(request?, dispatch).await?;
-                    Ok::<_, anyhow::Error>(crate::session::pruning::estimate_chat_tokens(
-                        &prepared[..prepared.len() - 1],
+                    let prepared =
+                        prepare_summary_images(request?, dispatch, self.implementation.as_deref())
+                            .await?;
+                    let messages = &prepared.messages;
+                    Ok::<_, anyhow::Error>((
+                        crate::session::pruning::estimate_chat_tokens(
+                            &messages[..messages.len() - 1],
+                        ),
+                        prepared,
                     ))
                 }
             })
@@ -334,12 +367,7 @@ impl SessionCompaction {
             let cap = fit
                 .reply_cap(shrunk.tokens)
                 .map(|cap| cap_limit.map_or(cap, |limit| cap.min(limit)));
-            let chat_messages = self.build_compaction_messages_with_instructions(
-                &shrunk.messages,
-                max_prompt_bytes,
-                instructions,
-            )?;
-            let (chat_messages, omitted) = prepare_summary_images(chat_messages, dispatch).await?;
+            let mut prepared = shrunk.messages;
             let options = cap.map_or(GenerationOptions::NONE, |cap| {
                 GenerationOptions::NONE.with_max_tokens(cap)
             });
@@ -347,7 +375,7 @@ impl SessionCompaction {
             // leave nothing more to shorten), or one with no room for a
             // reply: nothing to send at this target.
             let repeated = last_sent.as_ref().is_some_and(|(sent, sent_options)| {
-                *sent == chat_messages && *sent_options == options
+                *sent == prepared.messages && *sent_options == options
             });
             if repeated || cap == Some(0) {
                 if let Some(step) = shrink_steps.next() {
@@ -375,14 +403,7 @@ impl SessionCompaction {
             // as it is: a shorter history leaves more room.
             let squeezed = cap.is_some_and(|cap| cap < fit.output_cap());
             let error = match self
-                .call_with_retry(
-                    &chat_messages,
-                    options,
-                    dispatch,
-                    authority,
-                    squeezed,
-                    omitted,
-                )
+                .call_with_retry(&mut prepared, options, dispatch, authority, squeezed)
                 .await
             {
                 Ok(summary) => return Ok((summary, shrunk.level)),
@@ -416,7 +437,7 @@ impl SessionCompaction {
                 },
                 target
             );
-            last_sent = Some((chat_messages, options));
+            last_sent = Some((prepared.messages, options));
             last_error = Some(error);
         }
     }
@@ -499,13 +520,17 @@ impl SessionCompaction {
     )]
     async fn call_with_retry(
         &self,
-        messages: &[querymt::chat::ChatMessage],
+        prepared: &mut PreparedSummary,
         options: GenerationOptions,
         dispatch: &CompactionDispatch<'_>,
         authority: &TurnAuthority,
         cut_off_ends: bool,
-        omitted: bool,
     ) -> Result<String> {
+        let PreparedSummary {
+            messages,
+            omitted,
+            recovery,
+        } = prepared;
         let CompactionDispatch {
             provider,
             config,
@@ -572,9 +597,7 @@ impl SessionCompaction {
 
             match sent {
                 Ok(Reply::ImageRefused(error)) => {
-                    let Some(messages) =
-                        querymt_agent_services::model_images::without_images(messages)
-                    else {
+                    let Some((messages, _)) = std::mem::take(recovery).recover(messages) else {
                         return Err(RequestFailed(error).into());
                     };
                     if cancel.is_cancelled() {
@@ -605,7 +628,7 @@ impl SessionCompaction {
                 }
                 Ok(Reply::Summary { text, output }) => {
                     genai::output(&output);
-                    return Ok(summary_image_coverage(text, omitted));
+                    return Ok(summary_image_coverage(text, *omitted));
                 }
                 Ok(Reply::Rejected { error, cut_off }) if cut_off && cut_off_ends => {
                     // Resent as it is, it would be cut off the same way.

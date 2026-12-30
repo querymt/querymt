@@ -223,3 +223,143 @@ pub fn original_task_section(messages: &[AgentMessage]) -> Option<String> {
         "<original_task note=\"verbatim user prompts before this summary, oldest first\">\n{body}\n</original_task>"
     ))
 }
+
+/// How far a history was shortened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShrinkLevel {
+    /// It fit as it was.
+    Whole,
+    /// Long tool outputs were cut.
+    ToolOutputsClipped,
+    /// Every tool output was replaced by a placeholder.
+    ToolOutputsOmitted,
+    /// Whole exchanges were dropped, oldest first; the count.
+    ExchangesDropped(usize),
+}
+impl ShrinkLevel {
+    /// A note for a summary written from a history shortened this far: what
+    /// its writer did not see, and that the stored transcript of the session
+    /// that wrote it still holds it. `None` for a history sent whole.
+    /// A handoff successor gets an additional source notice.
+    pub fn coverage_note(self) -> Option<String> {
+        let unseen = match self {
+            Self::Whole => return None,
+            Self::ToolOutputsClipped => {
+                "long tool outputs were cut to their head and tail".to_string()
+            }
+            Self::ToolOutputsOmitted => "tool outputs were omitted".to_string(),
+            Self::ExchangesDropped(count) => format!(
+                "tool outputs were omitted and the {count} oldest exchange(s) were left out"
+            ),
+        };
+        Some(format!(
+            "<summary_coverage note=\"this summary was written from a shortened history\">\n\
+             To fit the summarizing model's context window, {unseen}. Decisions, evidence and \
+             verification results from that material may be missing above. The full transcript \
+             is still stored with the session this summary was written in: in that session, \
+             retrieve it with `session_history` before relying on anything this summary does \
+             not state.\n</summary_coverage>"
+        ))
+    }
+}
+
+/// A history as it will be sent, and how it got that way.
+#[derive(Debug)]
+pub struct Shrunk<T> {
+    pub messages: T,
+    pub level: ShrinkLevel,
+    /// Its size with the margin; above the target when nothing more could go.
+    pub tokens: usize,
+}
+
+/// `messages` shortened until the request they make is at most `target`
+/// tokens, with `margin` on the estimate and `overhead` tokens for what is
+/// added to the history (the summary prompt).
+///
+/// Returns the shortest form that fits. When even the last level does not,
+/// that last level is returned and `tokens` says by how much.
+///
+/// # Errors
+///
+/// Fails when a stored message cannot be converted to a request.
+pub async fn shrink_with<T, E, F: Future<Output = Result<(usize, T), E>>>(
+    messages: &[AgentMessage],
+    target: usize,
+    margin: f64,
+    overhead: usize,
+    estimate: impl Fn(&[AgentMessage]) -> F,
+) -> Result<Shrunk<T>, E> {
+    let size = |history: &[AgentMessage]| {
+        let pending = estimate(history);
+        async move {
+            pending.await.map(|(tokens, request)| {
+                (
+                    ((tokens as f64 * margin).ceil() as usize).saturating_add(overhead),
+                    request,
+                )
+            })
+        }
+    };
+
+    let (tokens, request) = size(messages).await?;
+    if tokens <= target {
+        return Ok(Shrunk {
+            messages: request,
+            level: ShrinkLevel::Whole,
+            tokens,
+        });
+    }
+
+    let mut shortened = messages.to_vec();
+    clip_tool_outputs(&mut shortened);
+    let (tokens, request) = size(&shortened).await?;
+    if tokens <= target {
+        return Ok(Shrunk {
+            messages: request,
+            level: ShrinkLevel::ToolOutputsClipped,
+            tokens,
+        });
+    }
+
+    omit_tool_outputs(&mut shortened);
+    let (tokens, request) = size(&shortened).await?;
+    if tokens <= target {
+        return Ok(Shrunk {
+            messages: request,
+            level: ShrinkLevel::ToolOutputsOmitted,
+            tokens,
+        });
+    }
+
+    // Drop whole exchanges, oldest first. The size only falls as more go, so
+    // the fewest to drop is found by bisection.
+    let (summary_end, starts) = exchange_starts(&shortened);
+    if starts.len() < 2 {
+        return Ok(Shrunk {
+            messages: request,
+            level: ShrinkLevel::ToolOutputsOmitted,
+            tokens,
+        });
+    }
+    let kept = |dropped: usize| -> Vec<AgentMessage> {
+        let mut kept = shortened[..summary_end].to_vec();
+        kept.extend_from_slice(&shortened[starts[dropped]..]);
+        kept
+    };
+    // `dropped` exchanges gone leaves `starts[dropped..]`; the newest stays.
+    let (mut low, mut high) = (1, starts.len() - 1);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if size(&kept(middle)).await?.0 <= target {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    let (tokens, messages) = size(&kept(low)).await?;
+    Ok(Shrunk {
+        messages,
+        level: ShrinkLevel::ExchangesDropped(low),
+        tokens,
+    })
+}
