@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.1.7">
+      <meta name="generator" content="zensical-0.1.8">
     
     
       
@@ -36,7 +36,7 @@
       
         
       
-      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.eb881c21.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.537d608f.min.css">
       
         
           
@@ -942,6 +942,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Load options
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#speculative-decoding" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Speculative decoding
       </span>
     </span>
   </a>
@@ -3169,6 +3180,11 @@
 <td>Local GGUF path, a Hugging Face file <code>owner/repo:path/file.gguf</code>, or a Hugging Face quantization tag <code>owner/repo:Q4_K_M</code>. See <a href="#model-references">Model references</a></td>
 </tr>
 <tr>
+<td><code>revision</code></td>
+<td>string</td>
+<td>Hugging Face revision (branch, tag or commit) every Hugging Face file of the config is fetched at: <code>model</code>, <code>shards</code>, <code>mmproj_path</code>, <code>speculative.model</code> and the projector found in the model's repository. Unset: the repository default. A quantization tag (<code>owner/repo:Q4_K_M</code>) cannot be combined with it, because Hugging Face resolves tags only at the default branch: name the file instead. A recipe sets it from <code>[model] revision</code></td>
+</tr>
+<tr>
 <td><code>n_ctx</code></td>
 <td>integer</td>
 <td>Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (<code>fit = false</code>, or <code>n_gpu_layers</code>, a device placement option or a <code>speculative.model</code> sidecar is set), the load logs a warning and each request sizes its context to the prompt plus <code>max_tokens</code>, up to the model's trained size. The window the provider reports to the agent is the configured or fitted size</td>
@@ -3339,6 +3355,11 @@
 <td>Path to multimodal projection file (vision models only)</td>
 </tr>
 <tr>
+<td><code>speculative</code></td>
+<td>object</td>
+<td>Speculative decoding: a draft proposes tokens and the target verifies them, so output is the target's. Keys: <code>type</code> (<code>"mtp"</code>, <code>"dflash"</code> or <code>"dflash2"</code>; llama.cpp's <code>draft-mtp</code>, <code>draft-dflash</code> and <code>draft-dflash2</code> are accepted too), <code>model</code> (the draft; required for <code>dflash</code> and <code>dflash2</code>, optional for <code>mtp</code>), <code>n_max</code> (most draft tokens per step: <code>mtp</code> defaults to 3, <code>dflash</code> and <code>dflash2</code> default to the draft's block size minus one and are clamped to it, with an info message), <code>n_min</code>, <code>p_min</code>, <code>n_gpu_layers</code>, <code>main_gpu</code> and <code>probabilistic</code> (bool, default <code>false</code>: with a sampled request, accept drafts by rejection sampling; see <a href="#speculative-decoding">Speculative decoding</a>). <code>dflash</code> and <code>dflash2</code> accept any DFlash-family draft of the target (plain DFlash, DFlash2, DSpark, LiliCorr): the draft's own head selects the driver, and a draft that is not a DFlash draft, or is not compatible with the target, is refused with an error that names the type</td>
+</tr>
+<tr>
 <td><code>grammar_backend</code></td>
 <td>string</td>
 <td><code>"llguidance"</code> (default) | <code>"gbnf"</code>. Engine that enforces tool-call grammars; see <a href="#tool-call-grammars">Tool-call grammars</a></td>
@@ -3371,8 +3392,9 @@
 <li><strong>A repository without a selector</strong> (<code>owner/repo</code>) is rejected.</li>
 <li><strong>Split models.</strong> A file named <code>&lt;name&gt;-00001-of-00002.gguf</code> is fetched with all of its parts, from one repository commit, and loaded from its first part. This also applies when an explicit reference names a later part.</li>
 <li><strong>Without network.</strong> A tag that resolved once keeps working while Hugging Face cannot be reached: the answer is remembered under <code>&lt;cache dir&gt;/querymt/hf-gguf-tags/</code>. The record only replaces the resolution request: every file of the model (all parts of a split model) must already be in the local Hugging Face cache, so a download that did not finish cannot be completed offline. A tag Hugging Face rejects is never answered from that record. A tag that was never resolved on the machine fails when offline.</li>
+<li><strong><code>HF_HUB_OFFLINE</code>.</strong> Set to <code>1</code> (or <code>ON</code>, <code>YES</code>, <code>TRUE</code>), as for huggingface_hub, nothing asks Hugging Face: every file comes from the local Hugging Face cache (at <code>revision</code>, else at the cached <code>main</code>), a tag uses its remembered answer, and the projector of the model's repository is looked for in the cached snapshot. A file that is not cached fails with an error instead of downloading.</li>
 <li><strong>Errors.</strong> A tag Hugging Face rejects fails with Hugging Face's message and the GGUF files of the repository (a split model once); use <code>&lt;repo&gt;:&lt;path&gt;.gguf</code> to pick one. A repository that does not exist or needs access fails with an error naming <code>HF_TOKEN</code>.</li>
-<li><strong>Environment.</strong> <code>HF_TOKEN</code> (or <code>HF_TOKEN_PATH</code>, or the token file under <code>HF_HOME</code>) is sent as a bearer token. <code>HF_ENDPOINT</code> selects another Hugging Face endpoint; a mirror that does not serve <code>/v2/&lt;repo&gt;/manifests/&lt;tag&gt;</code> fails tags, and explicit files keep working.</li>
+<li><strong>Environment.</strong> <code>HF_TOKEN</code> (or <code>HF_TOKEN_PATH</code>, or the token file under <code>HF_HOME</code>) is sent as a bearer token. <code>HF_ENDPOINT</code> selects another Hugging Face endpoint; a mirror that does not serve <code>/v2/&lt;repo&gt;/manifests/&lt;tag&gt;</code> fails tags, and explicit files keep working. Files are downloaded to, and cached models and recipe files looked for in, the Hugging Face cache: <code>HF_HUB_CACHE</code>, else <code>hub</code> in <code>HF_HOME</code>, else <code>~/.cache/huggingface/hub</code>.</li>
 <li><code>lora[].path</code> and <code>mmproj_path</code> are not quantization tags and keep their own rules (see <a href="#lora-adapters">LoRA adapters</a>).</li>
 <li>Models already downloaded, including those in subfolders and split models, are offered in the model picker by their repository-relative path.</li>
 </ul>
@@ -3484,9 +3506,15 @@
 <li><strong><code>no_host</code></strong> bypasses the host (pinned) buffer type and the MoE cache's automatic registration of memory-mapped experts, so weights that stay in host memory are not pinned for GPU transfer (see "Pinned memory" in the llama.cpp MoE cache notes): uploads to the GPU are then slower. It does not cancel explicit locking: with <code>load_mode = "mlock"</code> or <code>"mmap+mlock"</code>, host memory is still locked in RAM. Without <code>no_host</code>, <code>load_mode</code> values <code>none</code>, <code>mlock</code> and <code>dio</code> place the host experts in pinned memory.</li>
 <li><strong>Models larger than RAM.</strong> With the MoE cache on, llama.cpp streams experts that do not fit in memory straight from the GGUF file with direct I/O (8 threads, pinned buffers), once the memory-mapped host experts exceed 1.2 times the available memory (free RAM, or the container limit if lower). There is no provider option for this. It is Linux and Windows only (macOS reads through mmap), wants a fast local NVMe disk, and falls back to mmap with a warning if a direct read fails. Experts pinned by <code>load_mode = "none"</code>, <code>"mlock"</code> or <code>"dio"</code> never go through it. Set <code>LLAMA_MOE_CACHE_DIRECT_IO=1</code> or <code>0</code> in the environment to force it on or off. The cache must hold at least the experts one batch selects in one layer, or llama.cpp stops with <code>the MoE cache is too small for the experts selected in layer N</code>; give it more MiB.</li>
 <li><strong><code>check_tensors</code></strong> makes llama.cpp validate every tensor's data while loading (slower loads); a file with invalid data fails to load. <strong><code>repack = false</code></strong> keeps CPU weights in their file layout instead of llama.cpp's repacked CPU buffer types; the MoE cache can only cache expert layers that were not repacked.</li>
-<li><strong><code>load_mode</code></strong>, <strong><code>no_host</code></strong>, <strong><code>check_tensors</code></strong> and <strong><code>repack</code></strong> also apply to an MTP sidecar model; <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code> and <code>shards</code> describe the target's files and do not.</li>
+<li><strong><code>load_mode</code></strong>, <strong><code>no_host</code></strong>, <strong><code>check_tensors</code></strong> and <strong><code>repack</code></strong> also apply to a speculative sidecar model (MTP or DFlash); <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code> and <code>shards</code> describe the target's files and do not.</li>
 <li><strong>Reloads.</strong> <code>load_mode</code>, <code>lazy_mode</code>, <code>override_tensor</code>, <code>cpu_moe</code>, <code>n_cpu_moe</code>, <code>no_host</code>, <code>check_tensors</code>, <code>repack</code> and <code>shards</code> are part of a loaded model's identity: a provider with a different value loads the model again instead of reusing the cached one. For a fitted model the MoE cache options are part of it too.</li>
-<li><strong>Speculative decoding.</strong> <code>speculative.type</code> also accepts llama.cpp's spelling <code>draft-mtp</code> for <code>mtp</code>; <code>--spec-draft-n-max</code> is <code>speculative.n_max</code>. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context linked to the target, as generation creates it, so compute buffers the two can share are counted once); a <code>speculative.model</code> sidecar still skips the fit.</li>
+<li><strong>Speculative decoding.</strong> <code>speculative.type</code> accepts <code>mtp</code>, <code>dflash</code> and <code>dflash2</code>, and llama.cpp's spellings <code>draft-mtp</code>, <code>draft-dflash</code> and <code>draft-dflash2</code>; <code>--spec-draft-n-max</code> is <code>speculative.n_max</code>. A model with bundled MTP tensors is fitted to device memory like any other (the fit counts the MTP draft context linked to the target, as generation creates it, so compute buffers the two can share are counted once); a <code>speculative.model</code> sidecar, which every DFlash type needs, still skips the fit. A DFlash draft keeps feature buffers of the target's hidden states on top of its weights and context, so leave memory free for it when you set <code>n_gpu_layers</code> by hand.</li>
+</ul>
+<h4 id="speculative-decoding">Speculative decoding</h4>
+<ul>
+<li><strong>Verification.</strong> By default a draft token is accepted when the target samples the same token at its position (sample and match). With <code>speculative.probabilistic = true</code>, a request with <code>temperature &gt; 0</code> and no grammar or schema is verified by rejection sampling instead: a draft token <code>x</code> is accepted with probability <code>min(1, p(x)/q(x))</code>, where <code>p</code> is the target's distribution after the configured sampler chain (penalties, <code>top_k</code>, <code>top_p</code>, <code>min_p</code>, temperature) and <code>q</code> the draft's, and the first rejected position is resampled from the residual. Output then follows the target's distribution. Greedy requests (<code>temperature</code> 0 or unset) and requests with a tool grammar or a JSON schema always verify by match, whatever <code>probabilistic</code> says; the plain <code>dflash</code> head does not sample, so its drafts fall back to match at each position. A fixed <code>seed</code> keeps a request reproducible.</li>
+<li><strong>Media requests.</strong> A request with images or audio uses speculative decoding too. It is processed whole in a context pair of its own, which is not kept: the next request starts from an empty cache, and the kept pair of the model is released first. The automatic fit measures a text request, so it does not reserve this pair (a draft context and <code>n_ubatch = n_batch</code>); leave headroom with <code>fit_margin_mib</code>, or a media request can fail to create its pair.</li>
+<li><strong>Reuse.</strong> DFlash and DFlash2 drafts keep no state of their own, so a checkpoint holds the two contexts' states. Reuse of DSpark and LiliCorr drafts, whose heads keep features across steps, is not tested.</li>
 </ul>
 <h4 id="moe-cache-fit">MoE cache fit</h4>
 <p><code>moe_cache_fit = true</code> runs llama.cpp's MoE cache fit (<code>--moe-cache-fit</code>) before the model is loaded. It measures the model, its context and the free memory of each device without allocating the weights, and picks the MoE cache arguments you did not set. For a Mixture-of-Experts model larger than the GPU, this replaces choosing <code>cpu_moe</code>, <code>moe_cache_mib</code> and <code>n_ubatch</code> by hand:</p>
@@ -3552,7 +3580,7 @@
 <li><strong>Order with <code>fit</code>.</strong> The MoE cache fit runs first; the layer fit (<code>fit</code>) runs after it, keeps the expert placement and the cache size and picks the rest. The MoE cache fit also runs with <code>fit = false</code>, with <code>n_gpu_layers</code> and with a device placement, which skip the layer fit.</li>
 <li><strong><code>n_ctx</code> unset.</strong> The fit then measures the model's trained context size, which can be far larger than the context <code>fit</code> would pick, and may move every expert to RAM. Set <code>n_ctx</code> with <code>moe_cache_fit</code>.</li>
 <li><strong><code>fit_margin_mib</code></strong> is the memory it leaves free on each device, the same margin as <code>fit</code> (default 1024). The fit does not measure the multimodal projector, and the cache takes all memory above the margin: with <code>mmproj_path</code> or a vision model, raise the margin by the projector's size.</li>
-<li><strong>When it does not run.</strong> With a speculative sidecar model (<code>speculative.model</code>) or <code>split_mode = "tensor"</code> the fit is skipped with an info message; in a build without the <code>common</code> feature with a warning. The model is then loaded as configured. A fit that fails is logged as a warning and the model loads as configured. Bundled MTP (<code>speculative = { type = "mtp" }</code>) is measured together with the target.</li>
+<li><strong>When it does not run.</strong> With a speculative sidecar model (<code>speculative.model</code>, always the case for <code>dflash</code> and <code>dflash2</code>) or <code>split_mode = "tensor"</code> the fit is skipped with an info message; in a build without the <code>common</code> feature with a warning. The model is then loaded as configured. A fit that fails is logged as a warning and the model loads as configured. Bundled MTP (<code>speculative = { type = "mtp" }</code>) is measured together with the target.</li>
 <li><strong>llama.cpp's own log.</strong> The decision block and the reason for "nothing changed" are written by llama.cpp to stderr, also with <code>log = "off"</code>; the provider's own log line says what was applied.</li>
 <li><strong>One generation at a time.</strong> The cache is sized for one context, so a model whose MoE cache fit changed something runs one generation at a time, like a fitted model. A MoE cache fit that was skipped (see above), failed or changed nothing does not by itself make generations wait; a configured <code>fit</code> still does.</li>
 <li><strong>Reloads.</strong> <code>moe_cache_fit</code> and, with it on, every option it measures or keeps (the context options, the MoE cache options, <code>fit_margin_mib</code>, <code>n_threads</code>, <code>n_threads_batch</code>) are part of the loaded model's identity.</li>
@@ -3574,7 +3602,7 @@
 <li><code>tensor_split</code> shares are relative and parallel to <code>devices</code>; they may be shorter than <code>devices</code> (remaining devices get no share) but not longer. Shares must be finite, non-negative and not all zero. It cannot be combined with <code>split_mode = "none"</code>.</li>
 <li><code>main_gpu</code> is an index into <code>devices</code>, and is range-checked against it.</li>
 <li>Changing any placement option reloads the model instead of reusing the cached one.</li>
-<li>An MTP <code>speculative</code> sidecar model is never split: it loads on a single device from the same <code>devices</code> list, chosen by <code>speculative.main_gpu</code> (default: the target's <code>main_gpu</code>). Bundled MTP tensors follow the target model's placement.</li>
+<li>A <code>speculative</code> sidecar model (an MTP sidecar, or the draft of <code>dflash</code> and <code>dflash2</code>) is never split: it loads on a single device from the same <code>devices</code> list, chosen by <code>speculative.main_gpu</code> (default: the target's <code>main_gpu</code>). Bundled MTP tensors follow the target model's placement.</li>
 <li>The startup memory advisory estimates against a single GPU, so it can over-warn for split setups.</li>
 </ul>
 <h4 id="lora-adapters">LoRA adapters</h4>
@@ -3592,8 +3620,8 @@
 <li>Adapters must be GGUF. Convert PEFT/safetensors adapters with llama.cpp's <code>convert_lora_to_gguf.py</code>.</li>
 <li>Entries are validated before the base model is loaded or downloaded. An adapter that does not match the base model (different architecture or tensor shapes, or a file that is not a LoRA adapter) fails configuration with an error naming <code>lora[0].path</code>.</li>
 <li>Changing the adapter <strong>path</strong> reloads the model. Changing only the <code>scale</code> reuses the loaded model, so delegates that share a model can use different scales.</li>
-<li>The adapter applies to chat, streaming, completion, tool-call and multimodal generation, and to the target model of speculative (MTP) decoding.</li>
-<li>The MTP draft model and the multimodal projector do not receive the adapter, so draft acceptance can drop with an adapter; output stays correct because the target verifies every draft token.</li>
+<li>The adapter applies to chat, streaming, completion, tool-call and multimodal generation, and to the target model of speculative decoding.</li>
+<li>The speculative draft model (bundled MTP layers, an MTP sidecar or a DFlash draft) and the multimodal projector do not receive the adapter, so draft acceptance can drop with an adapter; output stays correct because the target verifies every draft token.</li>
 <li>Activated LoRA (aLoRA) files are applied as plain LoRA, without invocation-token handling.</li>
 <li>Adapter memory is not counted in the startup memory advisory.</li>
 </ul>
@@ -3630,7 +3658,7 @@
 <li><strong><code>llguidance</code></strong> computes token masks from a token trie (about 0.3 ms per token with a 150k vocabulary, against 13 ms to 0.5 s for GBNF inside a long string value). It is schema-aware in every format: parameter names, value types, enums and required parameters follow the tool's JSON schema, and undeclared parameters are allowed only when the schema permits additional properties. Values nested inside Gemma 4 objects and arrays are checked for structure only.</li>
 <li><strong><code>gbnf</code></strong> is the previous engine. It checks call structure, and parameter schemas only for the Qwen XML-function format.</li>
 </ul>
-<p>Both engines are applied by rejection sampling: the sampled token is checked against the grammar, and the whole vocabulary is masked only when that token is rejected. This holds for streaming, non-streaming, structured output, speculative (MTP) decoding and tokens forced by <code>thinking_budget</code>.</p>
+<p>Both engines are applied by rejection sampling: the sampled token is checked against the grammar, and the whole vocabulary is masked only when that token is rejected. This holds for streaming, non-streaming, structured output, speculative decoding and tokens forced by <code>thinking_budget</code>.</p>
 <pre class="mermaid"><code>flowchart TD
   A[request with tools] --&gt; B{grammar_backend}
   B -- gbnf --&gt; G[GBNF grammar]
@@ -4103,11 +4131,18 @@
 <td>The GGUF file to take from a repository; unset selects the safetensors snapshot</td>
 </tr>
 <tr>
-<td><code>hf_revision</code></td>
+<td><code>revision</code></td>
 <td>string</td>
 <td><code>main</code></td>
 <td>branch, tag or commit</td>
-<td>Resolved once per engine load; set a commit for a fixed snapshot</td>
+<td>Recipe-compatible Hugging Face revision, resolved once per engine load. Pin a commit for reproducible loads</td>
+</tr>
+<tr>
+<td><code>hf_revision</code></td>
+<td>string</td>
+<td>unset</td>
+<td>branch, tag or commit</td>
+<td>Draft spelling of <code>revision</code>; do not set both</td>
 </tr>
 <tr>
 <td><code>hf_cache_dir</code></td>
@@ -4221,7 +4256,7 @@
 <p>A prompt that reaches the context limit is refused by native and reported as <code>context_window_exceeded</code>, so the agent's compaction can act.</p>
 <p><strong>Tool calls.</strong> Native detects the tool parser from the chat template. For Hermes-format models (Qwen3 and others that use <code>&lt;tool_call&gt;…&lt;/tool_call&gt;</code>) set <code>tool_parser = "kolibri1"</code>: with the detected <code>hermes</code>/<code>qwen3</code> parser, native constrains <code>tool_choice: auto</code> with a grammar that does not let the model stop after a call, so the model repeats it until the output cap and every tool reply ends as <code>length</code>. <code>kolibri1</code> is native's alias of the same Hermes parser without that constraint. Parser names are checked by native at the first chat request, not at load: a wrong name loads and then fails every chat with native's message.</p>
 <p>Native reports <code>tool_calls</code> whenever it streamed a call, also when the output cap cut the reply. The provider therefore ends a reply as <code>length</code> when any call's arguments are not a complete JSON object; calls with complete arguments are still completed, the cut one is not.</p>
-<p><strong>Cancellation.</strong> Dropping a reply stops the generation at the next native event; the drop never waits. Native sends no event while it processes the prompt, so a cancel during a long prefill takes effect at the first token, and the engine keeps computing the aborted prefill for a while afterwards. <code>VT_SERVER_SSE_PING_S=1</code> makes native send keep-alive events every second during prefill, so a program that drops the stream stops native within about a second. Through the QueryMT agent this does not help during prefill yet: the host waits for the first reply event before the agent can cancel.</p>
+<p><strong>Cancellation.</strong> For long prompts, start the host with <code>VT_SERVER_SSE_PING_S=1</code>. The first native keep-alive before output opens the stream with response metadata so the agent can cancel before the first token. Without keep-alives the host can wait until the first token. This does not interrupt model loading or waiting for a free slot. Dropping the stream never joins the worker: it requests a stop at the next native callback. Native computation can continue after that callback returns and delay the next request.</p>
 <p><strong>Environment variables</strong> (read by native; set them in the host's environment, the provider never does):</p>
 <table>
 <thead>
@@ -4264,7 +4299,7 @@
 <a id="__codelineno-48-4" name="__codelineno-48-4"></a>
 <a id="__codelineno-48-5" name="__codelineno-48-5"></a><span class="k">[providers.config]</span>
 <a id="__codelineno-48-6" name="__codelineno-48-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Qwen/Qwen3-0.6B"</span>
-<a id="__codelineno-48-7" name="__codelineno-48-7"></a><span class="n">hf_revision</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"c1899de289a04d12100db370d81485cdf75e47ca"</span>
+<a id="__codelineno-48-7" name="__codelineno-48-7"></a><span class="n">revision</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"c1899de289a04d12100db370d81485cdf75e47ca"</span>
 <a id="__codelineno-48-8" name="__codelineno-48-8"></a><span class="n">device</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cpu"</span>
 <a id="__codelineno-48-9" name="__codelineno-48-9"></a><span class="n">max_model_len</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
 <a id="__codelineno-48-10" name="__codelineno-48-10"></a><span class="n">max_num_seqs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
@@ -4595,7 +4630,7 @@
       <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.tracking","toc.integrate","navigation.top","search.suggest","search.highlight","content.tabs.link","content.code.annotation","content.code.copy"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"stable","provider":"mike"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.40ef154a.min.js"></script>
+      <script src="../../assets/javascripts/bundle.3509a7a6.min.js"></script>
       
       
     
