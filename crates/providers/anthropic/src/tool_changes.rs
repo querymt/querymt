@@ -50,9 +50,8 @@ impl Anthropic {
         Ok(())
     }
 
-    /// Wire-to-original names for the request's tools: the effective tool
-    /// list plus every tool a tool change adds, so a response that calls a
-    /// tool defined inside the conversation maps back to its original name.
+    /// Wire-to-original names for the next response. OAuth aliases must be
+    /// unique among the tools in effect, not across the whole conversation.
     pub(crate) fn request_tool_names(
         &self,
         tools: Option<&[Tool]>,
@@ -65,6 +64,18 @@ impl Anthropic {
             .flatten()
             .filter_map(ChatInputPart::as_tool_change);
         for change in changes {
+            if self.is_oauth() {
+                for name in &change.removed {
+                    let wire = self.prefix_tool_name(name);
+                    if let Some(active) = names.remove(&wire)
+                        && active != *name
+                    {
+                        return Err(LLMError::InvalidRequest(format!(
+                            "Cannot remove tool {name:?}: {wire:?} belongs to {active:?}",
+                        )));
+                    }
+                }
+            }
             for tool in &change.added {
                 let original = &tool.function.name;
                 let wire = self.prefix_tool_name(original);
@@ -74,6 +85,15 @@ impl Anthropic {
                     return Err(LLMError::InvalidRequest(format!(
                         "Tool names {previous:?} and {original:?} both encode as {wire:?}",
                     )));
+                }
+            }
+            // An exact add and remove in the same delta still removes that tool.
+            if self.is_oauth() {
+                for name in &change.removed {
+                    let wire = self.prefix_tool_name(name);
+                    if names.get(&wire) == Some(name) {
+                        names.remove(&wire);
+                    }
                 }
             }
         }
@@ -125,12 +145,25 @@ impl Anthropic {
                     }),
                 });
             }
-            for name in &change.removed {
+            for (original, wire) in change.removed.iter().zip(removed) {
+                // A case-only OAuth replacement is a redefinition on the wire.
+                // Removing the shared name after the addition would delete it.
+                if self.is_oauth()
+                    && change
+                        .added
+                        .iter()
+                        .zip(&replaced)
+                        .any(|(added, added_wire)| {
+                            added.function.name != *original && *added_wire == wire
+                        })
+                {
+                    continue;
+                }
                 content.push(MessageContent::ToolChange {
                     content_type: "tool_removal",
                     tool: json!({
                         "type": "tool_reference",
-                        "name": self.prefix_tool_name(name),
+                        "name": wire,
                     }),
                 });
             }
