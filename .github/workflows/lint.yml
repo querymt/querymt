@@ -46,7 +46,8 @@ jobs:
       - name: Install cargo-hakari
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-hakari
+          # New releases can change workspace-hack output; bump all workflow pins and regenerate it together.
+          tool: cargo-hakari@0.9.39
         timeout-minutes: 5
 
       - name: Verify workspace-hack

@@ -64,7 +64,7 @@ jobs:
       - name: Install cargo-hakari
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-hakari
+          tool: cargo-hakari@0.9.39
         timeout-minutes: 5
 
       - name: Regenerate workspace-hack
