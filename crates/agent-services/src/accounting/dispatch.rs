@@ -197,6 +197,11 @@ impl AttemptOperation {
         &self.identity.session_id
     }
 
+    /// The provider every attempt of this operation is recorded against.
+    pub fn provider(&self) -> &str {
+        &self.identity.provider
+    }
+
     /// The model every attempt of this operation is recorded against.
     pub fn model(&self) -> &str {
         &self.identity.model

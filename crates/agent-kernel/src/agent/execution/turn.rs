@@ -541,10 +541,20 @@ pub(crate) struct TurnBudgets {
     /// Times a request the provider refused as too long was answered by
     /// compacting and sending it again.
     overflow_recoveries: u8,
+    pub(super) image_recovery: ImageRecovery,
     /// Step at which the last periodic progress review was queued.
     last_objective_checkpoint_step: usize,
     /// Whether the latest request offered the task-completion tool.
     task_completion_tool_available: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) enum ImageRecovery {
+    #[default]
+    Unused,
+    Queued,
+    Sending,
+    Spent,
 }
 
 impl TurnBudgets {

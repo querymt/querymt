@@ -118,6 +118,17 @@ impl CachePrefixState {
         self.pending.as_ref().map(|(_, attribution)| *attribution)
     }
 
+    pub(crate) fn replace_pending_history(&mut self, messages: &[ChatMessage]) {
+        if let Some((mut pending, _)) = self.pending.take() {
+            pending.history = messages
+                .iter()
+                .take(pending.history.len())
+                .map(message_hash)
+                .collect();
+            self.begin(pending, Instant::now());
+        }
+    }
+
     /// The prepared request completed at `ended_at`.
     pub(crate) fn commit(&mut self, ended_at: Instant) {
         if let Some((fingerprint, _)) = self.pending.take() {

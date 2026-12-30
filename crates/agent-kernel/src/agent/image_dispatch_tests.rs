@@ -36,15 +36,42 @@ struct Dispatch {
     summary: bool,
     dimensions: Vec<(u32, u32)>,
     rejected: bool,
+    omission: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Mode {
+    #[default]
+    Limit,
+    RefuseOnce,
+    RefuseTwice,
+    Auth,
+    AfterOutput,
 }
 
 #[derive(Clone, Default)]
-struct ImageLimitModel(Arc<Mutex<Vec<Dispatch>>>);
+struct ImageLimitModel(Arc<Mutex<Vec<Dispatch>>>, Mode);
 
 #[async_trait]
 impl querymt::chat::ChatProvider for ImageLimitModel {
+    fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+        querymt::chat::ChatCapabilities::NONE.with_streaming(matches!(self.1, Mode::AfterOutput))
+    }
+
+    async fn chat_stream(
+        &self,
+        call: &ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatStream, LLMError> {
+        let error = self.chat(call).await.err().expect("scripted image refusal");
+        Ok(Box::pin(futures_util::stream::iter([
+            Ok(querymt::chat::StreamChunk::Text("partial summary".into())),
+            Err(error),
+        ])))
+    }
+
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
         let mut summary = false;
+        let mut omission = false;
         let mut dimensions = Vec::new();
         for part in call
             .messages
@@ -56,21 +83,40 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
                 ChatInputPart::Attachment(media) => read_dimensions(&media, &mut dimensions),
                 ChatInputPart::ToolResult(result) => {
                     for part in result.parts {
-                        if let ToolResultPart::Attachment(media) = part {
-                            read_dimensions(&media, &mut dimensions);
+                        match part {
+                            ToolResultPart::Attachment(media) => {
+                                read_dimensions(&media, &mut dimensions)
+                            }
+                            ToolResultPart::Text { text } => {
+                                omission |=
+                                    text.starts_with("[Image omitted from this model request:")
+                            }
                         }
                     }
                 }
                 ChatInputPart::ToolChange(_) => {}
             }
         }
-        let rejected = dimensions.len() > 20 && dimensions.iter().any(|&(w, h)| w.max(h) > 3000);
-        self.0.lock().unwrap().push(Dispatch {
+        let mut seen = self.0.lock().unwrap();
+        let rejected = match self.1 {
+            Mode::Limit => {
+                dimensions.len() > 20 && dimensions.iter().any(|&(w, h)| w.max(h) > 3000)
+            }
+            Mode::RefuseOnce | Mode::AfterOutput => seen.is_empty(),
+            Mode::RefuseTwice => seen.len() < 2,
+            Mode::Auth => false,
+        };
+        seen.push(Dispatch {
             summary,
             dimensions,
             rejected,
+            omission,
         });
-        if rejected {
+        if matches!(self.1, Mode::Auth) {
+            Err(LLMError::AuthError(
+                "synthetic authentication failure".into(),
+            ))
+        } else if rejected {
             Err(LLMError::ProviderResponseError(Box::new(
                 ProviderFailure::new(ProviderErrorKind::InvalidRequest, REFUSAL)
                     .with_error_type(Some("invalid_request_error".into())),
@@ -138,7 +184,7 @@ async fn seed_history(
     count: usize,
     wide: bool,
     route: Route,
-) {
+) -> (String, Vec<ToolResultPart>) {
     let store = fixture.storage.session_store();
     fixture
         .add_user_message_at(session, "Inspect the pictures", 1)
@@ -162,12 +208,13 @@ async fn seed_history(
     result.created_at = 3;
     result.parts.push(MessagePart::ToolResult {
         call_id: "capture-1".into(),
-        content: results,
+        content: results.clone(),
         is_error: false,
         tool_name: Some("capture".into()),
         tool_arguments: Some("{}".into()),
         compacted_at: None,
     });
+    let result_id = result.id.clone();
     store.add_message(session, result).await.unwrap();
     let previous_reply = if route == Route::Automatic {
         // Trigger preflight compaction from old history, not from a current
@@ -180,10 +227,10 @@ async fn seed_history(
         .add_assistant_message_at(session, &previous_reply, 4)
         .await
         .unwrap();
+    (result_id, results)
 }
 
-async fn dispatch(route: Route, count: usize, wide: bool) {
-    let model = ImageLimitModel::default();
+async fn session_with_model(route: Route, model: &ImageLimitModel) -> (UndoTestFixture, String) {
     let middleware = if route == Route::Automatic {
         vec![Arc::new(FixedContextPolicy::compacting_at(25))
             as Arc<dyn crate::middleware::Middleware>]
@@ -212,7 +259,13 @@ async fn dispatch(route: Route, count: usize, wide: bool) {
         .set_session_llm_config(&session, config.id)
         .await
         .unwrap();
-    seed_history(&fixture, &session, count, wide, route).await;
+    (fixture, session)
+}
+
+async fn dispatch(route: Route, count: usize, wide: bool) {
+    let model = ImageLimitModel::default();
+    let (fixture, session) = session_with_model(route, &model).await;
+    let (result_id, originals) = seed_history(&fixture, &session, count, wide, route).await;
 
     let prompt = match route {
         Route::Chat | Route::Automatic => "Describe the pictures",
@@ -236,6 +289,20 @@ async fn dispatch(route: Route, count: usize, wide: bool) {
     })
     .await
     .expect("run completed");
+    let stored = fixture
+        .storage
+        .session_store()
+        .get_history(&session)
+        .await
+        .unwrap();
+    let durable = stored
+        .iter()
+        .find(|message| message.id == result_id)
+        .expect("original result is still stored");
+    assert!(
+        matches!(durable.parts.as_slice(), [MessagePart::ToolResult { content, .. }] if content == &originals),
+        "stored image bytes or metadata changed"
+    );
     let seen = model.0.lock().unwrap();
     let attempted_summary = route != Route::Chat;
     let image_request = seen
@@ -307,4 +374,53 @@ async fn many_images_manual_compaction() {
 #[tokio::test]
 async fn many_images_automatic_compaction() {
     dispatch(Route::Automatic, 23, true).await;
+}
+
+async fn recovery_dispatch(route: Route, mode: Mode) {
+    let model = ImageLimitModel(Arc::default(), mode);
+    let (fixture, session) = session_with_model(route, &model).await;
+    let _original = seed_history(&fixture, &session, 1, true, route).await;
+    let prompt = if route == Route::Manual {
+        "/compact"
+    } else {
+        "Describe the picture"
+    };
+    let result = fixture.prompt(&session, prompt).await;
+    let seen = model.0.lock().unwrap();
+    let count = if matches!(mode, Mode::Auth | Mode::AfterOutput) {
+        1
+    } else {
+        2
+    };
+    assert_eq!(seen.len(), count, "physical model calls");
+    assert_eq!(seen[0].dimensions.len(), 1);
+    assert!(!seen[0].omission);
+    if count == 2 {
+        assert!(seen[1].dimensions.is_empty());
+        assert!(seen[1].omission);
+    }
+    assert_eq!(result.is_ok(), matches!(mode, Mode::RefuseOnce));
+}
+
+#[tokio::test]
+async fn image_refusal_allows_one_different_chat_request() {
+    recovery_dispatch(Route::Chat, Mode::RefuseOnce).await;
+    recovery_dispatch(Route::Chat, Mode::RefuseTwice).await;
+}
+
+#[tokio::test]
+async fn image_refusal_allows_one_different_summary_request() {
+    recovery_dispatch(Route::Manual, Mode::RefuseOnce).await;
+    recovery_dispatch(Route::Manual, Mode::RefuseTwice).await;
+}
+
+#[tokio::test]
+async fn authentication_error_never_omits_images() {
+    recovery_dispatch(Route::Chat, Mode::Auth).await;
+    recovery_dispatch(Route::Manual, Mode::Auth).await;
+}
+
+#[tokio::test]
+async fn summary_stream_after_output_never_retries_refused_images() {
+    recovery_dispatch(Route::Manual, Mode::AfterOutput).await;
 }

@@ -40,6 +40,7 @@ pub mod event_fanout;
 pub mod event_sink;
 pub mod export;
 pub mod model_heuristics;
+pub mod model_images;
 pub mod model_info;
 pub mod process;
 pub mod session;

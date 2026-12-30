@@ -9,7 +9,7 @@ use crate::agent::session_actor::TurnAuthority;
 use crate::agent::utils::genai;
 use crate::session::context_budget::SHRINK_STEPS;
 use crate::session::pruning::{SimpleTokenEstimator, TokenEstimator};
-use crate::session::summary_fit::{ShrinkLevel, SummaryFit, shrink as shrink_history};
+use crate::session::summary_fit::{ShrinkLevel, SummaryFit, shrink_with};
 use anyhow::Result;
 use futures_util::{FutureExt, StreamExt};
 use querymt::chat::{
@@ -55,115 +55,12 @@ impl std::fmt::Display for SummaryCutOff {
 
 impl std::error::Error for SummaryCutOff {}
 
-/// Default compaction prompt used to generate conversation summaries
-///
-/// Written as a handoff brief for the work still to be done, not a narrative of
-/// what happened: the most accuracy-preserving compactions select the facts the
-/// next stretch of work needs. The user's own request is appended verbatim by
-/// [`original_task_section`], so the model is not relied on to copy it.
-pub const COMPACTION_PROMPT: &str = r#"Stop work. Write only a concise handoff brief for continuing our conversation; do not call tools.
-This brief will replace the conversation history. Write it for the work that remains, not as a narrative of what happened. Record:
-1. Objective - one line describing the required result, including user constraints and preferences that must persist.
-2. Established facts - exact paths, relevant symbols or commands, observed values, and important errors/output. Separate verified observations from unverified ideas.
-3. Applied changes - each changed or created file, what changed, and whether it was verified.
-4. Verification - exact checks run, their outcomes, failures, obstacles, and workarounds.
-5. Dead ends - failed approaches that should not be repeated.
-6. Remaining plan - outstanding subgoals in execution order, the immediate next command or edit, and the condition for completion.
-
-If needed output was cleared or truncated, name the `session_history` call_id or a narrow command to retrieve it. Do not invent observations."#;
-
-/// The compaction prompt, extended with the user's focus instructions when given.
-pub(crate) fn compaction_prompt(instructions: Option<&str>) -> String {
-    match instructions.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(focus) => format!(
-            "{COMPACTION_PROMPT}\n\nThe user asked for this summary to follow these additional instructions. Honor them while still covering the sections above:\n<user_focus>\n{focus}\n</user_focus>"
-        ),
-        None => COMPACTION_PROMPT.to_string(),
-    }
-}
-
-/// The active task's identifier, deliverable and acceptance criteria, verbatim,
-/// for appending to a compaction summary.
-///
-/// With the run objective off by default, compaction is the one place that can
-/// lose these. Returns `None` when there is no active task, or it has neither a
-/// deliverable nor acceptance criteria.
-pub(crate) fn active_task_section(task: Option<&crate::session::domain::Task>) -> Option<String> {
-    let task = task.filter(|task| task.status == crate::session::domain::TaskStatus::Active)?;
-    let deliverable = task
-        .expected_deliverable
-        .as_deref()
-        .filter(|s| !s.is_empty());
-    let criteria = task
-        .acceptance_criteria
-        .as_deref()
-        .filter(|s| !s.is_empty());
-    if deliverable.is_none() && criteria.is_none() {
-        return None;
-    }
-    let mut lines = vec![format!("Task: {}", task.public_id)];
-    if let Some(deliverable) = deliverable {
-        lines.push(format!("Deliverable: {deliverable}"));
-    }
-    if let Some(criteria) = criteria {
-        lines.push(format!("Acceptance criteria: {criteria}"));
-    }
-    Some(format!(
-        "<active_task note=\"verbatim, still in force after this summary\">\n{}\n</active_task>",
-        lines.join("\n")
-    ))
-}
-
-/// Upper bound on the verbatim user prompts carried across a compaction.
-const ORIGINAL_TASK_MAX_BYTES: usize = 16 * 1024;
-/// Most recent user prompts carried across a compaction.
-const ORIGINAL_TASK_MAX_PROMPTS: usize = 3;
-
-/// The user's recent prompts, verbatim, for appending to a compaction summary.
-///
-/// Compaction drops everything before it, so without this the user's actual
-/// request survives only if the model happens to restate it. Returns `None`
-/// when `messages` hold no user prompt with text (for example when compacting
-/// an earlier summary only, which already carries the task).
-pub(crate) fn original_task_section(messages: &[AgentMessage]) -> Option<String> {
-    let mut prompts: Vec<String> = Vec::new();
-    let mut remaining = ORIGINAL_TASK_MAX_BYTES;
-    for message in messages.iter().rev() {
-        if message.role != ChatRole::User {
-            continue;
-        }
-        for part in message.parts.iter().rev() {
-            let MessagePart::Prompt { blocks } = part else {
-                continue;
-            };
-            let text = crate::agent::utils::render_prompt_for_display(blocks);
-            if text.is_empty() {
-                continue;
-            }
-            if remaining == 0 || prompts.len() >= ORIGINAL_TASK_MAX_PROMPTS {
-                break;
-            }
-            let text = crate::agent::utils::truncate_to_bytes(&text, remaining);
-            remaining = remaining.saturating_sub(text.len());
-            prompts.push(text);
-        }
-        if remaining == 0 || prompts.len() >= ORIGINAL_TASK_MAX_PROMPTS {
-            break;
-        }
-    }
-    if prompts.is_empty() {
-        return None;
-    }
-    prompts.reverse();
-    let body = prompts
-        .iter()
-        .map(|p| format!("<user_prompt>\n{p}\n</user_prompt>"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some(format!(
-        "<original_task note=\"verbatim user prompts before this summary, oldest first\">\n{body}\n</original_task>"
-    ))
-}
+pub const COMPACTION_PROMPT: &str =
+    querymt_agent_services::session::summary_text::COMPACTION_PROMPT;
+use querymt_agent_services::session::summary_text::original_task_section;
+pub(crate) use querymt_agent_services::session::summary_text::{
+    active_task_section, compaction_prompt,
+};
 
 /// Result of a compaction operation
 #[derive(Debug, Clone)]
@@ -199,6 +96,19 @@ pub struct CompactionDispatch<'a> {
     /// messages. Each retry is a separate attempt, settled before the summary
     /// is validated so a rejected summary keeps its cost.
     pub ledger: &'a DispatchLedger,
+}
+
+async fn prepare_summary_images(
+    messages: Vec<querymt::chat::ChatMessage>,
+    dispatch: &CompactionDispatch<'_>,
+) -> Vec<querymt::chat::ChatMessage> {
+    querymt_agent_services::model_images::prepare(
+        messages,
+        dispatch.ledger.operation.provider(),
+        dispatch.ledger.operation.model(),
+        dispatch.provider.output_provenance().as_ref(),
+    )
+    .await
 }
 
 /// Service for generating AI-powered conversation summaries
@@ -307,6 +217,7 @@ impl SessionCompaction {
                     max_prompt_bytes,
                     instructions,
                 )?;
+                let chat_messages = prepare_summary_images(chat_messages, dispatch).await;
                 let summary = self
                     .call_with_retry(
                         &chat_messages,
@@ -394,8 +305,20 @@ impl SessionCompaction {
         let mut last_error: Option<anyhow::Error> = None;
         let mut shrink_steps = SHRINK_STEPS.iter();
         loop {
-            let shrunk = shrink_history(messages, target, fit.margin, overhead, max_prompt_bytes)
-                .map_err(|error| LLMError::GenericError(error.to_string()))?;
+            let shrunk = shrink_with(messages, target, fit.margin, overhead, |history| {
+                let request = self.build_compaction_messages_with_instructions(
+                    history,
+                    max_prompt_bytes,
+                    instructions,
+                );
+                async move {
+                    let prepared = prepare_summary_images(request?, dispatch).await;
+                    Ok::<_, anyhow::Error>(crate::session::pruning::estimate_chat_tokens(
+                        &prepared[..prepared.len() - 1],
+                    ))
+                }
+            })
+            .await?;
             let cap = fit
                 .reply_cap(shrunk.tokens)
                 .map(|cap| cap_limit.map_or(cap, |limit| cap.min(limit)));
@@ -404,6 +327,7 @@ impl SessionCompaction {
                 max_prompt_bytes,
                 instructions,
             )?;
+            let chat_messages = prepare_summary_images(chat_messages, dispatch).await;
             let options = cap.map_or(GenerationOptions::NONE, |cap| {
                 GenerationOptions::NONE.with_max_tokens(cap)
             });
@@ -614,7 +538,7 @@ impl SessionCompaction {
                 &attempts,
                 cancel,
                 |error| error.is_retryable() && !is_request_timeout(error),
-                |reply| matches!(reply, Reply::Rejected { .. }),
+                |reply| !matches!(reply, Reply::Summary { .. }),
                 || {
                     Self::send_once(
                         &call, dispatch, streaming, &timing, &chat_span, &fatal, authority,
@@ -622,11 +546,45 @@ impl SessionCompaction {
                 },
             )
             .await;
-            if let Some(error) = fatal.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            if let Some(error) = fatal.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 return Err(error);
             }
 
             match sent {
+                Ok(Reply::ImageRefused(error)) => {
+                    let Some(messages) =
+                        querymt_agent_services::model_images::without_images(messages)
+                    else {
+                        return Err(RequestFailed(error).into());
+                    };
+                    if cancel.is_cancelled() {
+                        return Err(LLMError::Cancelled.into());
+                    }
+                    let alternate = ChatCall::new(&messages).options(options);
+                    attempts.start();
+                    let recovered = Self::send_once(
+                        &alternate, dispatch, streaming, &timing, &chat_span, &fatal, authority,
+                    )
+                    .await;
+                    if let Some(error) = fatal.into_inner().unwrap_or_else(|e| e.into_inner()) {
+                        return Err(error);
+                    }
+                    return match recovered {
+                        Ok(Reply::Summary { text, output }) => {
+                            attempts.succeeded();
+                            genai::output(&output);
+                            Ok(format!(
+                                "{text}\n\n[Images were omitted from the summary request after the model refused them. The original conversation still contains them.]"
+                            ))
+                        }
+                        Ok(Reply::ImageRefused(error) | Reply::Rejected { error, .. })
+                        | Err(error) => {
+                            attempts.failed(&error);
+                            genai::llm_error(&error);
+                            Err(error.into())
+                        }
+                    };
+                }
                 Ok(Reply::Summary { text, output }) => {
                     genai::output(&output);
                     return Ok(text);
@@ -795,6 +753,10 @@ impl SessionCompaction {
                         }),
                         error: failure.error,
                     })
+                } else if !failure.response_started
+                    && querymt_agent_services::model_images::is_image_refusal(&failure.error)
+                {
+                    Ok(Reply::ImageRefused(failure.error))
                 } else {
                     Err(failure.error)
                 }
@@ -1007,6 +969,7 @@ impl SessionCompaction {
 
 /// What one physical request returned, after it was settled.
 enum Reply {
+    ImageRefused(LLMError),
     /// A usable summary, with the output it came from.
     Summary {
         text: String,

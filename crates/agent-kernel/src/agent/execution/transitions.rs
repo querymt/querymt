@@ -10,7 +10,7 @@ use super::tool_calls::{Disposition, PreparedCall};
 use super::wave_plan::{CallInfo, plan_waves, serialized_call_count};
 use crate::agent::agent_config::KernelContext;
 use crate::agent::execution::TurnError;
-use crate::agent::execution::turn::{Turn, TurnEnv};
+use crate::agent::execution::turn::{ImageRecovery, Turn, TurnEnv};
 use crate::agent::execution::{CycleOutcome, Stage, Step};
 use crate::agent::session_actor::ensure_pre_turn_snapshot_ready;
 use crate::agent::utils::{genai, u32_from_usize};
@@ -265,8 +265,14 @@ pub(super) async fn transition_before_llm_call(
     };
     let leading_hash = querymt_agent_core::hash::RapidHash::new(&leading_json);
 
-    // The context hook sees durable history only (stored notices included).
-    let mut messages = projected.messages;
+    // Prepare request copies before context estimation, prefix attribution and cache hints.
+    let mut messages = querymt_agent_services::model_images::prepare(
+        projected.messages,
+        env.provider_name(),
+        env.model_name(),
+        env.model.provenance.as_ref(),
+    )
+    .await;
     let context_window =
         config.context_window(&env.model.profile, env.provider_name(), env.model_name());
     let hook_span = info_span!(
@@ -578,22 +584,7 @@ fn validate_tool_context_budget(tool_tokens: usize, context_window: u32) -> anyh
     Ok(())
 }
 
-/// The request tail: at most one user message holding the run objective (when
-/// enabled) followed by hook `additional_context`. Never stored, rebuilt for
-/// every request, and the only place text that is not in history may go.
-fn request_tail(objective: Option<&str>, additional_context: &[String]) -> Option<ChatMessage> {
-    let mut parts = objective
-        .into_iter()
-        .map(str::to_owned)
-        .chain(additional_context.iter().cloned())
-        .filter(|text| !text.trim().is_empty());
-    let first = parts.next()?;
-    let mut tail = ChatMessage::user().text(first).build();
-    for part in parts {
-        tail.push_input_part(querymt::chat::ChatInputPart::text(part));
-    }
-    Some(tail)
-}
+use querymt_agent_services::session::summary_text::request_tail;
 
 pub(super) fn contextualize_llm_error(
     error: LLMError,
@@ -711,11 +702,50 @@ fn fail_stream(
     request_output_seen: bool,
     env: &TurnEnv,
     turn: &mut Turn,
+    request: &PreparedModelRequest,
 ) -> Result<Step, TurnError> {
     if request_output_seen {
         return Err(contextualize_llm_error(error, "streaming", env));
     }
-    fail_llm_call(config, error, true, env, turn)
+    fail_before_output(config, error, true, env, turn, request)
+}
+
+fn fail_before_output(
+    config: &KernelContext,
+    error: LLMError,
+    streaming: bool,
+    env: &TurnEnv,
+    turn: &mut Turn,
+    request: &PreparedModelRequest,
+) -> Result<Step, TurnError> {
+    use querymt_agent_services::model_images::{is_image_refusal, without_images};
+    if turn.budgets.image_recovery == ImageRecovery::Sending {
+        return map_failed_llm_call(error, streaming, env);
+    }
+    if is_image_refusal(&error)
+        && turn.budgets.image_recovery == ImageRecovery::Unused
+        && !env.cancellation_token.is_cancelled()
+        && let Some(messages) = without_images(&request.messages)
+    {
+        turn.budgets.image_recovery = ImageRecovery::Queued;
+        env.runtime
+            .cache_prefix
+            .lock()
+            .replace_pending_history(&messages);
+        let estimate = crate::session::pruning::estimate_chat_tokens;
+        let estimated_tokens = request
+            .estimated_tokens
+            .saturating_sub(estimate(&request.messages))
+            .saturating_add(estimate(&messages));
+        return Ok(Step::Continue(Stage::CallModel(Box::new(
+            PreparedModelRequest {
+                messages: messages.into(),
+                estimated_tokens,
+                ..request.clone()
+            },
+        ))));
+    }
+    fail_llm_call(config, error, streaming, env, turn)
 }
 
 fn map_failed_llm_call(error: LLMError, streaming: bool, env: &TurnEnv) -> Result<Step, TurnError> {
@@ -1161,6 +1191,14 @@ pub(super) async fn transition_call_llm(
     env: &TurnEnv,
     turn: &mut Turn,
 ) -> Result<Step, TurnError> {
+    let recovery = turn.budgets.image_recovery == ImageRecovery::Queued;
+    if recovery || turn.budgets.image_recovery == ImageRecovery::Sending {
+        turn.budgets.image_recovery = if recovery {
+            ImageRecovery::Sending
+        } else {
+            ImageRecovery::Spent
+        };
+    }
     // A single expected generation; early cancellation/drop retains an abnormal finish
     // without marking the span as an error. Successful canonical output replaces it.
     genai::finish_reason("error");
@@ -1251,6 +1289,7 @@ pub(super) async fn transition_call_llm(
             session_id,
             &request_attempts,
             &env.cancellation_token,
+            !recovery,
             || {
                 let messages_with_cache = &messages_with_cache;
                 let cancel = cancel.clone();
@@ -1286,7 +1325,7 @@ pub(super) async fn transition_call_llm(
                 if let Some(stop) = budget_stop(&operation) {
                     return Ok(stop);
                 }
-                return fail_llm_call(config, e, false, env, turn);
+                return fail_before_output(config, e, false, env, turn, request);
             }
         }
     } else {
@@ -1384,7 +1423,11 @@ pub(super) async fn transition_call_llm(
             // roll back attempt-scoped deltas, eliminate possible duplicate output.
             let mut retry_budget = super::llm_retry::StreamRetryBudget::new(
                 max_stream_retries,
-                config.execution_policy.rate_limit.max_attempts(),
+                if recovery {
+                    1
+                } else {
+                    config.execution_policy.rate_limit.max_attempts()
+                },
             )
             .with_attempts(request_attempts.clone());
             let mut timing = genai::StreamTiming::default();
@@ -1489,7 +1532,14 @@ pub(super) async fn transition_call_llm(
                             return Ok(Step::Break(CycleOutcome::Cancelled));
                         }
                         super::llm_retry::StreamFailureAction::Terminal(error) => {
-                            return fail_stream(config, error, request_output_seen, env, turn);
+                            return fail_stream(
+                                config,
+                                error,
+                                request_output_seen,
+                                env,
+                                turn,
+                                request,
+                            );
                         }
                     },
                 };
@@ -1551,7 +1601,14 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return fail_stream(config, error, request_output_seen, env, turn);
+                                return fail_stream(
+                                    config,
+                                    error,
+                                    request_output_seen,
+                                    env,
+                                    turn,
+                                    request,
+                                );
                             }
                         },
                     };
@@ -1603,7 +1660,14 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return fail_stream(config, error, request_output_seen, env, turn);
+                                return fail_stream(
+                                    config,
+                                    error,
+                                    request_output_seen,
+                                    env,
+                                    turn,
+                                    request,
+                                );
                             }
                         }
                     }
@@ -1875,7 +1939,14 @@ pub(super) async fn transition_call_llm(
                                 return Ok(Step::Break(CycleOutcome::Cancelled));
                             }
                             super::llm_retry::StreamFailureAction::Terminal(error) => {
-                                return fail_stream(config, error, request_output_seen, env, turn);
+                                return fail_stream(
+                                    config,
+                                    error,
+                                    request_output_seen,
+                                    env,
+                                    turn,
+                                    request,
+                                );
                             }
                         }
                     }
@@ -1928,6 +1999,7 @@ pub(super) async fn transition_call_llm(
                 session_id,
                 &request_attempts,
                 &env.cancellation_token,
+                !recovery,
                 || {
                     let provider = &provider;
                     let messages_with_cache = &messages_with_cache;
@@ -1960,7 +2032,7 @@ pub(super) async fn transition_call_llm(
                     if let Some(stop) = budget_stop(&operation) {
                         return Ok(stop);
                     }
-                    return fail_llm_call(config, e, false, env, turn);
+                    return fail_before_output(config, e, false, env, turn, request);
                 }
             }
         }
@@ -5469,13 +5541,25 @@ mod tests {
                 )
             };
 
+            let Step::Continue(Stage::CallModel(request)) =
+                prepare_in(&fixture, &exec, &mut turn).await
+            else {
+                panic!("expected a prepared request");
+            };
             assert!(
-                fail_stream(&fixture.config, refused(), true, &exec, &mut turn).is_err(),
+                fail_stream(&fixture.config, refused(), true, &exec, &mut turn, &request).is_err(),
                 "after output the failure is terminal"
             );
             assert!(
                 matches!(
-                    fail_stream(&fixture.config, refused(), false, &exec, &mut turn),
+                    fail_stream(
+                        &fixture.config,
+                        refused(),
+                        false,
+                        &exec,
+                        &mut turn,
+                        &request
+                    ),
                     Ok(Step::Continue(Stage::Stopping(Stop {
                         stop_type: StopType::ContextThreshold,
                         ..
