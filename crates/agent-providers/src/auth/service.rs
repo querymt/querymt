@@ -1239,7 +1239,10 @@ async fn provider_key_settings(config: &KernelContext, provider: &str) -> Provid
         stored_name,
         #[cfg(feature = "oauth")]
         ambient,
-        configured_key: !ambient && builder.contains_non_empty_str("api_key"),
+        configured_key: !ambient
+            && builder
+                .get_str("api_key")
+                .is_some_and(|key| !key.trim().is_empty()),
         key_supported: factory
             .as_http()
             .and_then(|http| http.api_key_name())

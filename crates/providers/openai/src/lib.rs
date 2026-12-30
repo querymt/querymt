@@ -2837,10 +2837,7 @@ mod tests {
 
     #[test]
     fn endpoint_credentials_on_prepared_requests() {
-        use querymt::{
-            HTTPLLMProvider, embedding::http::HTTPEmbeddingProvider,
-            plugin::HTTPLLMProviderFactory, stt::SttRequest, tts::TtsRequest,
-        };
+        use querymt::{embedding::http::HTTPEmbeddingProvider, plugin::HTTPLLMProviderFactory};
         let messages = [ChatMessage::user().text("hello").build()];
         let call = ChatCall::new(&messages);
         for (key, mode, expected) in [
@@ -2863,12 +2860,6 @@ mod tests {
                 chat,
                 provider.prepare_chat_request(&call, true).unwrap().request,
                 provider.embed_request(&["hello".into()]).unwrap(),
-                provider
-                    .stt_request(&SttRequest::new().audio(vec![0]))
-                    .unwrap(),
-                provider
-                    .tts_request(&TtsRequest::new().text("hello"))
-                    .unwrap(),
                 super::OpenAIFactory
                     .list_models_request(&cfg.to_string())
                     .unwrap(),

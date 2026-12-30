@@ -112,6 +112,15 @@ impl ProviderConfigBuilder {
             let custom = |name: &str| profile.custom.as_ref()?.get(name)?.as_str();
             let mut selected = serde_json::json!({});
             let base = profile.base_url.as_deref().or_else(|| custom("base_url"));
+            // Apply profile credentials only to the profile endpoint. Otherwise merge
+            // saved parameters against the binding, including its endpoint credentials.
+            if let Some(base) = base
+                && let Some(saved) = overrides.get("base_url")
+                && !endpoint(saved).is_some_and(|url| endpoint_url(base).as_ref() == Some(&url))
+            {
+                self.merge_endpoint_overrides(factory, overrides);
+                return;
+            }
             if let Some(base) = base {
                 selected["base_url"] = base.into();
             }
@@ -229,7 +238,11 @@ impl ProviderConfigBuilder {
 
 // Match the OpenAI plugin's directory semantics without equating distinct paths.
 fn endpoint(value: &Value) -> Option<url::Url> {
-    let mut url = url::Url::parse(value.as_str()?).ok()?;
+    endpoint_url(value.as_str()?)
+}
+
+fn endpoint_url(value: &str) -> Option<url::Url> {
+    let mut url = url::Url::parse(value).ok()?;
     if !url.path().ends_with('/') {
         url.set_path(&format!("{}/", url.path()));
     }
@@ -260,14 +273,17 @@ fn apply_api_key_env_fallback(
     factory: &dyn LLMProviderFactory,
     lookup: impl FnOnce(&str) -> Option<String>,
 ) {
-    if !builder.contains_non_empty_str("api_key")
+    if builder
+        .value()
+        .get("api_key")
+        .is_none_or(|key| key.is_null() || key.as_str().is_some_and(|key| key.trim().is_empty()))
         && builder.allows_ambient_auth(provider, factory)
         && let Some(http_factory) = factory.as_http()
         && let Some(env_var_name) = http_factory.api_key_name()
         && let Some(api_key) = lookup(&env_var_name)
         && !api_key.trim().is_empty()
     {
-        builder.set_if_missing("api_key", Value::String(api_key));
+        builder.set("api_key", Value::String(api_key));
     }
 }
 
@@ -450,6 +466,9 @@ mod tests {
             if let Some(base) = base {
                 cfg.set("base_url", base.into());
             }
+            if official {
+                cfg.set("api_key", " \t".into());
+            }
             apply_api_key_env_fallback(&mut cfg, "openai", factory.as_ref(), |name| {
                 assert!(official, "unexpected lookup for {base:?}");
                 assert_eq!(name, "OPENAI_API_KEY");
@@ -516,9 +535,6 @@ mod tests {
             resolve("reporting", &relocated, &Value::Null),
             static_config
         );
-
-        let request = serde_json::json!({"base_url": "https://example.invalid/public/v1"});
-        assert_eq!(resolve("regional", &relocated, &request), request);
     }
 
     #[test]

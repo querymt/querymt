@@ -44,7 +44,7 @@ The examples on this page load plugins from `oci://ghcr.io/querymt/<name>:stable
 
 Set `base_url` on the provider to use an OpenAI-compatible server. If the server requires authentication, set `api_key` in that provider's configuration or save a key for that provider in Settings. Saved keys are scoped to the provider name and endpoint. Use `OPENAI_API_KEY` for the standard OpenAI API.
 
-For the OpenAI plugin and its configured aliases, omit `auth_type` to send a key only when one is configured. Set `auth_type = "api_key"` to require a key, or `auth_type = "none"` to omit authentication even when a key is configured. These settings also apply to model listing. Use `auth_type = "oauth"` for OAuth on the standard OpenAI API.
+For OpenAI-compatible endpoints other than the standard OpenAI API, omit `auth_type` to send a key only when one is configured for that provider. Set `auth_type = "api_key"` to require a key, or `auth_type = "none"` to omit authentication even when a key is configured. These settings also apply to model listing. The standard API at `api.openai.com` always requires authentication; use an API key or set `auth_type = "oauth"` for OAuth.
 
 ## Z.AI Provider Notes
 

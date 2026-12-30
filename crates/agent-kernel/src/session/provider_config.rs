@@ -30,29 +30,6 @@ pub(crate) struct ResolvedProviderConfig {
     pub use_oauth_resolver: bool,
 }
 
-fn active_provider_matches(initial_config: &LLMParams, provider_name: &str) -> bool {
-    initial_config.provider.as_deref() == Some(provider_name)
-}
-
-fn apply_initial_overrides(
-    builder: &mut ProviderConfigBuilder,
-    initial: &LLMParams,
-    binding: &ProviderBinding,
-    mode: &ProviderConfigMode<'_>,
-) {
-    if !active_provider_matches(initial, &binding.logical_name) {
-        return;
-    }
-    if matches!(mode, ProviderConfigMode::CatalogListing)
-        && let Some(model) = initial
-            .model
-            .as_deref()
-            .or_else(|| initial.custom.as_ref()?.get("model")?.as_str())
-    {
-        builder.set("model", model.into());
-    }
-}
-
 fn missing_credentials_error(provider_name: &str, env_var_name: Option<&str>) -> SessionError {
     let msg = if let Some(env_name) = env_var_name {
         format!(
@@ -113,11 +90,10 @@ async fn resolve_with_credentials(
     let mut builder = ProviderConfigBuilder::from_binding(binding);
     let factory = binding.factory.as_ref();
     let provider_name = binding.logical_name.as_str();
-    builder.merge_provider_overrides(factory, Some((provider_name, initial_config)), &Value::Null);
+    let profile = Some((provider_name, initial_config));
     let mut use_oauth_resolver = false;
     let mut output_caps = None;
     let mut explicit_key = None;
-    apply_initial_overrides(&mut builder, initial_config, binding, &mode);
 
     match mode {
         ProviderConfigMode::Runtime {
@@ -128,9 +104,7 @@ async fn resolve_with_credentials(
         } => {
             builder.set("model", model.into());
             explicit_key = api_key_override;
-            if let Some(params_value) = params {
-                builder.merge_provider_overrides(factory, None, params_value);
-            }
+            builder.merge_provider_overrides(factory, profile, params.unwrap_or(&Value::Null));
 
             // Only parse the models.dev cache when it can change the caps.
             let model_info = ModelDefaults::wants_model_info(provider_name, builder.value())
@@ -152,6 +126,15 @@ async fn resolve_with_credentials(
             defaults.apply_to(builder.value_mut(), session_id);
         }
         ProviderConfigMode::CatalogListing => {
+            builder.merge_provider_overrides(factory, profile, &Value::Null);
+            if initial_config.provider.as_deref() == Some(provider_name)
+                && let Some(model) = initial_config
+                    .model
+                    .as_deref()
+                    .or_else(|| initial_config.custom.as_ref()?.get("model")?.as_str())
+            {
+                builder.set("model", model.into());
+            }
             if factory.as_http().is_none() && !builder.contains_non_empty_str("model") {
                 return Err(SessionError::InvalidOperation(format!(
                     "No configured model was found for provider '{}'",
@@ -170,7 +153,10 @@ async fn resolve_with_credentials(
         } else if let Some(key) = explicit_key {
             record_auth_source(AuthSource::Override);
             builder.set("api_key", key.into());
-        } else if builder.contains_non_empty_str("api_key") {
+        } else if builder
+            .get_str("api_key")
+            .is_some_and(|key| !key.trim().is_empty())
+        {
             record_auth_source(AuthSource::Config);
         } else if builder.allows_ambient_auth(provider_name, factory) {
             let env = http.api_key_name();
@@ -573,14 +559,14 @@ mod tests {
 
     #[tokio::test]
     async fn request_credentials_follow_the_selected_endpoint() {
-        let binding = ProviderBinding {
+        let mut binding = ProviderBinding {
             logical_name: "local".into(),
             factory: adapted_factory(
                 Some("OPENAI_API_KEY"),
-                r#"{"properties":{"base_url":{},"api_key":{},"model":{}}}"#,
+                r#"{"properties":{"base_url":{},"api_key":{},"model":{},"auth_type":{}}}"#,
             ),
             implementation_id: None,
-            static_config: serde_json::json!({"api_key":"official-only"}),
+            static_config: Value::Null,
         };
         let initial = LLMParams::new()
             .provider("local")
@@ -589,27 +575,76 @@ mod tests {
             .api_key("profile-only");
         let (_, _, saved) = crate::session::store::extract_llm_config_values(&initial).unwrap();
         assert!(saved.as_ref().unwrap().get("api_key").is_none());
-        for (params, expected) in [
-            (saved.unwrap(), Some("profile-only")),
-            (serde_json::json!({}), Some("profile-only")),
+        let custom = "https://example.invalid/b";
+        let canonical = "https://api.openai.com/v1/";
+        for (base, key, params, override_key, expected) in [
             (
-                serde_json::json!({"base_url":"https://example.invalid/b"}),
+                canonical,
+                "binding-key",
+                saved.unwrap(),
+                None,
+                Some("profile-only"),
+            ),
+            (
+                canonical,
+                "binding-key",
+                serde_json::json!({"base_url": canonical}),
+                None,
+                Some("binding-key"),
+            ),
+            (
+                custom,
+                "binding-key",
+                serde_json::json!({"base_url": custom}),
+                None,
+                Some("binding-key"),
+            ),
+            (
+                custom,
+                "binding-key",
+                serde_json::json!({"base_url": custom, "api_key":"session-only"}),
+                None,
+                Some("session-only"),
+            ),
+            (
+                custom,
+                "binding-key",
+                serde_json::json!({"base_url": custom}),
+                Some("override-key"),
+                Some("override-key"),
+            ),
+            (
+                custom,
+                "binding-key",
+                serde_json::json!({"base_url": custom, "auth_type":"none"}),
+                None,
                 None,
             ),
             (
-                serde_json::json!({"base_url":"https://example.invalid/b", "api_key":"session-only"}),
-                Some("session-only"),
+                custom,
+                "binding-key",
+                serde_json::json!({"base_url":"https://example.invalid/another"}),
+                None,
+                None,
+            ),
+            (
+                custom,
+                " \t",
+                serde_json::json!({"base_url": custom}),
+                None,
+                Some("stored-key"),
             ),
         ] {
+            binding.static_config = serde_json::json!({"base_url": base, "api_key":key});
             let mode = ProviderConfigMode::Runtime {
                 model: "alternate",
                 params: Some(&params),
-                api_key_override: None,
+                api_key_override: override_key,
                 session_id: "test",
             };
             let resolved = resolve_with_credentials(&binding, &initial, mode, async |source, _| {
                 assert!(matches!(source, CredentialLookup::Scoped(_)));
-                Ok(None)
+                Ok(key.trim().is_empty().then(|| "stored-key".into()))
             })
             .await
             .unwrap();

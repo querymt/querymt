@@ -41,7 +41,7 @@ pub async fn get_api_key(
     registry: &PluginRegistry,
     builder: &querymt::LLMBuilder<querymt::BoundRegistry<'_>>,
 ) -> Result<Option<String>, LLMError> {
-    if let Some(key) = &args.api_key {
+    if let Some(key) = args.api_key.as_ref().filter(|key| !key.trim().is_empty()) {
         return Ok(Some(key.clone()));
     }
     let Some(factory) = registry.get(provider).await else {
@@ -63,7 +63,11 @@ async fn fallback_key(
     // Resolve credentials against the endpoint selected by CLI and recipe options.
     let mut cfg = ProviderConfigBuilder::from_registry_provider(registry, provider)?;
     cfg.merge_provider_overrides(factory, None, &serde_json::to_value(builder)?);
-    if cfg.contains_non_empty_str("api_key") || cfg.no_auth(factory) {
+    if cfg
+        .get_str("api_key")
+        .is_some_and(|key| !key.trim().is_empty())
+        || cfg.no_auth(factory)
+    {
         return Ok(None);
     }
     if cfg.allows_ambient_auth(provider, factory) {
@@ -167,8 +171,10 @@ mod tests {
         fn config_schema(&self) -> String {
             "{}".into()
         }
-        fn from_config(&self, _: &str) -> Result<Box<dyn querymt::LLMProvider>, LLMError> {
-            unreachable!()
+        fn from_config(&self, cfg: &str) -> Result<Box<dyn querymt::LLMProvider>, LLMError> {
+            let cfg: serde_json::Value = serde_json::from_str(cfg)?;
+            assert!(cfg["api_key"].as_str() == Some("stored-sentinel"));
+            Err(LLMError::NotImplemented("fixture provider".into()))
         }
         fn list_models<'a>(&'a self, _: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
             unreachable!()
@@ -200,19 +206,34 @@ mod tests {
 
     #[tokio::test]
     async fn direct_cli_fallback_respects_final_base_url() {
-        let registry = PluginRegistry::empty();
+        let config = tempfile::Builder::new().suffix(".toml").tempfile().unwrap();
+        std::fs::write(
+            config.path(),
+            r#"
+[[providers]]
+name = "openai"
+path = "fixture"
+[providers.config]
+api_key = "   "
+"#,
+        )
+        .unwrap();
+        let registry = PluginRegistry::from_path(config.path()).unwrap();
+        registry.register_static(std::sync::Arc::new(Fixture));
         let builder = || registry.builder("openai");
         let custom = "http://127.0.0.1:8080/v1";
         let stored = async || Some("stored-sentinel".to_string());
-        assert_eq!(
-            fallback_key("openai", &registry, &builder(), &Fixture, stored)
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("stored-sentinel")
-        );
+        let direct = builder();
+        let key = fallback_key("openai", &registry, &direct, &Fixture, stored)
+            .await
+            .unwrap()
+            .expect("a configured blank key allows lookup");
+        assert!(matches!(
+            direct.api_key(key).build().await,
+            Err(LLMError::NotImplemented(_))
+        ));
         for direct in [
-            builder().base_url(custom),
+            builder().base_url(custom).api_key(" \t"),
             builder()
                 .base_url("https://api.openai.com/v1")
                 .parameter("base_url", custom.into()),
