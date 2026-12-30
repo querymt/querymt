@@ -62,7 +62,9 @@ impl querymt::chat::ChatProvider for ImageLimitModel {
         &self,
         call: &ChatCall<'_>,
     ) -> Result<querymt::chat::ChatStream, LLMError> {
-        let error = self.chat(call).await.err().expect("scripted image refusal");
+        let Err(error) = self.chat(call).await else {
+            panic!("expected a scripted image refusal");
+        };
         Ok(Box::pin(futures_util::stream::iter([
             Ok(querymt::chat::StreamChunk::Text("partial summary".into())),
             Err(error),
