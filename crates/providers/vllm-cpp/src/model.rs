@@ -192,13 +192,29 @@ pub(crate) fn resolve(cfg: &VllmCppConfig) -> Result<PathBuf, LLMError> {
             file,
             revision,
             cache_dir,
-        } => crate::hub::resolve(
-            &repo,
-            revision.as_deref().unwrap_or("main"),
-            file.as_deref(),
-            cache_dir.as_deref(),
-            cfg.offline,
-        ),
+        } => {
+            use vllm_cpp::HuggingFaceModel;
+
+            let revision = revision.as_deref().unwrap_or("main");
+            let mut model = match file {
+                Some(file) => HuggingFaceModel::gguf(&repo, file),
+                None => HuggingFaceModel::safetensors(&repo),
+            }
+            .revision(revision)
+            .offline(cfg.offline);
+            if let Some(cache_dir) = cache_dir {
+                model = model.cache_dir(cache_dir);
+            }
+            let (path, fallback) = model
+                .resolve_with_cache_fallback()
+                .map_err(|error| load_error(&vllm_cpp::Error::HuggingFace(error), cfg.offline))?;
+            if let Some(error) = fallback {
+                log::warn!(
+                    "vllm_cpp: Hugging Face Hub is unreachable; using the complete cached revision {repo}@{revision}: {error}"
+                );
+            }
+            Ok(path)
+        }
     }
 }
 

@@ -8,7 +8,6 @@ mod context;
 mod decode;
 mod error;
 mod generation;
-mod hub;
 #[cfg(test)]
 mod live_tests;
 mod model;
