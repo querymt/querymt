@@ -20,3 +20,4 @@
 
 - A slash command contributes its expanded prompt text, because the history does not mark it.
 - A first turn that a mesh peer prompts in a session created on this node counts like a turn of the user; the event does not name the sender.
+- Usage already streamed for a title may not be recorded if a shutdown interrupts the request.
