@@ -28,6 +28,8 @@ const WAIT: Duration = Duration::from_secs(20);
 const CONFIG: &str = "[session_title]\nprovider = 'titles'\nmodel = 'title-model'\n";
 const USAGE: u32 = 7;
 
+type Chunk = Result<StreamChunk, LLMError>;
+
 /// A provider that records its requests and gives scripted answers.
 #[derive(Default)]
 struct Model {
@@ -38,7 +40,7 @@ struct Model {
     gate: RwLock<()>,
     capabilities: Mutex<Option<ChatCapabilities>>,
     /// Chunks of the next stream, each after a pause. It then ends.
-    script: Mutex<Option<Vec<(Duration, Result<StreamChunk, LLMError>)>>>,
+    script: Mutex<Option<Vec<(Duration, Chunk)>>>,
     /// Time that building the provider takes on a paused clock.
     build_time: Mutex<Duration>,
 }
@@ -68,7 +70,7 @@ impl Model {
     }
 
     /// Stream the next answer as `chunks`, each after its pause in seconds.
-    fn stream(&self, chunks: Vec<(u64, Result<StreamChunk, LLMError>)>) {
+    fn stream(&self, chunks: Vec<(u64, Chunk)>) {
         let mut capabilities = ChatCapabilities::NONE;
         capabilities.streaming = true;
         *self.capabilities.lock().unwrap() = Some(capabilities);
@@ -615,18 +617,18 @@ async fn unusable_answers_keep_the_title_and_are_paid() {
     .await;
 }
 
-fn text(text: &str) -> Result<StreamChunk, LLMError> {
+fn text(text: &str) -> Chunk {
     Ok(StreamChunk::Text(text.into()))
 }
 
-fn usage(input_tokens: u32) -> Result<StreamChunk, LLMError> {
+fn usage(input_tokens: u32) -> Chunk {
     Ok(StreamChunk::Usage(Usage {
         input_tokens,
         ..Usage::default()
     }))
 }
 
-fn done() -> Result<StreamChunk, LLMError> {
+fn done() -> Chunk {
     let finish_reason = FinishReason::Stop;
     Ok(StreamChunk::Done { finish_reason })
 }
