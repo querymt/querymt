@@ -126,8 +126,6 @@ impl EngineKey {
             })?;
             ModelKey::Local(canonical)
         } else {
-            use querymt_provider_common::{HfSelector, ModelRef, parse_model_ref};
-
             let bad_model = || {
                 invalid(format_args!(
                     "`model` = {:?} must be an existing path or a Hugging Face reference `owner/repo`, `hf:owner/repo`, or `hf:owner/repo:file.gguf`",
@@ -135,27 +133,24 @@ impl EngineKey {
                 ))
             };
             let (repo, inline_file) = match cfg.model.strip_prefix("hf:") {
-                Some(repo) if !repo.contains(':') => (repo.to_owned(), None),
-                Some(_) => match parse_model_ref(&cfg.model) {
-                    Ok(ModelRef::Hf(model)) => match model.selector {
-                        HfSelector::File(file)
-                            if !file.contains(':')
-                                && Path::new(&file)
-                                    .extension()
-                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf")) =>
-                        {
-                            (model.repo, Some(file))
-                        }
-                        _ => return Err(bad_model()),
-                    },
-                    _ => return Err(bad_model()),
+                Some(reference) => match reference.trim_end().split_once(':') {
+                    Some((repo, file))
+                        if !file.contains(':')
+                            && Path::new(file)
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf")) =>
+                    {
+                        (repo, Some(file))
+                    }
+                    Some(_) => return Err(bad_model()),
+                    None => (reference, None),
                 },
-                None => (cfg.model.clone(), None),
+                None => (cfg.model.as_str(), None),
             };
-            if !is_repository(&repo) {
+            if !is_repository(repo) {
                 return Err(bad_model());
             }
-            if let (Some(inline), Some(explicit)) = (&inline_file, &cfg.hf_file)
+            if let (Some(inline), Some(explicit)) = (inline_file, cfg.hf_file.as_deref())
                 && inline != explicit
             {
                 return Err(invalid(format_args!(
@@ -163,8 +158,8 @@ impl EngineKey {
                 )));
             }
             ModelKey::Hub {
-                repo,
-                file: inline_file.or_else(|| cfg.hf_file.clone()),
+                repo: repo.to_owned(),
+                file: inline_file.or(cfg.hf_file.as_deref()).map(str::to_owned),
                 revision: cfg.revision.as_ref().or(cfg.hf_revision.as_ref()).cloned(),
                 cache_dir: cfg.hf_cache_dir.clone(),
             }
@@ -223,6 +218,7 @@ pub(crate) struct LoadPlan {
     pub(crate) max_model_len: u32,
     origin: &'static str,
     predicted: Option<String>,
+    native_tool_parser: Option<String>,
 }
 
 fn native_int(value: u32) -> i32 {
@@ -302,6 +298,7 @@ impl LoadPlan {
         if let Some(on) = cfg.prefix_caching {
             params = params.with_prefix_caching(if on { Toggle::On } else { Toggle::Off });
         }
+        let mut native_tool_parser = None;
         if let Some(parser) = &cfg.tool_parser {
             if matches!(parser.as_str(), "hermes" | "qwen3") {
                 log::info!("vllm_cpp: explicit tool parser {parser} may repeat automatic calls");
@@ -313,11 +310,22 @@ impl LoadPlan {
             } else {
                 snapshot_template(path)
             };
-            if let Some(template) = template
+            if let Some(template) = &template
                 && template.contains("<tool_call>")
-                && vllm_cpp::detect_tool_parser(&template).map_err(params_error)? == "hermes"
+                && vllm_cpp::detect_tool_parser(template).map_err(params_error)? == "hermes"
             {
                 params = params.with_tool_parser("kolibri1").map_err(params_error)?;
+            } else {
+                // Native also checks tokenizer/ when the root tokenizer config is missing.
+                let template = if gguf && path.extension().is_some_and(|ext| ext != "gguf") {
+                    None
+                } else if !gguf && !path.join("tokenizer_config.json").exists() {
+                    snapshot_template(&path.join("tokenizer"))
+                } else {
+                    template
+                };
+                native_tool_parser =
+                    vllm_cpp::detect_tool_parser(template.as_deref().unwrap_or_default()).ok();
             }
         }
         if let Some(parser) = &cfg.reasoning_parser {
@@ -329,6 +337,7 @@ impl LoadPlan {
             max_model_len,
             origin,
             predicted,
+            native_tool_parser,
         })
     }
 }
@@ -425,8 +434,22 @@ pub(crate) fn load_summary(path: &Path, cfg: &VllmCppConfig, plan: &LoadPlan) ->
             format!("sized by native from {bytes} bytes (kv_cache_memory_bytes)")
         }
     };
+    let (parser, source) = match plan.params.tool_parser() {
+        Some(name) => (
+            name,
+            if cfg.tool_parser.is_some() {
+                "set"
+            } else {
+                "chosen"
+            },
+        ),
+        None => (
+            plan.native_tool_parser.as_deref().unwrap_or("unknown"),
+            "chosen by native",
+        ),
+    };
     format!(
-        "vllm_cpp engine: model {}, device {} (requested; built with {}; predicted {}), native {} ABI {}, max_model_len {} ({}), max_num_seqs {}, KV pool {}",
+        "vllm_cpp engine: model {}, device {} (requested; built with {}; predicted {}), native {} ABI {}, max_model_len {} ({}), max_num_seqs {}, KV pool {}, tool parser {parser} ({source})",
         path.display(),
         cfg.device.as_str(),
         compiled_backends().join(", "),
@@ -779,6 +802,36 @@ mod tests {
         let a = config(&json!({"model": "o/r", "max_model_len": 2048}));
         let b = config(&json!({"model": "o/r", "max_model_len": 4096}));
         assert_ne!(EngineKey::new(&a).unwrap(), EngineKey::new(&b).unwrap());
+    }
+
+    #[test]
+    fn load_summary_names_the_chosen_or_set_tool_parser() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        std::fs::write(
+            path.join("tokenizer_config.json"),
+            br#"{"chat_template":"<tool_call>"}"#,
+        )
+        .unwrap();
+        for (explicit, expected) in [
+            (None, "kolibri1 (chosen)"),
+            (Some("hermes"), "hermes (set)"),
+        ] {
+            let cfg =
+                config(&json!({"model": "o/r", "max_model_len": 2048, "tool_parser": explicit}));
+            let plan = LoadPlan::new(&cfg, path).unwrap();
+            let line = load_summary(path, &cfg, &plan);
+            assert!(line.contains(&format!("tool parser {expected}")), "{line}");
+        }
+        std::fs::write(
+            path.join("tokenizer_config.json"),
+            br#"{"chat_template":"<tool_call><function="}"#,
+        )
+        .unwrap();
+        let cfg = config(&json!({"model": "o/r", "max_model_len": 2048}));
+        let plan = LoadPlan::new(&cfg, path).unwrap();
+        assert_eq!(plan.params.tool_parser(), None);
+        assert!(load_summary(path, &cfg, &plan).contains("tool parser step3p5 (chosen by native)"));
     }
 
     #[test]

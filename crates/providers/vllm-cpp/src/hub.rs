@@ -7,7 +7,6 @@ use std::time::Duration;
 use hf_hub::api::sync::{ApiBuilder, ApiError};
 use hf_hub::{Cache, Repo, RepoType};
 use querymt::error::LLMError;
-use querymt_provider_common::{cached_hf_file_at, is_commit_hash};
 use vllm_cpp::{HuggingFaceError, HuggingFaceModel};
 
 use crate::{context, error::load_error};
@@ -176,8 +175,33 @@ fn nonempty_file(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
+fn is_commit_hash(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn complete_cache(root: &Path, repo: &str, revision: &str, file: Option<&str>) -> Option<PathBuf> {
-    let path = cached_hf_file_at(root, repo, file.unwrap_or(CONFIG), Some(revision))?;
+    // The bindings validate the revision and filename before we check for fallback.
+    let target = Repo::with_revision(repo.to_owned(), RepoType::Model, revision.to_owned());
+    let recorded;
+    let commit = if is_commit_hash(revision) {
+        revision
+    } else {
+        recorded =
+            std::fs::read_to_string(root.join(target.folder_name()).join("refs").join(revision))
+                .ok()?;
+        let commit = recorded.trim();
+        if !is_commit_hash(commit) {
+            log::warn!(
+                "ignoring refs/{revision} of {repo} in the Hugging Face cache: not a commit"
+            );
+            return None;
+        }
+        commit
+    };
+    let path = Cache::new(root.to_owned())
+        .repo(target)
+        .pointer_path(commit)
+        .join(file.unwrap_or(CONFIG));
     if !nonempty_file(&path) {
         return None;
     }
