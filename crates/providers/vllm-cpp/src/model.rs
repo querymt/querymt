@@ -236,14 +236,12 @@ impl LoadPlan {
             .as_ref()
             .and_then(|r| r.as_ref().ok())
             .and_then(snapshot_architecture);
-        // Native Qwen3HfConfigFromGguf sets exactly this registry architecture.
         let architecture = if gguf {
             metadata
                 .as_ref()
-                .and_then(|m| match m.architecture.as_deref() {
-                    Some("qwen3") => Some("Qwen3ForCausalLM"),
-                    _ => None,
-                })
+                .and_then(|m| m.architecture.as_deref())
+                .and_then(crate::context::gguf::architecture)
+                .map(|(registry, _)| registry)
         } else {
             snapshot_arch
         };
@@ -251,14 +249,14 @@ impl LoadPlan {
         let (max_model_len, origin) = if let Some(len) = cfg.max_model_len {
             (len, "explicit")
         } else {
-            let estimate = if let Some(metadata) = metadata.as_ref() {
-                Estimate::gguf(path, metadata)?
-            } else {
-                Estimate::snapshot(path, &snapshot.expect("snapshot format")?)?
-            };
             let device = predicted.as_deref().ok_or_else(|| {
                 cannot_fit("native device could not be identified for this architecture")
             })?;
+            let estimate = if let Some(metadata) = metadata.as_ref() {
+                Estimate::gguf(path, metadata, device)?
+            } else {
+                Estimate::snapshot(path, &snapshot.expect("snapshot format")?)?
+            };
             estimate.fit(cfg, budget(device)?)?
         };
         let mut params = ModelParams::default()

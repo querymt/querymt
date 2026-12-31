@@ -10,6 +10,8 @@ use serde_json::Value;
 use crate::config::{VllmCppConfig, invalid};
 use crate::model::{derived_num_blocks, native_block_size};
 
+pub(crate) mod gguf;
+
 const RESERVE: u64 = 1024 * 1024 * 1024;
 const CEILING: u32 = 32768;
 
@@ -76,19 +78,35 @@ pub(crate) struct Estimate {
 }
 
 fn block_bytes(layers: u64, heads: u64, width: u64) -> Result<u64, LLMError> {
-    // K and V can each be as wide as f32, independently of the weights.
-    [u64::from(native_block_size()), layers, heads, width, 2, 4]
-        .into_iter()
-        .try_fold(1_u64, u64::checked_mul)
-        .ok_or_else(|| cannot_fit("KV block size overflow"))
+    // Native ResolveKvCacheDType uses BF16 (or F16), unless explicitly set to F32.
+    let storage = if std::env::var_os("VT_KV_CACHE_F32")
+        .is_some_and(|s| s.as_encoded_bytes().starts_with(b"1"))
+    {
+        4
+    } else {
+        2
+    };
+    [
+        u64::from(native_block_size()),
+        layers,
+        heads,
+        width,
+        2,
+        storage,
+    ]
+    .into_iter()
+    .try_fold(1_u64, u64::checked_mul)
+    .ok_or_else(|| cannot_fit("KV block size overflow"))
 }
 
 impl Estimate {
     pub(crate) fn gguf(
         path: &Path,
         metadata: &vllm_cpp::GgufTextMetadata,
+        device: &str,
     ) -> Result<Self, LLMError> {
-        if metadata.architecture.as_deref() != Some("qwen3") {
+        let prefix = metadata.architecture.as_deref().unwrap_or_default();
+        if !gguf::architecture(prefix).is_some_and(|(_, ordinary_kv)| ordinary_kv) {
             return Err(cannot_fit(
                 "GGUF architecture has no supported cache/weight estimate",
             ));
@@ -121,15 +139,7 @@ impl Estimate {
             .tensor_bytes
             .filter(|bytes| *bytes != 0)
             .ok_or_else(|| cannot_fit("missing GGUF tensor bytes"))?;
-        let on_disk = fs::metadata(path).map_err(cannot_fit)?.len();
-        // Bound sub-byte GGUF tensors widened to BF16, allowing up to 16x at one bit per element.
-        let weights = on_disk
-            .checked_add(
-                tensors
-                    .checked_mul(16)
-                    .ok_or_else(|| cannot_fit("GGUF weight size overflow"))?,
-            )
-            .ok_or_else(|| cannot_fit("GGUF weight size overflow"))?;
+        let weights = gguf::resident_bytes(path, prefix, device, tensors).map_err(cannot_fit)?;
         Ok(Self {
             trained,
             weights,
@@ -153,6 +163,10 @@ impl Estimate {
         {
             return Err(cannot_fit("ambiguous max_position_embeddings"));
         }
+        let layers = positive("num_hidden_layers")?;
+        let registry = config["architectures"][0].as_str();
+        // SlidingWindowSpec stores the same K/V geometry and admits no more
+        // blocks than a full layer. Indexed Kolibri layers use FullAttentionSpec.
         // Do not price recurrent state, MLA or quantized weights as dense BF16.
         if [config, text].iter().any(|doc| {
             [
@@ -161,10 +175,20 @@ impl Estimate {
                 "linear_num_key_heads",
                 "ssm_state_size",
                 "mamba_d_state",
-                "layer_types",
             ]
             .iter()
             .any(|k| !doc[k].is_null())
+                || (!doc["layer_types"].is_null()
+                    && !doc["layer_types"].as_array().is_some_and(|types| {
+                        types.len() as u64 == layers
+                            && types.iter().all(|layer| match layer.as_str() {
+                                Some("full_attention" | "sliding_attention") => true,
+                                Some("indexed_attention") => {
+                                    registry == Some("Kolibri1ForCausalLM")
+                                }
+                                _ => false,
+                            })
+                    }))
         }) {
             return Err(cannot_fit("unknown cache groups or resident weight format"));
         }
@@ -178,15 +202,10 @@ impl Estimate {
             }
             hidden / heads
         };
-        // Allow ordinary 16-bit tensors to widen to 32 bits at load.
-        let weights = snapshot_bytes(dir)?
-            .checked_mul(2)
-            .ok_or_else(|| cannot_fit("weight size overflow"))?;
-        let block = block_bytes(
-            positive("num_hidden_layers")?,
-            positive("num_key_value_heads")?,
-            width,
-        )?;
+        // Dense loaders keep BF16, convert supported F16 to BF16 at equal
+        // width, and do not widen ordinary F32 checkpoint weights.
+        let weights = snapshot_bytes(dir)?;
+        let block = block_bytes(layers, positive("num_key_value_heads")?, width)?;
         Ok(Self {
             trained,
             weights,
@@ -272,6 +291,32 @@ mod tests {
     use serde_json::json;
 
     const MIB: u64 = 1 << 20;
+
+    #[test]
+    #[ignore = "needs local Qwen3-0.6B safetensors and Q8_0 checkpoints"]
+    fn estimates_for_cpu_rss_comparison() {
+        let snapshot = std::path::PathBuf::from(std::env::var_os("QMT_TEST_SAFETENSORS").unwrap());
+        let gguf = std::path::PathBuf::from(std::env::var_os("QMT_TEST_GGUF").unwrap());
+        let snapshot = Estimate::snapshot(
+            &snapshot,
+            &read_json(&snapshot.join("config.json")).unwrap(),
+        )
+        .unwrap();
+        let gguf = Estimate::gguf(
+            &gguf,
+            &vllm_cpp::read_gguf_text_metadata(&gguf).unwrap(),
+            "cpu",
+        )
+        .unwrap();
+        for (format, estimate) in [("safetensors", snapshot), ("Q8_0", gguf)] {
+            let kv = estimate.block * 257;
+            let total = estimate.weights + kv + RESERVE;
+            println!(
+                "{format}: weights={} kv={kv} reserve={RESERVE} total={total} bytes",
+                estimate.weights
+            );
+        }
+    }
 
     #[test]
     fn memory_reduces_the_reported_window() {
@@ -373,6 +418,125 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_bf16_snapshots_fit_realistic_budgets() {
+        const GIB: u64 = 1 << 30;
+        let dir = tempfile::tempdir().unwrap();
+        let weights = fs::File::create(dir.path().join("model.safetensors")).unwrap();
+        let cfg = VllmCppConfig::from_json(r#"{"model":"o/r"}"#).unwrap();
+        // 8B BF16, 32 layers and eight KV heads: 16 GB of weights, 4 GiB
+        // of KV at 32K. 22 GiB free on a 24 GiB discrete card suffices.
+        weights.set_len(16_000_000_000).unwrap();
+        let mut checkpoint = json!({"architectures":["Qwen3ForCausalLM"], "dtype":"bfloat16",
+            "num_hidden_layers":32,"num_key_value_heads":8,"head_dim":128,"max_position_embeddings":40960,
+            "layer_types":vec!["full_attention";32]});
+        let model = Estimate::snapshot(dir.path(), &checkpoint).unwrap();
+        assert_eq!(
+            model
+                .fit(
+                    &cfg,
+                    Budget::Discrete {
+                        ram: 32 * GIB,
+                        free: 22 * GIB
+                    }
+                )
+                .unwrap()
+                .0,
+            32768
+        );
+        // Same model on 16 GiB unified memory, of which only 10 GiB is free.
+        let err = model
+            .fit(
+                &cfg,
+                Budget::Shared {
+                    ram: 10 * GIB,
+                    free: None,
+                },
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("insufficient memory") && err.contains("16000000000 weight bytes"),
+            "{err}"
+        );
+        // 0.6B BF16 (Qwen3), on an 8 GiB machine with 4 GiB free.
+        weights.set_len(1_503_300_328).unwrap();
+        checkpoint["num_hidden_layers"] = 28.into();
+        checkpoint["layer_types"] = json!(vec!["full_attention"; 28]);
+        let model = Estimate::snapshot(dir.path(), &checkpoint).unwrap();
+        assert_eq!(
+            model.fit(&cfg, Budget::Host(4 * GIB)).unwrap(),
+            (8192, "memory-limited")
+        );
+        checkpoint["layer_types"][0] = json!("sliding_attention");
+        let sliding = Estimate::snapshot(dir.path(), &checkpoint).unwrap();
+        assert_eq!(sliding.block, model.block);
+    }
+
+    #[test]
+    fn qwen3_8b_q4k_is_refused_with_6_gib_free_on_an_8_gib_device() {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        let string = |header: &mut Vec<u8>, name: &str| {
+            header.extend((name.len() as u64).to_le_bytes());
+            header.extend(name.as_bytes());
+        };
+        let mut header = b"GGUF".to_vec();
+        header.extend(3_u32.to_le_bytes());
+        header.extend(2_u64.to_le_bytes());
+        header.extend(5_u64.to_le_bytes());
+        string(&mut header, "general.architecture");
+        header.extend(8_u32.to_le_bytes());
+        string(&mut header, "qwen3");
+        for (key, value) in [
+            ("qwen3.context_length", 40960_u32),
+            ("qwen3.block_count", 32),
+            ("qwen3.attention.head_count_kv", 8),
+            ("qwen3.attention.key_length", 128),
+        ] {
+            string(&mut header, key);
+            header.extend(4_u32.to_le_bytes());
+            header.extend(value.to_le_bytes());
+        }
+        // 5B elements merged into BF16 and 3B retained Q4_K (144 bytes / 256).
+        for (name, rows, offset) in [
+            ("blk.0.ffn_gate.weight", 19_531_250_u64, 0_u64),
+            ("blk.0.ffn_down.weight", 11_718_750, 2_812_500_000),
+        ] {
+            string(&mut header, name);
+            header.extend(2_u32.to_le_bytes());
+            header.extend(256_u64.to_le_bytes());
+            header.extend(rows.to_le_bytes());
+            header.extend(12_u32.to_le_bytes());
+            header.extend(offset.to_le_bytes());
+        }
+        header.resize(header.len().next_multiple_of(32), 0);
+        file.write_all(&header).unwrap();
+        file.as_file()
+            .set_len(header.len() as u64 + 4_500_000_000)
+            .unwrap();
+        let metadata = vllm_cpp::read_gguf_text_metadata(file.path()).unwrap();
+        for device in ["cpu", "cuda", "rocm", "vulkan"] {
+            let model = Estimate::gguf(file.path(), &metadata, device).unwrap();
+            assert_eq!(model.weights, 11_687_500_000, "{device}");
+        }
+        let metal = Estimate::gguf(file.path(), &metadata, "metal").unwrap();
+        assert_eq!(metal.weights, 16_000_000_000);
+        let model = Estimate::gguf(file.path(), &metadata, "cuda").unwrap();
+        let cfg = VllmCppConfig::from_json(r#"{"model":"o/r"}"#).unwrap();
+        let err = model
+            .fit(
+                &cfg,
+                Budget::Shared {
+                    ram: 8 << 30,
+                    free: Some(6 << 30),
+                },
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("11687500000 weight bytes"), "{err}");
+    }
+
+    #[test]
     fn snapshot_counts_only_indexed_weights_once() {
         let dir = tempfile::tempdir().unwrap();
         let write = |name: &str, data: &[u8]| std::fs::write(dir.path().join(name), data).unwrap();
@@ -398,7 +562,7 @@ mod tests {
         let estimate = |value: &Value| Estimate::snapshot(dir.path(), value);
         let e = estimate(&cfg).unwrap();
         assert_eq!(e.trained, 40960);
-        assert_eq!(e.block, 32 * 2 * 4 * 128 * 2 * 4);
+        assert_eq!(e.block, 32 * 2 * 4 * 128 * 2 * 2);
         for patch in [
             json!({"max_position_embeddings":0}),
             json!({"max_position_embeddings":null}),

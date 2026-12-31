@@ -101,6 +101,10 @@ A plugin built without the `cuda` feature SHALL reject `device = "cuda"` when th
 ### Requirement: Automatic context fits before allocation
 For an omitted size the provider SHALL choose the largest candidate fitting estimated weights, pool and a 1024 MiB reserve in available memory on the selected device. Candidates are the trained limit capped at 32768, then 16384 and 8192 if smaller. If no candidate fits or a safe estimate is unavailable it SHALL refuse before loading and name `max_model_len`. It SHALL NOT retry a failed load.
 
+#### Scenario: Resident storage sets the estimate
+- **WHEN** a checkpoint has ordinary full or sliding attention and known weight storage
+- **THEN** the estimate accounts for resident weight expansion and native KV storage width, pricing sliding layers as full attention
+
 #### Scenario: Memory reduces the reported window
 - **WHEN** a 40960-token checkpoint fits only 16384 or only 8192, taking concurrency and any fixed pool into account
 - **THEN** exactly one load uses that size, the agent receives that window and the load line identifies memory as the limit
