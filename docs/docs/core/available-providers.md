@@ -1,6 +1,8 @@
 # Available Providers
 
-QueryMT ships with 15 providers split across two types: **WASM** (API-based, cloud services) and **Native** (local inference, runs models on your hardware). This page covers how to configure each type, how to pick the right build variant for your hardware, and provides copy-pasteable configuration recipes.
+QueryMT ships WASM plugins for remote HTTP APIs and local HTTP services, and native plugins for local inference on your hardware. This page covers how to configure each type, how to pick the right build variant for your hardware, and provides copy-pasteable configuration recipes.
+
+Live QueryMT results, credential names, and hosts for HTTP plugins are on [External Providers](external-providers.md).
 
 ---
 
@@ -31,22 +33,24 @@ QMT_PROVIDERS_URL=https://repo.query.mt/stable.json qmt update
 
 ## WASM Providers (API-based)
 
-WASM providers call remote APIs. They are sandboxed WebAssembly modules that run on any platform and require no local hardware beyond an internet connection. All 12 WASM providers are listed in the provider repository, so **you don't need to configure them manually** unless you want to pin a version or customise settings.
+WASM providers call HTTP APIs (remote services or a local server). They are sandboxed WebAssembly modules that run on any platform. Plugins listed in the provider repository do not need a manual `providers.toml` entry unless you want to pin a version or customise settings.
 
 | Name | Description | API Key Env Var |
 |---|---|---|
+| `alibaba` | Alibaba Cloud Qwen models (OpenAI-compatible) | `ALIBABA_API_KEY` |
 | `anthropic` | Anthropic Claude models | `ANTHROPIC_API_KEY` |
-| `openai` | OpenAI GPT / o-series models | `OPENAI_API_KEY` |
-| `codex` | OpenAI Codex / coding-optimised models | `OPENAI_API_KEY` |
+| `codex` | OpenAI Codex / coding-optimised models | OAuth (`qmt auth login codex`) |
+| `deepseek` | DeepSeek models (OpenAI-compatible) | `DEEPSEEK_API_KEY` |
 | `google` | Google Gemini models | `GEMINI_API_KEY` |
-| `mistral` | Mistral AI models | `MISTRAL_API_KEY` |
 | `groq` | Groq-hosted models (OpenAI-compatible) | `GROQ_API_KEY` |
-| `ollama` | Ollama local server (OpenAI-compatible) | — |
-| `openrouter` | OpenRouter multi-provider gateway | `OPENROUTER_API_KEY` |
-| `alibaba` | Alibaba Cloud Qwen models (OpenAI-compatible) | `DASHSCOPE_API_KEY` |
+| `kimi-code` | Kimi Code specialised coding model | OAuth (`qmt auth login kimi-code`) |
+| `mistral` | Mistral AI models | `MISTRAL_API_KEY` |
 | `moonshot` | Moonshot AI Kimi models (OpenAI-compatible) | `MOONSHOT_API_KEY` |
-| `kimi-code` | Kimi Code specialised coding model | `MOONSHOT_API_KEY` |
+| `ollama` | Ollama local server (Ollama HTTP API) | `OLLAMA_API_KEY` (optional) |
+| `openai` | OpenAI GPT / o-series models | `OPENAI_API_KEY` |
+| `openrouter` | OpenRouter multi-provider gateway | `OPENROUTER_API_KEY` |
 | `xai` | xAI Grok models (OpenAI-compatible) | `XAI_API_KEY` |
+| `zai` | Z.AI GLM models (OpenAI-compatible) | `ZAI_API_KEY` |
 
 ### Minimal WASM configuration
 
