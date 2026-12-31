@@ -10,8 +10,6 @@ use serde_json::Value;
 use crate::config::{VllmCppConfig, invalid};
 use crate::model::{derived_num_blocks, native_block_size};
 
-pub(crate) mod gguf;
-
 const RESERVE: u64 = 1024 * 1024 * 1024;
 const CEILING: u32 = 32768;
 
@@ -26,27 +24,30 @@ pub(crate) fn read_json(path: &Path) -> Result<Value, LLMError> {
     serde_json::from_slice(&data).map_err(|e| cannot_fit(format_args!("{}: {e}", path.display())))
 }
 
-fn snapshot_bytes(dir: &Path) -> Result<u64, LLMError> {
+pub(crate) fn snapshot_shards(index: &Path) -> Result<BTreeSet<String>, LLMError> {
+    let doc = read_json(index)?;
+    let map = doc["weight_map"]
+        .as_object()
+        .filter(|m| !m.is_empty())
+        .ok_or_else(|| cannot_fit("missing safetensors weight_map"))?;
+    map.values()
+        .map(|name| {
+            name.as_str()
+                .filter(|n| {
+                    n.ends_with(".safetensors")
+                        && !n.contains(['/', '\\', '\0', ':', '?', '#'])
+                        && matches!(Path::new(n).components().next(), Some(Component::Normal(_)))
+                })
+                .map(str::to_owned)
+                .ok_or_else(|| cannot_fit("invalid safetensors weight_map entry"))
+        })
+        .collect()
+}
+
+pub(crate) fn snapshot_bytes(dir: &Path) -> Result<u64, LLMError> {
     let index = dir.join("model.safetensors.index.json");
     let names = if index.try_exists().map_err(cannot_fit)? {
-        let doc = read_json(&index)?;
-        let map = doc["weight_map"]
-            .as_object()
-            .filter(|m| !m.is_empty())
-            .ok_or_else(|| cannot_fit("missing safetensors weight_map"))?;
-        map.values()
-            .map(|name| {
-                name.as_str()
-                    .filter(|n| {
-                        n.ends_with(".safetensors")
-                            && Path::new(n)
-                                .components()
-                                .all(|c| matches!(c, Component::Normal(_)))
-                    })
-                    .map(str::to_owned)
-                    .ok_or_else(|| cannot_fit("invalid safetensors weight_map entry"))
-            })
-            .collect::<Result<BTreeSet<_>, _>>()?
+        snapshot_shards(&index)?
     } else {
         BTreeSet::from(["model.safetensors".to_owned()])
     };
@@ -102,12 +103,10 @@ fn block_bytes(layers: u64, heads: u64, width: u64) -> Result<u64, LLMError> {
 
 impl Estimate {
     pub(crate) fn gguf(
-        path: &Path,
         metadata: &vllm_cpp::GgufTextMetadata,
         device: &str,
     ) -> Result<Self, LLMError> {
-        let prefix = metadata.architecture.as_deref().unwrap_or_default();
-        if !gguf::architecture(prefix).is_some_and(|(_, ordinary_kv)| ordinary_kv) {
+        if metadata.ordinary_kv_cache != Some(true) {
             return Err(cannot_fit(
                 "GGUF architecture has no supported cache/weight estimate",
             ));
@@ -136,11 +135,10 @@ impl Estimate {
             .kv_head_count
             .ok_or_else(|| cannot_fit("missing GGUF KV head count"))?
             .get();
-        let tensors = metadata
-            .tensor_bytes
+        let weights = metadata
+            .resident_weight_bytes(device)
             .filter(|bytes| *bytes != 0)
-            .ok_or_else(|| cannot_fit("missing GGUF tensor bytes"))?;
-        let weights = gguf::resident_bytes(path, prefix, device, tensors).map_err(cannot_fit)?;
+            .ok_or_else(|| cannot_fit("unknown or invalid GGUF tensor layout"))?;
         Ok(Self {
             trained,
             weights,
@@ -323,12 +321,9 @@ mod tests {
             &read_json(&snapshot.join("config.json")).unwrap(),
         )
         .unwrap();
-        let gguf = Estimate::gguf(
-            &gguf,
-            &vllm_cpp::read_gguf_text_metadata(&gguf).unwrap(),
-            "cpu",
-        )
-        .unwrap();
+        let gguf =
+            Estimate::gguf(&vllm_cpp::read_gguf_text_metadata(&gguf).unwrap(), "cpu").unwrap();
+        assert_eq!(gguf.weights, 1_074_053_120);
         for (format, estimate) in [("safetensors", snapshot), ("Q8_0", gguf)] {
             let kv = estimate.block * 257;
             let total = estimate.weights + kv + RESERVE;
@@ -537,12 +532,12 @@ mod tests {
             .unwrap();
         let metadata = vllm_cpp::read_gguf_text_metadata(file.path()).unwrap();
         for device in ["cpu", "cuda", "rocm", "vulkan"] {
-            let model = Estimate::gguf(file.path(), &metadata, device).unwrap();
+            let model = Estimate::gguf(&metadata, device).unwrap();
             assert_eq!(model.weights, 11_687_500_000, "{device}");
         }
-        let metal = Estimate::gguf(file.path(), &metadata, "metal").unwrap();
+        let metal = Estimate::gguf(&metadata, "metal").unwrap();
         assert_eq!(metal.weights, 16_000_000_000);
-        let model = Estimate::gguf(file.path(), &metadata, "cuda").unwrap();
+        let model = Estimate::gguf(&metadata, "cuda").unwrap();
         let cfg = VllmCppConfig::from_json(r#"{"model":"o/r"}"#).unwrap();
         let err = model
             .fit(

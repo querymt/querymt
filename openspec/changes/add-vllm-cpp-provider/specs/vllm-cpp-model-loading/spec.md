@@ -65,6 +65,11 @@ For a repository `model`, the provider SHALL accept `hf_file` (string, optional:
 ### Requirement: Offline resolution
 The provider SHALL accept `offline` (boolean, default `false`). With `offline = true` a repository `model` SHALL be resolved from the Hugging Face cache only, without any network request. When the cache does not hold it, opening SHALL fail with an error naming `offline`.
 
+#### Scenario: Unreachable Hub uses only a complete requested revision
+- **WHEN** online resolution fails with a connection, DNS, or timeout error
+- **THEN** a complete cached snapshot or GGUF for the requested revision is used with one warning; an incomplete cache preserves the network error
+- **AND** the revision lookup has a two-second deadline and Hub HTTP errors do not fall back
+
 #### Scenario: Offline cache miss names the offline key
 - **WHEN** `model = "owner/not-cached"`, `offline = true` and `hf_cache_dir` is an empty directory
 - **THEN** opening fails with an error naming `offline`, and no network request is made

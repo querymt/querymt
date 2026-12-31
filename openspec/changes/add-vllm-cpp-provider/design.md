@@ -181,7 +181,7 @@ The backend features are forwarded and nothing more. The earlier G4 CUDA result 
 Keys and rules are in spec `vllm-cpp-model-loading`. Choices behind them:
 
 - `model` is a local path when it exists, otherwise a Hugging Face repository. An existing path always wins, so a local directory is never shadowed by a repository of the same name.
-- Use `querymt-provider-common::parse_model_ref` for `hf:owner/repo:file.gguf`; `hf:owner/repo` is a repository alias. The bindings' `HuggingFaceModel` resolves both snapshot directories and single files.
+- Use `querymt-provider-common::parse_model_ref` for `hf:owner/repo:file.gguf`; `hf:owner/repo` is a repository alias. The bindings' `HuggingFaceModel` handles cache-only resolution. Online resolution uses the same Hub client with a two-second revision deadline and falls back only on transport errors and a complete cached revision.
 - `revision` (draft alias `hf_revision`, mutually exclusive) takes a branch, tag or commit and defaults to `main`; `offline` defaults to `false`. The prototype demanded a 40-character commit and defaulted to offline. That is stricter than every other local provider and makes the first run fail by default. A user who wants a reproducible or air-gapped setup sets `revision` to a commit and `offline = true`.
 - Download progress is off (`.progress(false)`): there is no terminal in a plugin.
 - A repository is resolved only when no engine for the same reference is loaded (D6). An online resolve costs a Hub call every time, and `from_config` runs once per turn.

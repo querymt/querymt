@@ -14836,6 +14836,7 @@ version = "2.0.0"
 dependencies = [
  "async-trait",
  "futures",
+ "hf-hub 0.5.0",
  "log",
  "querymt",
  "querymt-provider-common",
@@ -14847,6 +14848,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
+ "ureq 3.5.2",
  "vllm-cpp",
 ]
 
@@ -21718,7 +21720,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vllm-cpp"
 version = "0.0.3-pre.2"
-source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=1cbee414458d953f40b66761e3baa5e5839730f7#1cbee414458d953f40b66761e3baa5e5839730f7"
+source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=b860811a03e0e58ce6e0c24621465122ebd5a453#b860811a03e0e58ce6e0c24621465122ebd5a453"
 dependencies = [
  "hf-hub 0.5.0",
  "serde_json",
@@ -21728,7 +21730,7 @@ dependencies = [
 [[package]]
 name = "vllm-cpp-sys"
 version = "0.0.3-pre.2"
-source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=1cbee414458d953f40b66761e3baa5e5839730f7#1cbee414458d953f40b66761e3baa5e5839730f7"
+source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=b860811a03e0e58ce6e0c24621465122ebd5a453#b860811a03e0e58ce6e0c24621465122ebd5a453"
 dependencies = [
  "cmake",
 ]

@@ -198,22 +198,13 @@ pub(crate) fn resolve(cfg: &VllmCppConfig) -> Result<PathBuf, LLMError> {
             file,
             revision,
             cache_dir,
-        } => {
-            let mut model = match file {
-                Some(file) => vllm_cpp::HuggingFaceModel::gguf(repo, file),
-                None => vllm_cpp::HuggingFaceModel::safetensors(repo),
-            };
-            model = model
-                .revision(revision.unwrap_or_else(|| "main".to_owned()))
-                .offline(cfg.offline)
-                .progress(false);
-            if let Some(cache_dir) = cache_dir {
-                model = model.cache_dir(cache_dir);
-            }
-            model
-                .resolve()
-                .map_err(|err| load_error(&vllm_cpp::Error::HuggingFace(err), cfg.offline))
-        }
+        } => crate::hub::resolve(
+            &repo,
+            revision.as_deref().unwrap_or("main"),
+            file.as_deref(),
+            cache_dir.as_deref(),
+            cfg.offline,
+        ),
     }
 }
 
@@ -270,9 +261,7 @@ impl LoadPlan {
         let architecture = if gguf {
             metadata
                 .as_ref()
-                .and_then(|m| m.architecture.as_deref())
-                .and_then(crate::context::gguf::architecture)
-                .map(|(registry, _)| registry)
+                .and_then(|m| m.registered_architecture.as_deref())
         } else {
             snapshot_arch
         };
@@ -284,7 +273,7 @@ impl LoadPlan {
                 cannot_fit("native device could not be identified for this architecture")
             })?;
             let estimate = if let Some(metadata) = metadata.as_ref() {
-                Estimate::gguf(path, metadata, device)?
+                Estimate::gguf(metadata, device)?
             } else {
                 Estimate::snapshot(path, &snapshot.expect("snapshot format")?)?
             };

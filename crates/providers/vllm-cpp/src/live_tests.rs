@@ -143,6 +143,34 @@ async fn small_model_answers_on_cpu() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1, cached Qwen3 main and a blocked network"]
+async fn model_only_configuration_uses_cached_main_without_network() {
+    if !enabled("model_only_configuration_uses_cached_main_without_network") {
+        return;
+    }
+    crate::tests::capture_logs();
+    let factory = VllmCppFactory::new();
+    let provider = factory
+        .from_config(&json!({"model": MODEL}).to_string())
+        .unwrap();
+    let message = user("What is 17 plus 25? Answer with the number only. /no_think");
+    let output = provider
+        .chat(&with_max_tokens(&message, 128))
+        .await
+        .unwrap();
+    assert!(
+        output.text().unwrap_or_default().contains("42"),
+        "{output:?}"
+    );
+    assert!(crate::tests::logged(
+        "WARN",
+        &format!(
+            "Hugging Face Hub is unreachable; using the complete cached revision {MODEL}@main"
+        )
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
 async fn second_provider_reuses_the_loaded_engine() {
     if !enabled("second_provider_reuses_the_loaded_engine") {

@@ -982,7 +982,11 @@ cargo build --release -p qmt-vllm-cpp --features native
 VLLM_CPP_CUDA_ARCHITECTURES=86 cargo build --release -p qmt-vllm-cpp --features native,cuda
 ```
 
-The library is `target/release/libqmt_vllm_cpp.so` (`.dylib` on macOS).
+The library is `target/release/libqmt_vllm_cpp.so` (`.dylib` on macOS). Register it in your `providers.toml` as shown above. The plugin build does not produce `qmt`; use an installed QueryMT CLI or build it separately with `cargo build --release -p querymt-cli --bin qmt` and use `target/release/qmt`.
+
+```sh
+qmt --provider vllm_cpp 'What is 17 plus 25?'
+```
 
 **Local model recipes:** Pull a format 1 recipe to cache it, then use it from the CLI or a local agent session without contacting the Hub. vLLM recipes are not offered to peers. This recipe pins a safetensors snapshot:
 
@@ -999,6 +1003,13 @@ revision = "c1899de289a04d12100db370d81485cdf75e47ca"
 max_model_len = 8192
 max_tokens = 512
 enable_thinking = false
+```
+
+Save the example as `qwen3-06b-vllm.toml`, then pull by path and run by id:
+
+```sh
+qmt recipes pull ./qwen3-06b-vllm.toml
+qmt --recipe qwen3-06b-vllm 'What is 17 plus 25?'
 ```
 
 For one standalone GGUF, use `ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.gguf"` in `[model]` and omit the snapshot's revision (or pin the GGUF repository's revision instead). Do not use a split GGUF or a projector file.
@@ -1030,7 +1041,7 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `revision` | string | `main` | branch, tag or commit | Recipe-compatible Hugging Face revision, resolved once per engine load. Pin a commit for reproducible loads |
 | `hf_revision` | string | unset | branch, tag or commit | Draft spelling of `revision`; do not set both |
 | `hf_cache_dir` | path | default hub cache | | The Hugging Face cache to use |
-| `offline` | bool | `false` | | Resolve a repository from the cache only; a cache miss is an error naming `offline` |
+| `offline` | bool | `false` | | Skip the Hub entirely; a cache miss is an error naming `offline` |
 | `device` | string | `auto` | `auto`, `cpu`, `cuda` | See above |
 | `n_threads` | integer | native default | 1 to 512 | Shared CPU thread setting |
 | `max_model_len` | integer | fitted | 1 to 2147483647 | Context limit in tokens; reported to the agent as the context window |
@@ -1053,6 +1064,8 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `frequency_penalty` | number | native default | -2 to 2 | Penalize tokens by frequency |
 | `enable_thinking` | bool | unset | true or false | Shorthand for `chat_template_kwargs.enable_thinking`; conflicting values are an error |
 | `chat_template_kwargs` | table | unset | not `messages`, `tools`, `chat_template`, `tokenize` | Extra chat-template variables sent with every request, for example `{ enable_thinking = false }` |
+
+The online revision check has a two-second deadline. If the Hub is unreachable, the provider warns and uses the complete cached snapshot or GGUF file for the requested revision. A Hub HTTP error or an incomplete cache does not fall back.
 
 **Coming from llama.cpp:**
 
