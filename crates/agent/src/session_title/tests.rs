@@ -976,6 +976,9 @@ async fn effort_and_streaming_follow_the_title_provider() {
     let config = format!("{CONFIG}reasoning_effort = 'low'\n");
     hosted(&config, async |rig| {
         let session = rig.session("one").await;
+        // Spend the automatic attempt, so that only the requests below are made.
+        let attempt = rig.store.claim_automatic_title(&session.id).await;
+        assert!(attempt.unwrap().is_some());
         session.prompt("A question").await.unwrap();
         let fallback = Some("A question".to_owned());
         assert_eq!(
