@@ -2,15 +2,21 @@
 
 QueryMT talks to remote HTTP APIs and local HTTP services through plugins. Native in-process engines are on [Available Providers](available-providers.md#native-providers-local-inference).
 
-| Provider | Setup | Models | Chat | Stream | Tool + final |
+## Live results
+
+These checks ran on 2026-12-31 UTC with `qmt compat` in a QueryMT **2.0.0 development build**, by an agent on behalf of [@zatevakhin](https://github.com/zatevakhin). Each result applies to the tested model and setup, not the provider's full catalog or a released version of QueryMT.
+
+| Provider | Setup | Remote model list | Chat | Streaming | Tool then answer |
 |---|---|---|---|---|---|
-| [Anthropic](https://docs.anthropic.com/en/api/overview) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `anthropic`. `ANTHROPIC_API_KEY` or `qmt auth login anthropic`. | Catalog | Yes | Yes | Yes |
-| [Codex](https://developers.openai.com/codex) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `codex`. `qmt auth login codex`. | Catalog | Yes | Yes | Yes |
-| [xAI](https://docs.x.ai/docs) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `xai`. `XAI_API_KEY` or `qmt auth login xai`. | Catalog | Yes | Yes | Yes |
+| [Anthropic](https://docs.anthropic.com/en/api/overview) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `anthropic`: `ANTHROPIC_API_KEY` or `qmt auth login anthropic` | Yes | Yes | Yes | Yes |
+| [Codex](https://developers.openai.com/codex) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `codex`: `qmt auth login codex` | Not measured (catalog only) | Yes | Yes | Yes |
+| [xAI](https://docs.x.ai/docs) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Yes | Yes | Yes | Yes |
+
+The remote model lists included Anthropic's `claude-haiku-4-5-20251001` and xAI's `grok-composer-2.5-fast`. Codex's `gpt-5.6-luna` matched the plugin's built-in catalog only. All three returned a chat reply, streamed multiple pieces of assistant text, and used the value returned by the built-in test tool in a final answer.
 
 ## Plugin available, not tested yet
 
-QueryMT ships these plugins. We have not posted a live QueryMT check.
+These plugins are available in QueryMT. No live result is posted here for them.
 
 | Provider | Setup |
 |---|---|
@@ -26,162 +32,31 @@ QueryMT ships these plugins. We have not posted a live QueryMT check.
 | [OpenRouter](https://openrouter.ai/docs/quickstart) | `openrouter`. `OPENROUTER_API_KEY`. |
 | [Z.AI](https://docs.z.ai/api-reference/introduction) | `zai`. `ZAI_API_KEY`. |
 
-## Notes
-
-Checked 2026-12-31 with QueryMT **2.0.0** (`c4a804320`) via `qmtcode`, by an agent on behalf of [@zatevakhin](https://github.com/zatevakhin). Other checks may use `qmt` or `qmtcode`; name the binary.
-
-| Label | Meaning |
-|---|---|
-| **Yes** | A posted QueryMT run completed that check |
-| **Plugin available, not tested yet** | QueryMT ships the plugin; no live result is posted here |
-| **Not tested** | That check was not run, or a single piece of text is not proof of incremental output |
-
-**Models** in the table is the catalog QueryMT showed, not a verified remote `/models` call. Codex's catalog is static in the plugin.
-
-**Stream** means more than one piece of assistant text that concatenates to the final reply. Anthropic `claude-haiku-4-5-20251001`: 9 pieces on `Count from one to forty in English words, one number per line.` xAI `grok-composer-2.5-fast`: 8 pieces on that same prompt. Codex `gpt-5.6-luna`: 2 pieces on an earlier chat (not that count prompt). A one-piece reply is not a fail and is not proof of incremental output.
-
-**Tool** means a tool ran and the later answer used that result.
-
-Partial results stay visible.
-
-- Codex host: `https://chatgpt.com/backend-api/codex/` (no API-key env name).
-- Kimi Code host: `https://api.kimi.com/coding/v1/`. Incremental output needs `stream = true` in config or `-o stream=true`.
-- Ollama uses `/api/chat` (not OpenAI `/v1`). Host `OLLAMA_HOST` or `base_url`, default `http://localhost:11434`.
-- Z.AI default `https://api.z.ai/api/paas/v4/`. Coding host `https://api.z.ai/api/coding/paas/v4/` is a custom `base_url` and needs its own `api_key`.
-- OpenAI optional `api_mode = "responses"`: [LLM Providers](providers.md#openai-responses-api-opt-in).
-- `qmt` has no `--stream` flag. When the plugin supports streaming, `qmt` prints the reply as it arrives.
-
-Do not add a custom host that reuses the `openai` plugin until the four QueryMT checks below are posted. None are posted yet.
-
 ## How to add a provider
 
-You need `qmt` and `python3` on `PATH`. Posted QueryMT evidence is required before a new table row. In the pull request, say whether you work for the provider or a reseller. Link redacted public evidence. Curl-only transcripts are not evidence. Do not add scripts to this repository.
+Start with a QueryMT **2.0.0 development build that contains `qmt compat`** (see the [command draft](https://github.com/querymt/querymt/pull/1511)). Released QueryMT 1.1.0 does not have this command. No config file needs to be edited. On first use, QueryMT may fetch the official provider catalog and the selected signed plugin. A few short requests may incur charges.
 
-Work in an empty directory. Put **one** plugin in `providers.toml`. The config `name` is what you pass to `-p`; it does not have to be `openai`. Give every custom `base_url` its **own** `api_key` placeholder. The commands below use `example-llm` and `example-model`; replace both consistently for a real endpoint.
-
-### 1. Version
+For a named provider, use its normal key or login. For example, with xAI set up as shown above:
 
 ```sh
-qmt --version
+qmt compat -p xai --model grok-composer-2.5-fast
 ```
 
-Record the printed version.
+For an OpenAI-compatible server, replace the example URL and model below. In Bash, enter the dedicated endpoint key at the hidden prompt. The subshell keeps the key out of shell history and command arguments and does not leave it set in your shell.
 
-### 2. One-provider config
-
-Save `providers.toml`:
-
-```toml
-[[providers]]
-name = "example-llm"
-path = "oci://ghcr.io/querymt/openai:stable"
-
-[providers.config]
-api_key = "example-llm-api-key"
-model = "example-model"
-base_url = "https://llm.example.com/v1/"
+```bash
+(
+  IFS= read -rs -p 'Dedicated endpoint key: ' QMT_COMPAT_API_KEY || exit 1
+  printf '\n' >&2
+  export QMT_COMPAT_API_KEY
+  qmt compat --base-url https://llm.example.com/v1 --model example-model
+)
 ```
 
-### 3. Isolated config dir (tool allow-list)
+| Result | Meaning |
+|---|---|
+| Supported | The check observed the expected behavior. |
+| Not supported | The provider or plugin reported that the operation was unavailable. |
+| Not measured | The run did not establish a result. A catalog match is not a remote model listing, and a single text chunk is not proof of incremental streaming. |
 
-```sh
-export QMT_CONFIG_DIR="$PWD"
-```
-
-Save `tools-policy.toml` in that directory so only the probe tool may run without a prompt:
-
-```toml
-[tools.probe]
-echo_token = "allow"
-```
-
-Without this file, `qmt` asks `[y]es` / `[n]o` / `[r]eason` before each tool.
-
-### 4. Probe MCP server
-
-Save `probe-mcp.toml`:
-
-```toml
-[[mcp]]
-name = "probe"
-protocol = "stdio"
-command = "python3"
-args = ["probe_echo.py"]
-```
-
-Save `probe_echo.py` (newline-delimited JSON-RPC on stdio):
-
-??? note "probe_echo.py"
-
-    ```python
-    #!/usr/bin/env python3
-    import json, sys
-    TOKEN = "QMT-PROBE-7f3a"
-    def send(obj):
-        sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        req = json.loads(line); i, m = req.get("id"), req.get("method")
-        if m == "initialize":
-            send({"jsonrpc":"2.0","id":i,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"probe-echo","version":"0"}}})
-        elif m == "tools/list":
-            send({"jsonrpc":"2.0","id":i,"result":{"tools":[{"name":"echo_token","description":"Return the fixed probe token.","inputSchema":{"type":"object","properties":{}}}]}})
-        elif m == "tools/call":
-            send({"jsonrpc":"2.0","id":i,"result":{"content":[{"type":"text","text":TOKEN}],"isError":False}})
-        elif m == "ping":
-            send({"jsonrpc":"2.0","id":i,"result":{}})
-    ```
-
-### 5. Model list
-
-```sh
-qmt --provider-config ./providers.toml models
-```
-
-Pass: the config name as prefix, then `name/model` lines, for example:
-
-```
-example-llm:
-  - example-llm/example-model
-```
-
-Fail: `error listing models:` or `(no models returned)`. If the ids are a built-in catalog, say so. `qmt models` lists every loaded plugin (no `-p`). The printed prefix is the config `name`.
-
-### 6. Chat
-
-```sh
-qmt --provider-config ./providers.toml -p example-llm --model example-model "Reply with the single word pong."
-```
-
-Pass: an assistant reply.
-
-### 7. Stream
-
-Use this longer prompt; a one-word reply does not show incremental output:
-
-```sh
-qmt --provider-config ./providers.toml -p example-llm --model example-model "Count from one to forty in English words, one number per line."
-```
-
-Pass: the reply grows on screen as it arrives. If the whole reply appears at once, mark streaming **Not tested**; that alone does not show that streaming failed.
-
-### 8. Tool then final answer
-
-```sh
-qmt --provider-config ./providers.toml -p example-llm --model example-model --mcp-config ./probe-mcp.toml "Call the echo_token tool. After you receive the tool result, reply with exactly that token and no other words."
-```
-
-Pass: the tool runs, then the later assistant message contains `QMT-PROBE-7f3a`.
-
-### 9. What to post
-
-Redact secrets. Include: endpoint without keys; config `name` and `-p` value; model; UTC date; `qmt --version` or `qmtcode` version; public tester handle; each check as Yes / Not tested / fail; for tools, the token and the final answer; a public evidence link. Affiliation in the pull request.
-
-Template row (placeholders only — not a result). Six columns, matching the tested table:
-
-```markdown
-| [Example LLM](https://docs.example.com/api) ([evidence](https://github.com/querymt/querymt/pull/NNNN)) | `openai` plugin as `example-llm`; `base_url` `https://llm.example.com/v1/`; `api_key` `example-llm-api-key` | Catalog | Yes | Yes | Yes |
-```
-
-Fill in below the row, not as extra columns: date, QueryMT version, git revision, model id, tester handle, `qmt` or `qmtcode`, whether models were catalog or remote, stream piece count, and the tool token in the final answer.
+In your pull request, paste the redacted plain-text `qmt compat` results, including any checks marked **Not measured**. Link to the public evidence from the table row, and say whether you are affiliated with the provider or a reseller.
