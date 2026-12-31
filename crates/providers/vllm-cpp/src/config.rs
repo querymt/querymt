@@ -1,5 +1,6 @@
 //! The `[providers.config]` of a `vllm_cpp` provider: parsing, defaults and validation.
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use querymt::error::LLMError;
@@ -93,9 +94,20 @@ pub struct VllmCppConfig {
     /// `auto` (default), `cpu` or `cuda`.
     #[serde(default)]
     pub device: Device,
-    /// Context limit in tokens (required, 1 to 2147483647). The KV block pool is
-    /// sized from it unless `num_blocks` or `kv_cache_memory_bytes` is set.
-    pub max_model_len: u32,
+    /// Explicit shared native CPU thread count (1 to 512).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_threads: Option<NonZeroU32>,
+    /// Context limit in tokens. When omitted, fit it before loading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_model_len: Option<u32>,
+    /// Not supported; retained in the schema to diagnose copied llama.cpp settings.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "reject_n_ctx"
+    )]
+    n_ctx: Option<()>,
+
     /// Generations that may run on the engine at the same time (1 to 64, default 1).
     /// Further requests wait for a free slot.
     #[serde(default = "default_max_num_seqs")]
@@ -164,6 +176,12 @@ pub struct VllmCppConfig {
     pub chat_template_kwargs: Option<Map<String, Value>>,
 }
 
+fn reject_n_ctx<'de, D: Deserializer<'de>>(_: D) -> Result<Option<()>, D::Error> {
+    Err(serde::de::Error::custom(
+        "`n_ctx` is not supported; use `max_model_len`",
+    ))
+}
+
 const fn default_max_num_seqs() -> u32 {
     DEFAULT_MAX_NUM_SEQS
 }
@@ -206,10 +224,14 @@ impl VllmCppConfig {
         if self.model.trim().is_empty() {
             return Err(invalid("`model` must name a model path or an `owner/repo`"));
         }
-        if self.max_model_len == 0 || self.max_model_len > NATIVE_INT_MAX {
+        if self.n_threads.is_some_and(|count| count.get() > 512) {
+            return Err(invalid("`n_threads` must be between 1 and 512"));
+        }
+        if let Some(len) = self.max_model_len
+            && !(1..=NATIVE_INT_MAX).contains(&len)
+        {
             return Err(invalid(format_args!(
-                "`max_model_len` must be between 1 and {NATIVE_INT_MAX}, got {}",
-                self.max_model_len
+                "`max_model_len` must be between 1 and {NATIVE_INT_MAX}, got {len}"
             )));
         }
         if !(1..=MAX_NUM_SEQS_LIMIT).contains(&self.max_num_seqs) {
@@ -238,16 +260,19 @@ impl VllmCppConfig {
                 "set either `num_blocks` or `kv_cache_memory_bytes`, not both: native would ignore `kv_cache_memory_bytes`",
             ));
         }
-        if self.num_blocks.is_none() && self.kv_cache_memory_bytes.is_none() {
+        if let Some(len) = self.max_model_len
+            && self.num_blocks.is_none()
+            && self.kv_cache_memory_bytes.is_none()
+        {
             crate::model::derived_num_blocks(
-                self.max_model_len,
+                len,
                 self.max_num_seqs,
                 crate::model::native_block_size(),
             )
             .ok_or_else(|| {
                 invalid(format_args!(
                     "`max_model_len` = {} with `max_num_seqs` = {} needs more KV blocks than native can address; lower `max_model_len` or set `num_blocks`",
-                    self.max_model_len, self.max_num_seqs
+                    len, self.max_num_seqs
                 ))
             })?;
         }

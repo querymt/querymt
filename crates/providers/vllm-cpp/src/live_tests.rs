@@ -3,10 +3,11 @@
 //!
 //! They load `Qwen/Qwen3-0.6B` at a fixed revision (about 1.5 GB, downloaded into the
 //! Hugging Face cache) unless `QMT_VLLM_CPP_MODEL` names a local copy, on the CPU unless
-//! `QMT_VLLM_CPP_DEVICE=cuda`. Reasoning is switched off through `chat_template_kwargs`.
+//! `QMT_VLLM_CPP_DEVICE` selects `auto` or `cuda`. Use `QMT_VLLM_CPP_MAX_MODEL_LEN`
+//! only for a separate explicitly sized run when a device budget is unavailable.
 //!
 //! ```sh
-//! QMT_RUN_LIVE_VLLM_CPP=1 VLLM_CPP_CPU_THREADS=8 cargo nextest run -p qmt-vllm-cpp \
+//! QMT_RUN_LIVE_VLLM_CPP=1 cargo nextest run -p qmt-vllm-cpp \
 //!   --no-default-features --features native --lib --run-ignored only -E 'test(/live_tests/)'
 //! ```
 
@@ -43,11 +44,14 @@ fn config(extra: &Value) -> String {
     let device = std::env::var("QMT_VLLM_CPP_DEVICE").unwrap_or_else(|_| "cpu".to_owned());
     let object = cfg.as_object_mut().unwrap();
     object.insert("device".into(), json!(device));
-    object.insert("max_model_len".into(), json!(2048));
-    object.insert(
-        "chat_template_kwargs".into(),
-        json!({"enable_thinking": false}),
-    );
+    if let Ok(len) = std::env::var("QMT_VLLM_CPP_MAX_MODEL_LEN") {
+        object.insert(
+            "max_model_len".into(),
+            json!(len.parse::<u32>().expect("context size")),
+        );
+    }
+    object.insert("n_threads".into(), json!(8));
+    object.insert("enable_thinking".into(), json!(false));
     object.extend(extra.as_object().unwrap().clone());
     cfg.to_string()
 }
@@ -279,19 +283,89 @@ async fn real_concurrent_requests_both_complete() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn real_prefill_cancellation_permits_another_turn() {
+    if !enabled("real_prefill_cancellation_permits_another_turn") {
+        return;
+    }
+    crate::tests::capture_logs();
+    let factory = VllmCppFactory::new();
+    let provider = factory.from_config(&config(&json!({}))).expect("open");
+    let window = provider.capabilities().context_window.unwrap().get();
+    let words = if std::env::var("QMT_VLLM_CPP_DEVICE").is_ok_and(|d| d != "cpu") {
+        12000
+    } else {
+        2048
+    };
+    let count = usize::try_from(window.saturating_sub(256))
+        .unwrap()
+        .min(words);
+    let prompt = user(&"word ".repeat(count));
+    let mut stream = provider
+        .chat_stream(&with_max_tokens(&prompt, 64))
+        .await
+        .unwrap();
+    let first = stream.next().await.unwrap().unwrap();
+    assert!(
+        matches!(
+            first,
+            StreamChunk::Structured(Event::ResponseMetadata { usage: None, .. })
+        ),
+        "expected a prefill keepalive before content, got {first:?}"
+    );
+    drop(stream);
+    let short = user("What is the sum of 17 and 25?");
+    let output = provider.chat(&with_max_tokens(&short, 64)).await.unwrap();
+    assert!(output.text().unwrap_or_default().contains("42"));
+    assert!(crate::tests::logged(
+        "DEBUG",
+        "generation stopped: the reply is no longer read"
+    ));
+    assert_eq!(factory.loads.load(Ordering::SeqCst), 1);
+    println!(
+        "cancelled before content, window {window}, next reply: {:?}",
+        output.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
+async fn embedded_chat_has_no_hidden_reply_ceiling() {
+    if !enabled("embedded_chat_has_no_hidden_reply_ceiling") {
+        return;
+    }
+    let factory = VllmCppFactory::new();
+    let config = config(&json!({"temperature": 0.0}));
+    let _provider = factory.from_config(&config).expect("open");
+    let engine = std::sync::Arc::clone(&factory.cache.lock().unwrap().as_ref().unwrap().engine);
+    let messages = user("What is 17 plus 25?");
+    let cfg = crate::VllmCppConfig::from_json(&config).unwrap();
+    let request = crate::request::build_request(&cfg, &with_max_tokens(&messages, 4100)).unwrap();
+    let mut json: Value = serde_json::from_str(&request.json).unwrap();
+    assert_eq!(json["max_tokens"], 4100);
+    // Native validates min_tokens <= max_tokens at engine admission, after any
+    // server clamp. Probe admission, then cancel: this does not depend on EOS.
+    // min_tokens is a native test probe, not a QueryMT configuration key.
+    json["min_tokens"] = 4097.into();
+    let admitted = tokio::task::spawn_blocking(move || {
+        engine
+            .driver
+            .chat_stream(&json.to_string(), &mut |_| vllm_cpp::StreamControl::Stop)
+    })
+    .await
+    .unwrap()
+    .expect("native must admit min_tokens above 4096");
+    assert!(admitted.stopped_by_callback);
+    println!("native admitted min_tokens=4097 with max_tokens=4100");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs QMT_RUN_LIVE_VLLM_CPP=1 and a model download"]
 async fn real_tool_round_trip() {
     if !enabled("real_tool_round_trip") {
         return;
     }
     let factory = VllmCppFactory::new();
-    // `kolibri1` is native's alias of the Hermes parser without the lazy
-    // structural-tag constraint that `hermes`/`qwen3` get for `tool_choice: auto`;
-    // with that constraint the model cannot end after a call and repeats it until
-    // the output cap (G3, design "Known upstream issues"). A re-pin that changes
-    // either fact fails this test.
-    let provider = factory
-        .from_config(&config(&json!({"tool_parser": "kolibri1"})))
-        .expect("open");
+    let provider = factory.from_config(&config(&json!({}))).expect("open");
     let tools = [tool(
         "get_weather",
         &json!({"city": {"type": "string"}}),
@@ -308,10 +382,12 @@ async fn real_tool_round_trip() {
         "{output:?}"
     );
     let calls: Vec<_> = output.function_calls().cloned().collect();
-    let call = calls.first().expect("a completed call");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let call = &calls[0];
     assert_eq!(call.name, "get_weather");
     let arguments: Value = serde_json::from_str(&call.arguments).expect("JSON arguments");
-    assert!(arguments.is_object());
+    assert_eq!(arguments["city"], "Paris");
+    println!("get_weather({arguments}) -> Sunny, 21 degrees Celsius.");
 
     let mut history = messages.clone();
     history.push(ChatMessage::from_assistant_output(output.clone()));
@@ -331,6 +407,7 @@ async fn real_tool_round_trip() {
         .expect("second reply");
     assert_eq!(reply.finish_reason, Some(FinishReason::Stop), "{reply:?}");
     assert!(!reply.text().unwrap_or_default().is_empty());
+    println!("after tool result: {:?}", reply.text());
 }
 
 #[tokio::test(flavor = "multi_thread")]

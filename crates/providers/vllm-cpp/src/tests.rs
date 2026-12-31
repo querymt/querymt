@@ -60,6 +60,7 @@ struct CountingLoader {
     loads: AtomicUsize,
     drivers: Mutex<VecDeque<ScriptedDriver>>,
     paths: Mutex<Vec<PathBuf>>,
+    before_replacement: Mutex<Option<(mpsc::Receiver<()>, bool)>>,
 }
 
 impl EngineLoader for CountingLoader {
@@ -68,16 +69,32 @@ impl EngineLoader for CountingLoader {
         Ok(PathBuf::from(&cfg.model))
     }
 
-    fn load(&self, _cfg: &VllmCppConfig, path: &Path) -> Result<Box<dyn ChatDriver>, LLMError> {
+    fn load(
+        &self,
+        cfg: &VllmCppConfig,
+        path: &Path,
+    ) -> Result<(Box<dyn ChatDriver>, u32), LLMError> {
+        if let Some((rx, fail)) = self.before_replacement.lock().unwrap().take() {
+            rx.try_recv()
+                .expect("idle engine must be freed before replacement");
+            if fail {
+                self.loads.fetch_add(1, Ordering::SeqCst);
+                return Err(LLMError::ProviderError("replacement failed".into()));
+            }
+        }
+        let plan = crate::model::LoadPlan::with_budget(cfg, path, |_| {
+            Ok(crate::context::Budget::Host(8 << 30))
+        })?;
         self.loads.fetch_add(1, Ordering::SeqCst);
         self.paths.lock().unwrap().push(path.to_owned());
+        log::info!("{}", crate::model::load_summary(path, cfg, &plan));
         let driver = self
             .drivers
             .lock()
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| ScriptedDriver::new(vec![]));
-        Ok(Box::new(driver))
+        Ok((Box::new(driver), plan.max_model_len))
     }
 }
 
@@ -143,6 +160,64 @@ fn unknown_configuration_key_is_rejected_by_a_direct_open() {
 }
 
 #[test]
+fn first_explicit_thread_count_before_pool_use_wins() {
+    const CASE: &str = "QMT_TEST_VLLM_CPP_THREAD_SETTINGS";
+    if std::env::var_os(CASE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::first_explicit_thread_count_before_pool_use_wins",
+                "--nocapture",
+            ])
+            .env(CASE, "1")
+            .env("VLLM_CPP_CPU_THREADS", "8")
+            .env_remove("VT_SERVER_MAX_NEW_TOKENS")
+            .env_remove("VT_SERVER_SSE_PING_S")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    capture_logs();
+    let loader = Arc::new(CountingLoader::default());
+    let factory = factory_with(&loader, RELEASE_WAIT);
+    let second = factory_with(&loader, RELEASE_WAIT);
+    let schema = serde_json::from_str(&factory.config_schema()).unwrap();
+    for (factory, cfg) in [
+        (&factory, json!({})),
+        (&factory, json!({"n_threads":4})),
+        (&factory, json!({"n_threads":8})),
+        (&second, json!({"n_threads":16})),
+        (&second, json!({})),
+    ] {
+        let cfg = querymt::provider_config::prune_config_by_schema(&base(&cfg), &schema);
+        assert!(factory.from_config(&cfg.to_string()).is_ok());
+    }
+    assert!(logged(
+        "WARN",
+        "requested `n_threads` Some(8), keeping active count 4"
+    ));
+    assert!(logged(
+        "WARN",
+        "requested `n_threads` Some(16), keeping active count 4"
+    ));
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 2);
+    assert_eq!(std::env::var("VLLM_CPP_CPU_THREADS").as_deref(), Ok("8"));
+    for key in ["VT_SERVER_MAX_NEW_TOKENS", "VT_SERVER_SSE_PING_S"] {
+        assert!(std::env::var_os(key).is_none());
+    }
+    for value in [json!(0), json!(513), json!("4"), json!(4.5)] {
+        let err = open_error(&base(&json!({"n_threads":value})));
+        assert!(err.contains("n_threads"), "{err}");
+    }
+}
+
+#[test]
 fn missing_model_is_rejected() {
     let err = open_error(&json!({"max_model_len": 2048}));
     assert!(err.contains("model"), "{err}");
@@ -151,9 +226,48 @@ fn missing_model_is_rejected() {
 }
 
 #[test]
-fn missing_context_size_is_rejected() {
-    let err = open_error(&json!({"model": "owner/repo"}));
-    assert!(err.contains("max_model_len"), "{err}");
+fn wrong_context_spelling_is_refused_through_the_host() {
+    let schema = serde_json::from_str(&create_factory().config_schema()).unwrap();
+    for cfg in [
+        json!({"model":"owner/repo","n_ctx":8192}),
+        base(&json!({"n_ctx":8192})),
+    ] {
+        let pruned = querymt::provider_config::prune_config_by_schema(&cfg, &schema);
+        for input in [&cfg, &pruned] {
+            let err = open_error(input);
+            assert!(
+                err.contains("n_ctx") && err.contains("use `max_model_len`"),
+                "{err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unknown_training_length_needs_an_explicit_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = json!({"model":dir.path()});
+    let schema: Value = serde_json::from_str(&create_factory().config_schema()).unwrap();
+    assert_eq!(schema["required"], json!(["model"]));
+    VllmCppConfig::from_json(&cfg.to_string()).unwrap();
+    let loader = Arc::new(CountingLoader::default());
+    let factory = factory_with(&loader, RELEASE_WAIT);
+    let err = factory
+        .from_config(&cfg.to_string())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("max_model_len = 4096"), "{err}");
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 0);
+    let explicit = base(&json!({"model": dir.path(), "max_model_len":65536}));
+    let provider = factory.from_config(&explicit.to_string()).unwrap();
+    assert_eq!(
+        provider
+            .capabilities()
+            .context_window
+            .map(std::num::NonZeroU64::get),
+        Some(65536)
+    );
 }
 
 #[test]
@@ -468,6 +582,205 @@ fn loaded_engine_is_reused_without_resolving_the_model() {
     assert_eq!(factory.loads.load(Ordering::SeqCst), 1);
 }
 
+fn snapshot(trained: u32) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let config = json!({
+        "architectures":["Qwen3ForCausalLM"], "torch_dtype":"bfloat16",
+        "text_config":{"max_position_embeddings":trained,"num_hidden_layers":2,
+            "num_key_value_heads":4,"num_attention_heads":8,"hidden_size":512}
+    });
+    std::fs::write(dir.path().join("config.json"), config.to_string()).unwrap();
+    std::fs::write(dir.path().join("model.safetensors"), [0; 128]).unwrap();
+    dir
+}
+
+#[test]
+fn context_follows_both_checkpoint_formats() {
+    let dir = snapshot(40960);
+    let loader = Arc::new(CountingLoader::default());
+    let factory = factory_with(&loader, RELEASE_WAIT);
+    let cfg = json!({"model":dir.path()}).to_string();
+    let p = factory.from_config(&cfg).unwrap();
+    assert_eq!(
+        p.capabilities().context_window,
+        std::num::NonZeroU64::new(32768)
+    );
+    std::fs::remove_file(dir.path().join("config.json")).unwrap();
+    let second = factory.from_config(&cfg).unwrap();
+    assert_eq!(
+        second.capabilities().context_window,
+        p.capabilities().context_window
+    );
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 1);
+
+    let file = dir.path().join("tiny.gguf");
+    let mut bytes = b"GGUF".to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.extend(1_u64.to_le_bytes());
+    bytes.extend(6_u64.to_le_bytes());
+    let string = |bytes: &mut Vec<u8>, value: &str| {
+        bytes.extend((value.len() as u64).to_le_bytes());
+        bytes.extend(value.as_bytes());
+    };
+    for (key, value) in [
+        ("general.architecture", "qwen3"),
+        ("tokenizer.chat_template", "<tool_call>"),
+    ] {
+        string(&mut bytes, key);
+        bytes.extend(8_u32.to_le_bytes());
+        string(&mut bytes, value);
+    }
+    for (key, value) in [
+        ("qwen3.context_length", 8192_u32),
+        ("qwen3.block_count", 2),
+        ("qwen3.attention.head_count_kv", 4),
+        ("qwen3.attention.key_length", 64),
+    ] {
+        string(&mut bytes, key);
+        bytes.extend(4_u32.to_le_bytes());
+        bytes.extend(value.to_le_bytes());
+    }
+    string(&mut bytes, "dense");
+    bytes.extend(1_u32.to_le_bytes()); // one dimension
+    bytes.extend(2_u64.to_le_bytes()); // two elements
+    bytes.extend(0_u32.to_le_bytes()); // F32
+    bytes.extend(0_u64.to_le_bytes()); // offset
+    bytes.resize(bytes.len().next_multiple_of(32) + 8, 0);
+    std::fs::write(&file, bytes).unwrap();
+    let cfg = json!({"model":file}).to_string();
+    let parsed = VllmCppConfig::from_json(&cfg).unwrap();
+    let plan = crate::model::LoadPlan::with_budget(&parsed, &file, |_| {
+        Ok(crate::context::Budget::Host(8 << 30))
+    })
+    .unwrap();
+    assert_eq!(plan.params.tool_parser(), Some("kolibri1"));
+    assert_eq!(plan.params.num_blocks(), 257);
+    let p = factory.from_config(&cfg).unwrap();
+    assert_eq!(
+        p.capabilities().context_window,
+        std::num::NonZeroU64::new(8192)
+    );
+    std::fs::write(file, b"unreadable metadata").unwrap();
+    assert!(factory.from_config(&cfg).is_ok());
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn load_reports_context_origin_and_device_evidence() {
+    let dir = snapshot(40960);
+    let cfg =
+        VllmCppConfig::from_json(&json!({"model":dir.path(), "device":"cpu"}).to_string()).unwrap();
+    let plan = crate::model::LoadPlan::with_budget(&cfg, dir.path(), |device| {
+        assert_eq!(device, "cpu");
+        Ok(crate::context::Budget::Host(8 << 30))
+    })
+    .unwrap();
+    let line = crate::model::load_summary(dir.path(), &cfg, &plan);
+    for key in [
+        "device cpu (requested; built with cpu",
+        "predicted cpu",
+        "max_model_len 32768 (capped)",
+        "1025 blocks (derived)",
+    ] {
+        assert!(line.contains(key), "{line}");
+    }
+}
+
+#[test]
+fn default_context_exceeds_memory() {
+    let dir = snapshot(40960);
+    let loader = Arc::new(CountingLoader::default());
+    let factory = factory_with(&loader, RELEASE_WAIT);
+    for pool in [
+        json!({"num_blocks":256}),
+        json!({"kv_cache_memory_bytes":1}),
+        json!({"num_blocks":i32::MAX}),
+    ] {
+        let mut cfg = pool;
+        cfg["model"] = json!(dir.path());
+        let err = factory
+            .from_config(&cfg.to_string())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("max_model_len = 4096"), "{err}");
+    }
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn memory_reduces_the_reported_window() {
+    capture_logs();
+    for (trained, blocks, expected) in [
+        (40960, 513, 16384),
+        (40960, 512, 8192),
+        (9500, 400, 9500),
+        (1024, 33, 1024),
+    ] {
+        let dir = snapshot(trained);
+        let loader = Arc::new(CountingLoader::default());
+        let factory = factory_with(&loader, RELEASE_WAIT);
+        let cfg = json!({"model":dir.path(),"num_blocks":blocks});
+        let p = factory.from_config(&cfg.to_string()).unwrap();
+        assert_eq!(
+            p.capabilities().context_window,
+            std::num::NonZeroU64::new(expected)
+        );
+        assert_eq!(loader.loads.load(Ordering::SeqCst), 1);
+    }
+    assert!(logged("INFO", "memory-limited"));
+}
+
+#[test]
+fn idle_engine_drops_before_preflight() {
+    for fail in [false, true] {
+        let loader = Arc::new(CountingLoader::default());
+        let factory = factory_with(&loader, RELEASE_WAIT);
+        let (tx, rx) = mpsc::channel();
+        let mut driver = ScriptedDriver::new(vec![]);
+        driver.dropped = Some(tx);
+        loader.drivers.lock().unwrap().push_back(driver);
+        let cfg = base(&json!({})).to_string();
+        drop(factory.from_config(&cfg).unwrap());
+        drop(factory.from_config(&cfg).unwrap());
+        assert_eq!(loader.loads.load(Ordering::SeqCst), 1);
+        *loader.before_replacement.lock().unwrap() = Some((rx, fail));
+        let dir = tempfile::tempdir().unwrap();
+        let next = base(&json!({"model":dir.path()})).to_string();
+        assert_eq!(factory.from_config(&next).is_err(), fail);
+        assert_eq!(loader.loads.load(Ordering::SeqCst), 2);
+        assert_eq!(factory.cache.lock().unwrap().is_none(), fail);
+    }
+}
+
+#[tokio::test]
+async fn replaced_engine_serves_its_generation() {
+    let loader = Arc::new(CountingLoader::default());
+    let factory = factory_with(&loader, RELEASE_WAIT);
+    let (release, wait) = mpsc::channel();
+    let (dropped, freed) = mpsc::channel();
+    let mut driver = ScriptedDriver::new(vec![vec![
+        Step::Event(native::content("first"), false),
+        Step::Wait(wait),
+        Step::Event(native::finish("stop"), false),
+        Step::Event(String::new(), true),
+    ]]);
+    driver.dropped = Some(dropped);
+    loader.drivers.lock().unwrap().push_back(driver);
+    let p = factory.from_config(&base(&json!({})).to_string()).unwrap();
+    let messages = hello();
+    let mut stream = p.chat_stream(&ChatCall::new(&messages)).await.unwrap();
+    stream.next().await.unwrap().unwrap();
+    drop(p);
+    let _next = factory
+        .from_config(&base(&json!({"model":"owner/next"})).to_string())
+        .unwrap();
+    assert!(matches!(freed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    release.send(()).unwrap();
+    assert_eq!(texts(stream.collect().await).last(), Some(&Ok(done_stop())));
+    freed.recv_timeout(Duration::from_secs(2)).unwrap();
+}
+
 #[tokio::test]
 async fn replaced_engine_serves_its_providers() {
     capture_logs();
@@ -649,14 +962,20 @@ fn documented_vllm_cpp_example_parses() {
     let parsed: toml::Value = toml::from_str(body).expect("the example is TOML");
     let provider = &parsed["providers"][0];
     assert_eq!(provider["name"].as_str(), Some("vllm_cpp"));
+    assert_eq!(provider["config"].as_table().unwrap().len(), 1);
     let config = serde_json::to_string(&provider["config"]).unwrap();
-    VllmCppConfig::from_json(&config).expect("the example configuration is valid");
+    let config = VllmCppConfig::from_json(&config).expect("the example configuration is valid");
+    assert!(config.max_model_len.is_none() && config.tool_parser.is_none());
 }
 
 #[test]
 fn documented_vllm_cpp_environment_variables_are_named() {
     let section = docs_section();
-    for variable in ["VT_SERVER_MAX_NEW_TOKENS", "VT_SERVER_SSE_PING_S"] {
+    for variable in [
+        "VT_SERVER_MAX_NEW_TOKENS",
+        "VT_SERVER_SSE_PING_S",
+        "VLLM_CPP_CPU_THREADS",
+    ] {
         assert!(section.contains(variable), "{variable} is not documented");
     }
 }

@@ -4,6 +4,7 @@
 //! window. Completion, embeddings and media input are not supported.
 
 mod config;
+mod context;
 mod decode;
 mod error;
 mod generation;
@@ -92,12 +93,19 @@ impl VllmCppFactory {
             return Ok(Arc::clone(&cached.engine));
         }
         let path = self.loader.resolve(cfg)?;
-        let driver = self.loader.load(cfg, &path)?;
+        // Preflight must not count an idle engine against its replacement.
+        if slot
+            .as_ref()
+            .is_some_and(|old| Arc::strong_count(&old.engine) == 1)
+        {
+            *slot = None;
+        }
+        let (driver, max_model_len) = self.loader.load(cfg, &path)?;
         self.loads.fetch_add(1, Ordering::SeqCst);
         let engine = Arc::new(SharedEngine::new(
             driver,
             cfg.max_num_seqs,
-            cfg.max_model_len,
+            max_model_len,
             Arc::clone(&self.tracker),
             Arc::clone(&self.spawner),
         ));
@@ -127,6 +135,7 @@ impl LLMProviderFactory for VllmCppFactory {
     fn from_config(&self, cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
         let cfg = VllmCppConfig::from_json(cfg)?;
         let key = EngineKey::new(&cfg)?;
+        model::init_settings(cfg.n_threads)?;
         let engine = self.engine_for(&cfg, key)?;
         Ok(Box::new(VllmCppProvider::new(cfg, engine)))
     }

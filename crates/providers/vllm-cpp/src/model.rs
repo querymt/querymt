@@ -1,19 +1,39 @@
 //! Model resolution, the load plan, the shared engine and its identity (design D5, D6, D12, D13).
 
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use querymt::error::LLMError;
 use tokio::sync::Semaphore;
-use vllm_cpp::{ModelParams, Toggle};
+use vllm_cpp::{ModelParams, NativeSettingsError, Toggle};
 
 use crate::config::{Device, VllmCppConfig, compiled_backends, invalid};
+use crate::context::{Budget, Estimate, cannot_fit, read_json};
 use crate::error::load_error;
 use crate::generation::{ChatDriver, GenerationTracker, Spawn};
 
-/// Native's default for `VT_SERVER_MAX_NEW_TOKENS` when it is unset.
-const NATIVE_DEFAULT_OUTPUT_CAP: u32 = 4096;
+pub(crate) fn init_settings(threads: Option<NonZeroU32>) -> Result<(), LLMError> {
+    match vllm_cpp::init_native_settings(threads) {
+        Ok(()) => Ok(()),
+        Err(NativeSettingsError::Conflict { active }) => {
+            log::warn!(
+                "vllm_cpp: requested `n_threads` {threads:?}, keeping active count {active}"
+            );
+            Ok(())
+        }
+        Err(NativeSettingsError::AlreadyRead) if threads.is_some() => {
+            log::warn!(
+                "vllm_cpp: requested `n_threads` {threads:?} after a native CPU pool read its setting; keeping its current count (not exposed by native)"
+            );
+            Ok(())
+        }
+        Err(err) => Err(LLMError::ProviderError(format!(
+            "vllm_cpp: native settings: {err}"
+        ))),
+    }
+}
 const OUTPUT_CAP_VARIABLE: &str = "VT_SERVER_MAX_NEW_TOKENS";
 
 /// The KV block size of the native defaults (32 tokens at this pin).
@@ -58,7 +78,7 @@ pub(crate) enum ModelKey {
 pub(crate) struct EngineKey {
     model: ModelKey,
     device: Device,
-    max_model_len: u32,
+    max_model_len: Option<u32>,
     max_num_seqs: u32,
     num_blocks: Option<u32>,
     kv_cache_memory_bytes: Option<u64>,
@@ -178,6 +198,9 @@ pub(crate) enum Pool {
 pub(crate) struct LoadPlan {
     pub(crate) params: ModelParams,
     pub(crate) pool: Pool,
+    pub(crate) max_model_len: u32,
+    origin: &'static str,
+    predicted: Option<String>,
 }
 
 fn native_int(value: u32) -> i32 {
@@ -186,19 +209,69 @@ fn native_int(value: u32) -> i32 {
 
 impl LoadPlan {
     pub(crate) fn new(cfg: &VllmCppConfig, path: &Path) -> Result<Self, LLMError> {
+        Self::with_budget(cfg, path, device_budget)
+    }
+
+    pub(crate) fn with_budget(
+        cfg: &VllmCppConfig,
+        path: &Path,
+        budget: impl FnOnce(&str) -> Result<Budget, LLMError>,
+    ) -> Result<Self, LLMError> {
         let params_error =
             |err: vllm_cpp::Error| LLMError::ProviderError(format!("vllm_cpp: {err}"));
+        let gguf = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"));
+        let metadata = if gguf {
+            match vllm_cpp::read_gguf_text_metadata(path) {
+                Ok(metadata) => Some(metadata),
+                Err(err) if cfg.max_model_len.is_none() => return Err(cannot_fit(err)),
+                Err(_) => None, // Keep native's own load diagnostic for an explicitly sized model.
+            }
+        } else {
+            None
+        };
+        let snapshot = (!gguf).then(|| read_json(&path.join("config.json")));
+        let snapshot_arch = snapshot
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(snapshot_architecture);
+        // Native Qwen3HfConfigFromGguf sets exactly this registry architecture.
+        let architecture = if gguf {
+            metadata
+                .as_ref()
+                .and_then(|m| match m.architecture.as_deref() {
+                    Some("qwen3") => Some("Qwen3ForCausalLM"),
+                    _ => None,
+                })
+        } else {
+            snapshot_arch
+        };
+        let predicted = predict_device(cfg.device, architecture)?;
+        let (max_model_len, origin) = if let Some(len) = cfg.max_model_len {
+            (len, "explicit")
+        } else {
+            let estimate = if let Some(metadata) = metadata.as_ref() {
+                Estimate::gguf(path, metadata)?
+            } else {
+                Estimate::snapshot(path, &snapshot.expect("snapshot format")?)?
+            };
+            let device = predicted.as_deref().ok_or_else(|| {
+                cannot_fit("native device could not be identified for this architecture")
+            })?;
+            estimate.fit(cfg, budget(device)?)?
+        };
         let mut params = ModelParams::default()
             .with_model_path(path)
             .map_err(params_error)?
             .with_device(cfg.device.native())
-            .with_max_model_len(native_int(cfg.max_model_len))
+            .with_max_model_len(native_int(max_model_len))
             .with_max_num_seqs(native_int(cfg.max_num_seqs));
         let pool = match (cfg.num_blocks, cfg.kv_cache_memory_bytes) {
             (Some(blocks), _) => Pool::Blocks(native_int(blocks)),
             (None, Some(bytes)) => Pool::MemoryBytes(i64::try_from(bytes).unwrap_or(i64::MAX)),
             (None, None) => Pool::Derived(
-                derived_num_blocks(cfg.max_model_len, cfg.max_num_seqs, native_block_size())
+                derived_num_blocks(max_model_len, cfg.max_num_seqs, native_block_size())
                     .ok_or_else(|| {
                         invalid("`max_model_len` needs more KV blocks than native can address")
                     })?,
@@ -212,18 +285,122 @@ impl LoadPlan {
             params = params.with_prefix_caching(if on { Toggle::On } else { Toggle::Off });
         }
         if let Some(parser) = &cfg.tool_parser {
+            if matches!(parser.as_str(), "hermes" | "qwen3") {
+                log::info!("vllm_cpp: explicit tool parser {parser} may repeat automatic calls");
+            }
             params = params.with_tool_parser(parser).map_err(params_error)?;
+        } else {
+            let template = if gguf {
+                metadata.and_then(|m| m.chat_template)
+            } else {
+                snapshot_template(path)
+            };
+            if let Some(template) = template
+                && template.contains("<tool_call>")
+                && vllm_cpp::detect_tool_parser(&template).map_err(params_error)? == "hermes"
+            {
+                params = params.with_tool_parser("kolibri1").map_err(params_error)?;
+            }
         }
         if let Some(parser) = &cfg.reasoning_parser {
             params = params.with_reasoning_parser(parser).map_err(params_error)?;
         }
-        Ok(Self { params, pool })
+        Ok(Self {
+            params,
+            pool,
+            max_model_len,
+            origin,
+            predicted,
+        })
+    }
+}
+
+fn snapshot_architecture(config: &serde_json::Value) -> Option<&str> {
+    config["architectures"].as_array()?.first()?.as_str()
+}
+
+fn snapshot_template(path: &Path) -> Option<String> {
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("tokenizer_config.json")).ok()?).ok()?;
+    match &doc["chat_template"] {
+        serde_json::Value::String(template) => Some(template.clone()),
+        serde_json::Value::Array(entries) => entries
+            .iter()
+            .find(|entry| entry["name"] == "default")
+            .or_else(|| entries.first())?["template"]
+            .as_str()
+            .map(str::to_owned),
+        serde_json::Value::Null => std::fs::read_to_string(path.join("chat_template.jinja"))
+            .ok()
+            .filter(|template| !template.is_empty()),
+        _ => None,
+    }
+}
+
+fn predict_device(
+    requested: Device,
+    architecture: Option<&str>,
+) -> Result<Option<String>, LLMError> {
+    if requested == Device::Cpu || (requested == Device::Auto && compiled_backends().len() == 1) {
+        return Ok(Some("cpu".into()));
+    }
+    let Some(architecture) = architecture else {
+        return Ok(None);
+    };
+    let device =
+        vllm_cpp::resolve_model_device(architecture, requested.native()).map_err(|err| {
+            invalid(format_args!(
+                "native device prediction for {architecture}: {err}"
+            ))
+        })?;
+    if requested == Device::Auto && device == "cpu" {
+        log::warn!(
+            "vllm_cpp: auto predicts CPU for {architecture} with compiled backends {}; prediction is not observed execution",
+            compiled_backends().join(", ")
+        );
+    }
+    Ok(Some(device))
+}
+
+fn device_budget(device: &str) -> Result<Budget, LLMError> {
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    let ram = system.available_memory();
+    if ram == 0 {
+        return Err(cannot_fit("available RAM is unknown"));
+    }
+    match device {
+        "cpu" => Ok(Budget::Host(ram)),
+        "metal" if cfg!(all(target_os = "macos", target_arch = "aarch64")) => {
+            Ok(Budget::Shared { ram, free: None })
+        }
+        _ => {
+            let info = vllm_cpp::device_memory_info(device)
+                .map_err(cannot_fit)?
+                .filter(|info| info.free_bytes > 0)
+                .ok_or_else(|| {
+                    cannot_fit(format_args!(
+                        "free memory unavailable for the selected {device} device"
+                    ))
+                })?;
+            if info.integrated {
+                Ok(Budget::Shared {
+                    ram,
+                    free: Some(info.free_bytes),
+                })
+            } else {
+                Ok(Budget::Discrete {
+                    ram,
+                    free: info.free_bytes,
+                })
+            }
+        }
     }
 }
 
 /// The info line of an engine load.
-pub(crate) fn load_summary(path: &Path, cfg: &VllmCppConfig, pool: Pool) -> String {
-    let pool = match pool {
+pub(crate) fn load_summary(path: &Path, cfg: &VllmCppConfig, plan: &LoadPlan) -> String {
+    let pool = match plan.pool {
         Pool::Derived(blocks) => format!("{blocks} blocks (derived)"),
         Pool::Blocks(blocks) => format!("{blocks} blocks (num_blocks)"),
         Pool::MemoryBytes(bytes) => {
@@ -231,25 +408,24 @@ pub(crate) fn load_summary(path: &Path, cfg: &VllmCppConfig, pool: Pool) -> Stri
         }
     };
     format!(
-        "vllm_cpp engine: model {}, device {} (built with {}), native {} ABI {}, max_model_len {}, max_num_seqs {}, KV pool {}",
+        "vllm_cpp engine: model {}, device {} (requested; built with {}; predicted {}), native {} ABI {}, max_model_len {} ({}), max_num_seqs {}, KV pool {}",
         path.display(),
         cfg.device.as_str(),
         compiled_backends().join(", "),
+        plan.predicted.as_deref().unwrap_or("unknown"),
         vllm_cpp::version().unwrap_or_else(|_| "unknown".to_owned()),
         vllm_cpp::abi_version(),
-        cfg.max_model_len,
+        plan.max_model_len,
+        plan.origin,
         cfg.max_num_seqs,
         pool,
     )
 }
 
 /// The native output cap for a value of `VT_SERVER_MAX_NEW_TOKENS`, parsed like
-/// native (`atoi`): unset is 4096; zero, a negative number or no number is off.
+/// native (`atoi`); embedded defaults disable the cap.
 pub(crate) fn native_output_cap(value: Option<&str>) -> Option<u32> {
-    let Some(value) = value else {
-        return Some(NATIVE_DEFAULT_OUTPUT_CAP);
-    };
-    let trimmed = value.trim_start();
+    let trimmed = value?.trim_start();
     let (negative, digits) = match trimmed.as_bytes().first() {
         Some(b'-') => (true, &trimmed[1..]),
         Some(b'+') => (false, &trimmed[1..]),
@@ -308,7 +484,11 @@ impl Drop for SharedEngine {
 /// The resolve and load steps of the factory. Injected so tests can count them.
 pub(crate) trait EngineLoader: Send + Sync + 'static {
     fn resolve(&self, cfg: &VllmCppConfig) -> Result<PathBuf, LLMError>;
-    fn load(&self, cfg: &VllmCppConfig, path: &Path) -> Result<Box<dyn ChatDriver>, LLMError>;
+    fn load(
+        &self,
+        cfg: &VllmCppConfig,
+        path: &Path,
+    ) -> Result<(Box<dyn ChatDriver>, u32), LLMError>;
 }
 
 /// Resolution through the Hugging Face cache and a native engine load.
@@ -319,14 +499,18 @@ impl EngineLoader for NativeLoader {
         resolve(cfg)
     }
 
-    fn load(&self, cfg: &VllmCppConfig, path: &Path) -> Result<Box<dyn ChatDriver>, LLMError> {
+    fn load(
+        &self,
+        cfg: &VllmCppConfig,
+        path: &Path,
+    ) -> Result<(Box<dyn ChatDriver>, u32), LLMError> {
         let plan = LoadPlan::new(cfg, path)?;
         let started = Instant::now();
         let engine = vllm_cpp::Engine::load_with_params(&plan.params)
             .map_err(|err| load_error(&err, cfg.offline))?;
         log::info!(
             "{} loaded in {:.1}s",
-            load_summary(path, cfg, plan.pool),
+            load_summary(path, cfg, &plan),
             started.elapsed().as_secs_f64()
         );
         if let Some(warning) =
@@ -334,7 +518,7 @@ impl EngineLoader for NativeLoader {
         {
             log::warn!("{warning}");
         }
-        Ok(Box::new(engine))
+        Ok((Box::new(engine), plan.max_model_len))
     }
 }
 
@@ -441,6 +625,57 @@ mod tests {
     }
 
     #[test]
+    fn hermes_marker_selects_the_working_parser() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(&json!({"model":"o/r", "max_model_len":8192}));
+        let file = dir.path().join("tokenizer_config.json");
+        for template in [
+            json!("<tool_call>"),
+            json!([{"name":"other","template":"unmatched"},{"name":"default","template":"<tool_call>"}]),
+            json!([{"name":"first","template":"<tool_call>"}]),
+            Value::Null,
+        ] {
+            std::fs::write(&file, json!({"chat_template":template}).to_string()).unwrap();
+            std::fs::write(dir.path().join("chat_template.jinja"), "<tool_call>").unwrap();
+            let plan = LoadPlan::new(&cfg, dir.path()).unwrap();
+            assert_eq!(plan.params.tool_parser(), Some("kolibri1"));
+        }
+    }
+
+    #[test]
+    fn no_match_or_higher_priority_marker_preserves_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(&json!({"model":"o/r", "max_model_len":8192}));
+        let file = dir.path().join("tokenizer_config.json");
+        let default = ModelParams::default();
+        for template in [
+            json!("unmatched"),
+            json!("<tool_call><function="),
+            json!([]),
+        ] {
+            std::fs::write(&file, json!({"chat_template":template}).to_string()).unwrap();
+            std::fs::write(dir.path().join("chat_template.jinja"), "<tool_call>").unwrap();
+            let plan = LoadPlan::new(&cfg, dir.path()).unwrap();
+            assert_eq!(plan.params.tool_parser(), default.tool_parser());
+        }
+    }
+
+    #[test]
+    fn explicit_tool_parser_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("tokenizer_config.json"),
+            br#"{"chat_template":"<tool_call>"}"#,
+        )
+        .unwrap();
+        for parser in ["hermes", "qwen3", "another"] {
+            let cfg = config(&json!({"model":"o/r", "max_model_len":8192, "tool_parser":parser}));
+            let plan = LoadPlan::new(&cfg, dir.path()).unwrap();
+            assert_eq!(plan.params.tool_parser(), Some(parser));
+        }
+    }
+
+    #[test]
     fn unset_load_options_keep_the_native_defaults() {
         let plan = params(&json!({"model": "o/r", "max_model_len": 2048}));
         let defaults = ModelParams::default();
@@ -493,7 +728,7 @@ mod tests {
             &json!({"model": "o/r", "device": "cpu", "max_model_len": 2048, "max_num_seqs": 2}),
         );
         let plan = LoadPlan::new(&cfg, Path::new("/models/qwen")).unwrap();
-        let line = load_summary(Path::new("/models/qwen"), &cfg, plan.pool);
+        let line = load_summary(Path::new("/models/qwen"), &cfg, &plan);
         for needle in [
             "/models/qwen",
             "device cpu",
@@ -512,11 +747,7 @@ mod tests {
 
     #[test]
     fn active_native_output_cap_is_warned_about_at_load() {
-        let unset = output_cap_warning(None).expect("warning");
-        assert!(
-            unset.contains("4096") && unset.contains("VT_SERVER_MAX_NEW_TOKENS"),
-            "{unset}"
-        );
+        assert_eq!(output_cap_warning(None), None);
         assert!(
             output_cap_warning(Some("128"))
                 .expect("warning")

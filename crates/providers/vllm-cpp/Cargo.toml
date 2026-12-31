@@ -35,9 +35,10 @@ serde.workspace = true
 serde_json.workspace = true
 # Names the offending key in a configuration error.
 serde_path_to_error = "0.1"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 tokio = { version = "1", features = ["sync"] }
 # Bundled ABI 30. GPU backends are enabled only by the features above.
-vllm-cpp = { version = "=0.0.3-pre.2", default-features = false, features = ["bundled", "hf"] }
+vllm-cpp = { git = "https://github.com/querymt/vllm-cpp-rs.git", rev = "1cbee414458d953f40b66761e3baa5e5839730f7", default-features = false, features = ["bundled", "hf"] }
 
 [dev-dependencies]
 # `native`: the host loader for tests/native_plugin.rs and `provider_config` for the host-JSON test.

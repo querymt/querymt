@@ -53,7 +53,29 @@ pub(crate) fn load_error(error: &vllm_cpp::Error, offline: bool) -> LLMError {
                 "vllm_cpp: the model is not in the Hugging Face cache and `offline` = true forbids a download: {error}"
             ))
         }
-        _ => LLMError::ProviderError(format!("vllm_cpp: {error}")),
+        _ => {
+            let message = error.to_string();
+            let lower = message.to_ascii_lowercase();
+            let hint = if message
+                .contains("KV cache is needed, which is larger than the available KV cache")
+                || message.contains("No available memory for the cache blocks")
+            {
+                "; the cache groups may need more blocks. Increase `num_blocks` (cannot be combined with `kv_cache_memory_bytes`)"
+            } else if [
+                "out of memory",
+                "bad_alloc",
+                "cannot allocate memory",
+                "allocation failed",
+            ]
+            .iter()
+            .any(|needle| lower.contains(needle))
+            {
+                "; try a smaller `max_model_len` or reduce the explicit KV pool size"
+            } else {
+                ""
+            };
+            LLMError::ProviderError(format!("vllm_cpp: {message}{hint}"))
+        }
     }
 }
 
@@ -106,6 +128,38 @@ mod tests {
                 assert!(mapped.to_string().contains(message), "{mapped}");
             }
         }
+    }
+
+    #[test]
+    fn multiple_cache_groups_need_more_blocks() {
+        let reason = "To serve at least one request with the model's max seq len (8192), (2 GiB KV cache is needed, which is larger than the available KV cache memory (1 GiB).";
+        let err = load_error(
+            &vllm_cpp::Error::InvalidArgument {
+                message: reason.into(),
+            },
+            false,
+        )
+        .to_string();
+        for part in [reason, "num_blocks", "kv_cache_memory_bytes"] {
+            assert!(err.contains(part), "{err}");
+        }
+        assert!(!err.contains("max_model_len = 4096"));
+    }
+
+    #[test]
+    fn allocation_failure_keeps_native_reason() {
+        let reason = "CUDA out of memory";
+        let err = load_error(
+            &vllm_cpp::Error::Runtime {
+                message: reason.into(),
+            },
+            false,
+        )
+        .to_string();
+        assert!(
+            err.contains(reason) && err.contains("max_model_len"),
+            "{err}"
+        );
     }
 
     #[test]

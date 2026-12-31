@@ -14842,6 +14842,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sysinfo 0.39.6",
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
@@ -21716,8 +21717,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vllm-cpp"
 version = "0.0.3-pre.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "074c32103ccaa549424607b6132dfd4580e0cef3db81b01a97b3383d48383901"
+source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=1cbee414458d953f40b66761e3baa5e5839730f7#1cbee414458d953f40b66761e3baa5e5839730f7"
 dependencies = [
  "hf-hub 0.5.0",
  "serde_json",
@@ -21727,8 +21727,7 @@ dependencies = [
 [[package]]
 name = "vllm-cpp-sys"
 version = "0.0.3-pre.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c13eec43a568cc09516da53c4be061e67a54477e62ba9e63c0c2bf90078fd965"
+source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=1cbee414458d953f40b66761e3baa5e5839730f7#1cbee414458d953f40b66761e3baa5e5839730f7"
 dependencies = [
  "cmake",
 ]

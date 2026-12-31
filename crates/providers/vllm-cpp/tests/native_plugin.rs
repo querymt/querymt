@@ -56,8 +56,7 @@ async fn built_plugin_describes_itself() {
     assert_eq!(models, vec!["Qwen/Qwen3-0.6B".to_owned()]);
 }
 
-/// Exercise FirstEvent through the actual cdylib. Use a slow CPU prefill with
-/// VT_SERVER_SSE_PING_S=1 to require the metadata path, not a timing assertion.
+/// Exercise FirstEvent through the actual cdylib using the default keepalive.
 #[tokio::test]
 #[ignore = "needs a built plugin, QMT_RUN_LIVE_VLLM_CPP=1 and local Qwen3-0.6B"]
 async fn packaged_chat_cancellation_and_reuse() {
@@ -83,8 +82,7 @@ async fn packaged_chat_cancellation_and_reuse() {
     let cfg = json!({
         "model": model, "offline": true, "device": device,
         "max_model_len": 2048, "num_blocks": 65, "max_tokens": 128,
-        "temperature": 0.0, "tool_parser": "kolibri1",
-        "chat_template_kwargs": {"enable_thinking": false}
+        "temperature": 0.0, "enable_thinking": false, "n_threads": 8
     });
     let provider = factory.from_config(&cfg.to_string()).unwrap();
     let user = |text: &str| [ChatMessage::user().text(text).build()];
@@ -111,7 +109,7 @@ async fn packaged_chat_cancellation_and_reuse() {
     let mut stream = provider.chat_stream(&ChatCall::new(&prompt)).await.unwrap();
     let first = stream.next().await.unwrap().unwrap();
     println!("first: {first:?}");
-    if device == "cpu" && std::env::var("VT_SERVER_SSE_PING_S").as_deref() == Ok("1") {
+    if device == "cpu" {
         assert!(matches!(
             first,
             StreamChunk::Structured(StructuredStreamEvent::ResponseMetadata { usage: None, .. })

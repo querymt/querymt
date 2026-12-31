@@ -99,9 +99,10 @@
   `docs/docs/agent/mesh.md`.
 - **New native provider `vllm_cpp` (`qmt-vllm-cpp`).** A provider plugin on
   [vllm.cpp](https://github.com/localai-org/vllm.cpp) through the `vllm-cpp`
-  bindings (crates.io `0.0.3-pre.2`, native ABI 30): text chat,
-  streaming, tool calls, cancellation, usage and a context window equal to the
-  required `max_model_len`. The KV block pool is sized from `max_model_len` and
+  bindings (native ABI 30): text chat, streaming, tool calls, cancellation and
+  usage. The provider reports the context it fits before loading or the explicit
+  `max_model_len`. Qwen3 tool calls and prefill keep-alives work without parser
+  settings or runtime variables. The KV block pool is sized from the context and
   `max_num_seqs` unless `num_blocks` or `kv_cache_memory_bytes` is set; requests
   above `max_num_seqs` wait for a slot; a prompt over the limit is a
   `context_window_exceeded` failure; a tool reply cut inside a call's arguments
