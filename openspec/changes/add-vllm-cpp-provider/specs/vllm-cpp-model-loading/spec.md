@@ -82,12 +82,38 @@ A plugin built without the `cuda` feature SHALL reject `device = "cuda"` when th
 - **WHEN** a plugin built without the `cuda` feature is opened with `device = "cuda"` and a `model` that is not in any cache
 - **THEN** opening fails with an error naming `device` and the `cuda` feature, and the model is not resolved or downloaded
 
-### Requirement: Context size is required
-The provider SHALL require `max_model_len` (integer, 1 to 2,147,483,647, tokens): the context limit the engine is loaded with. A missing value SHALL be rejected with an error naming `max_model_len`, before the model is resolved.
+### Requirement: Context size follows the checkpoint unless pinned
+`providers.config.max_model_len` SHALL be optional (integer, 1 to 2,147,483,647 tokens). The provider SHALL pin an explicit value unchanged without automatic fitting. An omitted value SHALL use the memory fit below. The pinned value determines the pool calculation and reported window. Invalid explicit sizes and `providers.config.n_ctx` SHALL fail before resolution, naming `max_model_len`.
 
-#### Scenario: Missing context size is rejected
-- **WHEN** a `vllm_cpp` provider is opened with `model` and without `max_model_len`
-- **THEN** opening fails with an error naming `max_model_len`, and no model is resolved or loaded
+#### Scenario: Context follows both checkpoint formats
+- **WHEN** memory suffices and only `model` is set for a safetensors snapshot trained for 40960 tokens and for a GGUF trained for 8192
+- **THEN** the respective loads and reported windows are 32768 and 8192, with derived pools of 1025 and 257 blocks at one sequence and block size 32
+- **AND** opening either again reuses its loaded engine without another metadata lookup
+
+#### Scenario: Unknown training length needs an explicit size
+- **WHEN** the trained length is missing, invalid or ambiguous and no size is set
+- **THEN** opening fails before engine load with an example setting `max_model_len`; a valid explicit size bypasses the inference and the 32768 ceiling
+
+#### Scenario: Wrong context spelling is refused through the host
+- **WHEN** `n_ctx = 8192` is present, even alongside `max_model_len`
+- **THEN** both direct and host-built opens reject `n_ctx` and direct the user to `max_model_len` before any download
+
+### Requirement: Automatic context fits before allocation
+For an omitted size the provider SHALL choose the largest candidate fitting estimated weights, pool and a 1024 MiB reserve in available memory on the selected device. Candidates are the trained limit capped at 32768, then 16384 and 8192 if smaller. If no candidate fits or a safe estimate is unavailable it SHALL refuse before loading and name `max_model_len`. It SHALL NOT retry a failed load.
+
+#### Scenario: Memory reduces the reported window
+- **WHEN** a 40960-token checkpoint fits only 16384 or only 8192, taking concurrency and any fixed pool into account
+- **THEN** exactly one load uses that size, the agent receives that window and the load line identifies memory as the limit
+- **AND** a shorter trained length is never rounded up
+
+#### Scenario: Default context exceeds memory
+- **WHEN** even the smallest candidate fails the estimate or the device budget or model shape is unknown
+- **THEN** no load starts and the error explains the reason and how to set an explicit size, e.g. `max_model_len = 4096`
+- **AND** if the selected load itself runs out of memory the error retains the native reason and suggests a smaller size where possible
+
+#### Scenario: Multiple cache groups need more blocks
+- **WHEN** native rejects the block pool because the cache groups together need more blocks
+- **THEN** the error preserves the diagnostic and names `num_blocks` as the remedy rather than suggesting only a shorter context
 
 ### Requirement: Concurrency load option
 The provider SHALL accept `max_num_seqs` (integer, 1 to 64, default 1): how many generations may run on the engine at the same time. The engine SHALL be loaded with that value.
@@ -115,15 +141,30 @@ The provider SHALL accept `num_blocks` (integer, at least 2, optional): the size
 - **THEN** opening fails with an error naming `num_blocks` and `kv_cache_memory_bytes`, and the model is not loaded
 
 ### Requirement: Caching and parser load options
-The provider SHALL accept `prefix_caching` (boolean, optional), and `tool_parser` and `reasoning_parser` (non-empty strings, optional: native parser names; unset leaves detection to the native engine). A configured value SHALL be passed to the native engine when the model is loaded. A load option that is unset and has no rule in this specification SHALL keep its native default. The provider SHALL NOT check parser names itself: the native engine checks them at the first chat request.
+The provider SHALL pass `[providers.config]` keys `prefix_caching` (optional boolean), `tool_parser` and `reasoning_parser` (optional non-empty strings) unchanged at load. Unset options keep native defaults, including parser detection, unless specified otherwise. The provider SHALL NOT check parser names itself: native checks them at first chat.
 
 #### Scenario: Load options reach the native engine
 - **WHEN** `max_model_len = 2048`, `max_num_seqs = 2`, `prefix_caching = true` and `tool_parser = "hermes"` are configured
 - **THEN** the engine is loaded with a context limit of 2,048 tokens, 2 concurrent sequences, prefix caching on and the `hermes` tool parser
 
 #### Scenario: Unset load options keep the native defaults
-- **WHEN** a configuration sets only `model` and `max_model_len = 2048`
+- **WHEN** a configuration sets only `model` and `max_model_len = 2048` for a checkpoint without a matching Hermes marker
 - **THEN** the engine is loaded with the native defaults for every load option except the context limit of 2,048 tokens, 1 concurrent sequence and the derived pool of 65 blocks
+
+### Requirement: Automatic Hermes tool calls
+With `providers.config.tool_parser` absent, the provider SHALL use `kolibri1` only when native detection selects `hermes` and the model's resolved raw template contains the literal `<tool_call>`. Otherwise it SHALL leave the choice to native. An explicit parser SHALL always win unchanged. No probe generation or retry SHALL be used to select a parser.
+
+#### Scenario: Hermes marker selects the working parser
+- **WHEN** a safetensors or GGUF template matches the native Hermes row and no parser is configured
+- **THEN** the engine loads with `kolibri1` without sending a chat request
+
+#### Scenario: No match or higher priority marker preserves detection
+- **WHEN** no template is available, no marker matches, or a more specific marker such as `<function=` also occurs with `<tool_call>`
+- **THEN** no parser override is supplied
+
+#### Scenario: Explicit tool parser wins
+- **WHEN** a matching model is opened with `hermes`, `qwen3` or another explicit name
+- **THEN** the exact supplied name is passed through even if a different parser would avoid repeated calls
 
 ### Requirement: Invalid load options are rejected
 A load option outside its range SHALL be rejected when the provider is opened, with an error naming the key, before the model is loaded.
@@ -162,6 +203,13 @@ When the factory already holds an engine with the identity of a new configuratio
 - **WHEN** a provider is opened on `model = "owner/repo"` with `offline = false`, and then a second provider with the same model reference and load options
 - **THEN** the model is resolved once and loaded once, and the second open neither resolves nor loads
 
+### Requirement: An idle engine releases memory before replacement
+On a cache miss the provider SHALL release an idle cached engine before estimating free memory and loading the replacement. It SHALL NOT unload an engine held by another provider or a generation.
+
+#### Scenario: Idle engine drops before preflight
+- **WHEN** the last provider on a repository model closes and the next open uses the cached local recipe path for the same model
+- **THEN** the idle engine is freed before the new memory measurement and load, even if the new load fails
+
 ### Requirement: A replaced engine stays usable
 An engine that was replaced as the shared one SHALL stay usable by the providers and generations that hold it, and SHALL be freed when the last of them is gone. The provider SHALL log a warning when it replaces an engine that is still held.
 
@@ -170,25 +218,50 @@ An engine that was replaced as the shared one SHALL stay usable by the providers
 - **THEN** the first provider answers from model A, and a warning that model A is still in use was logged when model B was loaded
 
 ### Requirement: Reported capabilities and context window
-The provider SHALL report: streaming supported; a per-request `max_tokens` override honoured; no `reasoning_effort` control; no tool changes inside a conversation; no prompt-cache declaration. It SHALL report a context window equal to the configured `max_model_len`.
+The provider SHALL report: streaming supported; a per-request `max_tokens` override honoured; no `reasoning_effort` control; no tool changes inside a conversation; no prompt-cache declaration. It SHALL report a context window equal to the pinned `max_model_len` whether explicit or derived.
 
 #### Scenario: Configured context size is reported
 - **WHEN** a provider is opened with `max_model_len = 8192`
 - **THEN** its capabilities report a context window of 8,192 tokens, streaming, and the `max_tokens` option
 
 ### Requirement: Loading is logged without prompt content
-When an engine is loaded the provider SHALL log, at info level, the resolved model path, the requested device, the backends the plugin was built with, the native ABI version, `max_model_len`, `max_num_seqs`, and the pool size together with whether it was derived. It SHALL NOT log message content, tool arguments or a Hugging Face token at any level.
+On load the provider SHALL log at info level the resolved path, requested device, compiled backends, native ABI version, `max_model_len` and origin (explicit, trained, capped or memory-limited), `max_num_seqs`, pool size and whether derived. When a GPU build with `auto` predicts CPU selection it SHALL warn and name the architecture. It SHALL NOT log message content, tool arguments or a Hugging Face token at any level.
 
 #### Scenario: Load summary names model, device and limits
 - **WHEN** an engine is loaded with `device = "cpu"`, `max_model_len = 2048`, `max_num_seqs = 2` and no pool key
 - **THEN** the load log line contains the model path, `cpu`, `2048`, `2`, the derived pool size `129` and the native ABI version
 
+#### Scenario: Load reports context origin and device evidence
+- **WHEN** `device = "auto"` is used with a compiled GPU backend and a derived context
+- **THEN** the log identifies the context origin and predicted device, warns with the architecture for a CPU prediction and never equates prediction with observed execution
+
+### Requirement: Embedded runtime defaults
+Embedded use SHALL default to no additional output cap and one-second prefill keepalives. Honor `VT_SERVER_MAX_NEW_TOKENS`, `VT_SERVER_SSE_PING_S` and `VLLM_CPP_CPU_THREADS` unless the first explicit `providers.config.n_threads` (optional integer 1 to 512) overrides CPU sizing before first pool use. Otherwise use the native default. Conflicts SHALL keep the first count and warn, including on reuse. The plugin SHALL NOT mutate the environment or affect unrelated providers.
+
+#### Scenario: Embedded settings need no environment
+- **WHEN** two providers open without these variables or explicit thread settings
+- **THEN** they share the embedded defaults, native CPU defaults remain in effect and the process environment is unchanged
+
+#### Scenario: Operator settings and shared threads
+- **WHEN** the operator sets a positive token cap, disables pings and sets 8 threads, and the first provider explicitly requests 4 threads
+- **THEN** the cap and disabled pings remain effective, the requested shared count is 4, and later providers omitting the count or requesting 4 succeed
+- **AND** without an explicit initial count the operator's 8 would apply
+
+#### Scenario: First explicit thread count before pool use wins
+- **WHEN** an earlier provider omitted `n_threads` and a later one requests 4 before either CPU pool reads its setting
+- **THEN** 4 becomes the shared request, including when a thread variable was supplied
+
+#### Scenario: Thread count conflicts are explicit
+- **WHEN** a provider requests 8 after an explicit 4 or after a pool has already read 4
+- **THEN** opening succeeds with 4 retained and a warning naming `n_threads`, 8 and 4
+- **AND** invalid values such as 0, 513 or a non-integer still fail opening with the key named
+
 ### Requirement: An active native output cap is announced at load
-The native engine caps the new tokens of every reply at 4,096, or at the value of the environment variable `VT_SERVER_MAX_NEW_TOKENS` when it holds a positive number; zero, a negative number or a value that is not a number removes the cap. When an engine is loaded while that cap is in force, the provider SHALL log a warning that names the cap and the variable. It SHALL NOT log that warning when the cap is removed. The provider SHALL NOT change the environment.
+When an engine is loaded with an active operator cap, the provider SHALL log a warning naming the effective cap and `VT_SERVER_MAX_NEW_TOKENS`. It SHALL NOT warn when the cap is removed.
 
 #### Scenario: Active native output cap is warned about at load
-- **WHEN** an engine is loaded with `VT_SERVER_MAX_NEW_TOKENS` unset, then with the value `128`, then with the value `0`
-- **THEN** the first load logs a warning naming `4096` and `VT_SERVER_MAX_NEW_TOKENS`, the second a warning naming `128`, and the third logs no such warning
+- **WHEN** separate processes load with `VT_SERVER_MAX_NEW_TOKENS` unset, set to `128`, and set to `0`
+- **THEN** only the second warns and names `128` and `VT_SERVER_MAX_NEW_TOKENS`
 
 ### Requirement: Release stops the generations that are running
 When the host releases the factory, the provider SHALL tell every generation that is running at that moment to stop at its next native event, and SHALL wait for them to end and for their hold on the engine to be given up, for at most 10 seconds, before the release returns. If generations are still running after that time it SHALL log a warning and return. A generation stopped this way whose reply is still being read SHALL end its reply with an error and without a done event.

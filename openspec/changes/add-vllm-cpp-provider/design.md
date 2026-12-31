@@ -1,5 +1,24 @@
 # Design
 
+## Chosen by us
+
+- Use opt-in bundled bindings initialization instead of process environment writes: the host is multithreaded.
+- Disable the implicit native cap and default to one-second keepalives: let agent escalation and prefill cancellation work.
+- Use one shared `n_threads`: the first request before pool use wins; later disagreements warn instead of breaking a session.
+- Fit omitted context once before load: try the trained length capped at 32,768, then smaller 16K and 8K steps. Tools quickly fill 16K but an 8 GB device can run out of memory.
+- Leave 1 GiB free like llama.cpp and refuse uncertain automatic fits: a memory failure may kill the host before an error can be returned.
+- Drop an idle cache entry before sizing a replacement to avoid paying for both engines. Keep every live owner working.
+- Reject `n_ctx` by name: host pruning would otherwise silently turn a copied llama.cpp limit into an automatic size.
+- Accept `num_blocks` in recipes: a model with multiple KV groups can need more blocks even after shrinking the context.
+- Use native template detection and GGUF metadata through our bindings, not a second marker table. Only a literal Hermes match gets the auto-call workaround.
+- Add only six sampling keys and `enable_thinking` alongside the thread setting: no measured need for scheduler, dtype or llama.cpp-only tuning.
+- Extend format 1 per factory, using the existing cache and explicit recipe selection: no second downloader per client, implicit repository matching or authoring work.
+- Keep vLLM recipes local: peer offers and remote resolution are not needed to run one locally.
+- Warn about predicted CPU selection and name the architecture: a compiled accelerator does not prove execution.
+- **the owner in the morning:** authorize a bindings release or keep the draft on an exact Git revision. Report an unsuitable measured context ceiling or missing device evidence; do not silently change scope or publish.
+
+This extension starts at QueryMT `071d98323` and published bindings `0.0.3-pre.2`. Original gates, review disposition, upstream observations and completed tasks are historical evidence, not proof of the new defaults or the four new hardware runs.
+
 ## Context
 
 Sources read for this design, all read-only:
@@ -90,7 +109,7 @@ Chat stream (`src/capi/vllm_c.cpp` `vllm_chat_stream`, `StripSseFraming`; `src/v
 - No blocking of the plugin runtime's workers in any request path.
 - Structure and conventions of `qmt-llama-cpp` and `qmt-mrs`, so the next person knows where things are.
 - Model-free tests for all provider logic; real-model checks small enough to run on a laptop CPU.
-- A crate-local, exact crates.io pin for the ABI 30 bindings.
+- A crate-local, exact pin for the ABI 30 bindings.
 
 **Non-Goals**
 
@@ -121,7 +140,9 @@ The audit proposed a minimal port (copy 10 files, fix the drift). The owner aske
 
 Nothing in `crates/querymt` changes. The provider is not built for `wasm32-wasip1`, Python or mobile-ffi.
 
-### D3. Exact crates.io dependency
+### D3. Exact bindings dependency
+
+The following is the published baseline. For D24 the draft may use a full Git revision of `querymt/vllm-cpp-rs`, with `default-features = false`, `bundled`, `hf` and the opt-in embedded mode. Pin both crates in the lockfile. Do not publish without the owner's approval.
 
 ```toml
 vllm-cpp = { version = "=0.0.3-pre.2", default-features = false, features = ["bundled", "hf"] }
@@ -134,7 +155,7 @@ The dependency is crate-local, like `llama-cpp-2` in `qmt-llama-cpp`, and not op
 - The exact prerelease avoids moving to an untested native implementation. Earlier ABI 17 releases are unsuitable for overlong agent histories.
 - `default-features = false` with `bundled` and `hf` is the bindings' default set written out, so a later default change does not silently alter the build. `serde` is not enabled: the provider serializes its own JSON and calls `chat_stream_json`.
 
-To simplify future upgrades, the provider uses only: `ModelParams` with its setters and getters, `Engine::load_with_params`, `Engine::chat_stream_json`, `StreamEvent`, `StreamControl`, `StreamOutcome`, `Device`, `Toggle`, `HuggingFaceModel`, `Error`, `HuggingFaceError`, `abi_version`, `expected_abi_version` and `version`. It does not depend on `vllm-cpp-sys` directly and does not match native error codes. Everything it assumes about native text (D12, D15, D22) is asserted by a live test, so a re-pin that changes it fails a named test instead of changing behaviour silently.
+Before the initializer and optional detector in D24-D25 the provider uses only: `ModelParams` with its setters and getters, `Engine::load_with_params`, `Engine::chat_stream_json`, `StreamEvent`, `StreamControl`, `StreamOutcome`, `Device`, `Toggle`, `HuggingFaceModel`, `Error`, `HuggingFaceError`, `abi_version`, `expected_abi_version` and `version`. It does not depend on `vllm-cpp-sys` directly and does not match native error codes. Everything it assumes about native text (D12, D15, D22) is asserted by a live test, so a re-pin that changes it fails a named test instead of changing behaviour silently.
 
 ### D4. Cargo features, one per backend
 
@@ -151,9 +172,9 @@ rocm = ["api", "vllm-cpp/rocm"]
 
 This is the shape of `crates/providers/llama-cpp/Cargo.toml`. CPU is the build without a backend feature. Not forwarded: `mlx` (native corruption), `cuda-cutlass` and `triton-aot` (need extra SDK directories; CUTLASS batches differ from serial), `diarization`, `system`, `dynamic-link`.
 
-The backend features are forwarded and nothing more. This change compiles `cuda` only at the optional gate G4 and never compiles `vulkan`, `metal` or `rocm`. `--all-features` cannot build this crate, and `cuda` needs `VLLM_CPP_CUDA_ARCHITECTURES` at build time. Every command in the tasks and in CI names its features. The docs say all of this.
+The backend features are forwarded and nothing more. The earlier G4 CUDA result does not cover the new Vulkan, macOS Metal, AMD ROCm and Orin Nano CUDA gates (D27). `--all-features` cannot build this crate, and `cuda` needs `VLLM_CPP_CUDA_ARCHITECTURES` at build time. Every command in the tasks and in CI names its features. The docs say all of this.
 
-`device` (config) has `auto` (default), `cpu` and `cuda`, mapping to the bindings' `Device`. `auto` is the default because it is the only way to reach Vulkan, Metal and ROCm, and because it is what the build feature means in `qmt-llama-cpp`: build with a backend, get that backend. `cuda` is refused at configuration time in a build without `cfg(feature = "cuda")`, before the model is resolved, so a wrong build does not download gigabytes first. The load log line names the backends compiled in and the requested device. It cannot name the device that was granted: the text engine has no such query, and `auto` can fall back to the CPU. The docs say so.
+`device` (config) has `auto` (default), `cpu` and `cuda`, mapping to the bindings' `Device`. `auto` is the default because it is the only way to reach Vulkan, Metal and ROCm, and because it is what the build feature means in `qmt-llama-cpp`: build with a backend, get that backend. `cuda` is refused at configuration time in a build without `cfg(feature = "cuda")`, before the model is resolved, so a wrong build does not download gigabytes first. The load line reports compiled backends, requested device and native's predicted selection (D27).
 
 ### D5. Model configuration and resolution
 
@@ -178,15 +199,15 @@ Keys and rules are in spec `vllm-cpp-model-loading`. Choices behind them:
 - `device`;
 - the load options `max_model_len`, `max_num_seqs`, `num_blocks`, `kv_cache_memory_bytes`, `prefix_caching`, `tool_parser` and `reasoning_parser`.
 
-`offline`, `system`, `max_tokens`, `temperature`, `top_p` and `chat_template_kwargs` are not in it.
+The key retains requested options (including absence), not metadata-derived values. `offline`, `system`, sampling, template arguments, `enable_thinking` and the shared setting `n_threads` are not in it. Apply the shared thread rule of D24 before accepting a cache hit.
 
-`from_config` validates, builds the key and looks it up. On a hit it returns a provider on the cached engine and touches neither the Hub nor the disk beyond the path check. On a miss it resolves, loads and replaces the slot. The cache lock is held across resolve and load, so a second open of the same model waits and then finds the engine; this happens on blocking-pool threads.
+`from_config` validates, builds the key and looks it up. On a hit it returns a provider on the cached engine and touches neither the Hub nor the disk beyond the path check. On a miss it resolves the new path, applies the replacement rule below, plans the load and installs the new engine on success. The cache lock is held across resolve and load, so a second open of the same model waits and then finds the engine; this happens on blocking-pool threads.
 
 A branch name such as `main` is therefore resolved once per engine load. A loaded engine keeps serving its snapshot when the branch moves, until the engine is replaced or the process restarts. A user who needs a fixed snapshot sets `revision` to a commit.
 
 `SharedEngine { driver, slots: Arc<tokio::sync::Semaphore>, max_model_len: u32, tracker: Arc<GenerationTracker> }` is held in an `Arc` by the cache, by each provider on that engine, and by each running generation thread. Nothing else holds it. In particular a chat future and a reply stream do not, so the engine is never freed on a runtime worker by a request: its last owner is a provider (destroyed on the blocking pool), the factory or a generation thread.
 
-A different key replaces the cached engine. The old one lives until its providers and generations are gone, so two engines can be in memory for a while. On a 24 GB card that can exhaust VRAM. The provider logs a warning when it replaces an engine that still has other owners. Keeping several engines on purpose is out of scope.
+Under the cache lock in `crates/providers/vllm-cpp/src/lib.rs` (`VllmCppFactory::engine_for`), drop the old entry before measuring free memory or loading the replacement when its engine has only the cache reference. This includes switching from a repository to its cached recipe path. If the new load fails the idle slot stays empty. An engine still held by a provider or generation remains usable; measure with its memory still occupied, warn on replacement and never evict a live owner to make a fit succeed.
 
 ### D7. One native path for both chat forms
 
@@ -252,8 +273,7 @@ The receiver is the only thing a chat future or stream owns. Dropping it closes 
 
 Limits, stated in the docs:
 
-- By default native delivers no event while it processes the prompt. A cancel during a long prefill takes effect at the first token.
-- With `VT_SERVER_SSE_PING_S=1` set by the operator, native calls the callback during prefill too. The provider never writes the environment. This cannot interrupt loading or the wait for a generation slot.
+- Embedded keepalives default to one second (D24). If an operator disables them, cancellation can wait until the first token. The provider never writes the environment. Keepalives cannot interrupt loading or the wait for a generation slot.
 - A cancelled generation keeps its slot until native returns from it.
 - `begin_stream` in the native host waits for an item before the agent can cancel. On the first pre-output ping, open with `ResponseMetadata` (in progress, no usage or content). This advances first-chunk timing but not first-token timing. An empty text delta would create a spurious message on tool-only replies; zero usage would misstate cancelled attempts. Metadata selects structured accumulation, so project subsequent deltas and completed items and finish with one `ResponseTerminal` carrying real usage. No ping before output means the original flat stream, including its start errors. The next callback observes the drop; native prefill can continue computing after `Stop` and delay the next request.
 
@@ -269,25 +289,24 @@ It is safe because one reply is bounded: native ends a reply at `max_tokens`, at
 
 At this pin the context limit and the KV pool are two settings, and the pool decides (see Context). The design therefore sets both.
 
-- **`max_model_len` is required.** Unset, native fits the limit down to its 256-block pool, about 8,160 tokens, and reports the result only on stderr. An agent exceeds that on its first prompt, and the provider could not report a window. A missing key is a configuration error naming `max_model_len`.
+- **Only fit when omitted.** Keep `n_ctx` in the schema solely to reject it with `use max_model_len`, including through `prune_config_by_schema` (`crates/querymt/src/provider_config.rs`). Explicit positive `max_model_len` bypasses inference and fitting. On a cache miss read the trained text length from the snapshot's `config.json` (including nested `text_config`) or the bindings' native GGUF reader. With missing or ambiguous length, require `max_model_len`.
+- **One decision before one load.** In `crates/providers/vllm-cpp/src/model.rs` (`LoadPlan::new`) check `min(trained, 32768)` then only strictly smaller candidates from 16384 and 8192. Never raise a shorter trained length. Select the first that fits the weight and pool estimate plus 1024 MiB (the existing `DEFAULT_FIT_MARGIN_MIB` in `crates/providers/llama-cpp/src/provider.rs`). Store that length in `SharedEngine`, pin it in native, report it to the agent and log explicit/trained/capped/memory-limited origin. No retry. Refuse before loading when none fits or a defensible estimate is unavailable. Explain the missing fact or budget and name `max_model_len` with a smaller explicit example, not a guarantee of success. Keep the native reason for an actual allocation failure.
 - **The pool is derived when no pool key is set.** `num_blocks = max_num_seqs * ceil(max_model_len / block_size) + 1`, with `block_size` read from `ModelParams::default().block_size()` (32 at this pin). The added block is the null block. The pool is shared by all sequences, so it scales with `max_num_seqs`. `max_model_len = 8192` with one sequence gives 257 blocks; `2048` with two gives 129. A result that does not fit native's 32-bit field is a configuration error naming `max_model_len`.
 - **Two keys override the derivation**: `num_blocks` (passed as it is) and `kv_cache_memory_bytes` (native divides it by the model's bytes per block). Setting both is a configuration error naming both, because native would silently prefer `num_blocks`.
 - **`gpu_memory_utilization` is not a key.** Native accepts the value and sizes nothing with it. The docs say that the key does not exist and why.
-- **What the derivation cannot know.** A model with several KV cache groups needs more blocks per request; native then refuses the load with its own message, and the user sets `num_blocks`. The pool's memory is `num_blocks` times the model's bytes per block, which the provider cannot compute; it grows with `max_model_len` times `max_num_seqs`. The load log line names the block count and whether it was derived.
+- **Estimate bytes, not just tokens.** Sum actual weight file sizes once (one GGUF or the selected safetensors files), allowing for known expansion to the resident dtype. For ordinary dense attention estimate block bytes as block tokens times layers times KV heads times head width times two (K and V) times storage bytes per element. Use checked arithmetic and a conservative storage width, not the quantized weight width. Multiply by the candidate's derived block count. Explicit `num_blocks` or `kv_cache_memory_bytes` is fixed across candidates; verify both footprint and capacity. For other shapes include all known KV groups and recurrent state; if a safe upper bound cannot be established require explicit sizing, never assume a missing dimension costs zero. Native `max_memory_usage_bytes_from_groups` can reject a single-group derivation even at shorter lengths: preserve that reason, suggest `num_blocks` (also legal in recipes) and note its conflict with `kv_cache_memory_bytes`. Do not diagnose this as ordinary memory pressure.
+- **Probe the target selected by D27 immediately before fitting.** For CPU use the existing `sysinfo` 0.39 `System::available_memory` after a memory refresh (same crate-local `default-features = false`, `system` feature as `crates/recipes/Cargo.toml`; Linux `MemAvailable`, not total RAM). On Apple silicon and integrated devices such as Orin, count shared RAM once, taking the smaller of available RAM and any reported device free bytes. For a discrete CUDA or ROCm device, expose the selected backend's existing `vt::Backend::DeviceMemoryInfo` via our bindings (`cudaMemGetInfo` / `hipMemGetInfo`); compare resident bytes to free VRAM, not to host RAM or the platform's registration-time total. Check host-side allocations against RAM separately. Vulkan does not implement that probe: use `VK_EXT_memory_budget` via the existing Vulkan SDK only when the chosen physical device and local heap can be identified, subtracting heap usage from budget. If unavailable, ambiguous or zero, refuse automatic fitting with explicit-size guidance. Never substitute another card's budget. No new GPU library, host API or fit knob. Estimates are snapshots, not reservations.
 - `capabilities()` returns `ChatCapabilities::NONE.with_streaming(true).with_options(GenerationOptionSupport { max_tokens: true, reasoning_effort: false }).with_context_window(max_model_len)`. With a set `max_model_len`, `ResolveMaxModelLen` either returns exactly that length or fails the load, so the reported window is the effective one. What native does with a value above the checkpoint's own maximum was not read; G3 (item 9) found that native accepts it (65536 for Qwen3-0.6B, whose maximum is 40960) and serves requests, so the reported window can exceed what the checkpoint was trained for. The docs say so.
 - The provider does not count or truncate prompts. Native refuses an overlong prompt, and the provider classifies the refusal: an error whose message contains `maximum model length` or `maximum context length` becomes `LLMError::ProviderResponseError(ProviderFailure::new(ProviderErrorKind::ContextWindowExceeded, message))`. Matching text is the pattern of `crates/providers/ollama/src/lib.rs`; the bindings expose no finer code. The two substrings are constants in `error.rs`, and the live test `real_overlong_prompt_is_a_context_window_error` fails if a re-pin changes the wording.
 - The prototype's 200,000-byte request cap is dropped. Native removed that default and derives its byte bound from the context.
 
 ### D13. Output cap: sent as given
 
-`max_tokens` defaults to 4096 and a per-request value replaces it. The provider sends the value unchanged. Native lowers anything above its own cap (`VT_SERVER_MAX_NEW_TOKENS`, default 4096) without saying so.
+`max_tokens` defaults to 4096 and a per-request value replaces it. Send it unchanged. D24 removes the independent 4096 native ceiling for embedded use unless an operator supplies a cap.
 
 The first version of this design read that variable, lowered the cap itself and compared usage against the lowered value. The finish rule of D15 no longer needs the cap, so that machinery is gone. No decision of the provider depends on the native cap.
 
-One thing remains, because the cap hurts agent use. On a `length` reply the agent discards the reply and retries at its ceiling (spec `output-limit-recovery`). Native lowers the retry to 4,096 again, so the same 4,096 tokens are generated twice. The provider cannot change a process-wide native setting. It does two things:
-
-- At engine load it reads `VT_SERVER_MAX_NEW_TOKENS` once, for a log line only, with native's rule (a leading integer; unset means 4096; zero, a negative number or no number means off). When the cap is on it logs a warning that names the cap and says that `VT_SERVER_MAX_NEW_TOKENS=0` removes it. The parsing is a function of the variable's value, so tests do not touch the environment.
-- The docs recommend `VT_SERVER_MAX_NEW_TOKENS=0` in the host's environment for agent use.
+An operator cap can still limit the agent's retry after `length`. Warn at load only for an effective positive native cap, not for the request default. Keep operator variables in the limits section, not in normal setup.
 
 The prototype rejected a request above the cap. Rejecting would fail turns that native would simply have capped.
 
@@ -329,7 +348,7 @@ Native behaviour is used as it is; this is entry 1 of "Known upstream issues".
 
 | Source | Result |
 | --- | --- |
-| Configuration: unknown key (direct callers), missing `model` or `max_model_len`, value out of range, both pool keys, a reserved template argument, `cuda` without the feature | `LLMError::InvalidRequest`, naming the key |
+| Configuration: unknown key (direct callers), missing `model` or unavailable trained length without explicit `max_model_len`, value out of range, both pool keys, a reserved template argument, `cuda` without the feature | `LLMError::InvalidRequest`, naming the key |
 | Request: attachment, tool-change message | `LLMError::InvalidRequest` (`querymt::chat::reject_tool_changes` for the second) |
 | `Error::HuggingFace(CacheMiss)` with `offline = true` | `LLMError::InvalidRequest`, naming `offline` |
 | Other `Error::HuggingFace`, `Error::ModelLoad`, `Error::AbiMismatch`, `Error::InvalidConfiguration`, `PathEncoding`, `InteriorNul` at load | `LLMError::ProviderError("vllm_cpp: ...")` with the native diagnostic |
@@ -391,7 +410,7 @@ Native code writes its own diagnostics to stderr. Routing them through the host 
 - **Push lane, decided from G1.** The existing native jobs run on every push to `dev` that touches `crates/querymt/**`, `Cargo.toml` or `Cargo.lock`, on a 4-vCPU runner, and their caches share a 10 GB quota that the workflow already warns about. Native vllm.cpp is large (the review counted 662 `.cpp` files). G1 records a cold build with `CMAKE_BUILD_PARALLEL_LEVEL=4` and the size of the target directory. If the cold build takes more than 30 minutes or the target directory is above 3 GB, the job runs on a push only when the `vllm-cpp` path filter matched, and not for the shared paths. Otherwise it follows `test-llama-cpp` exactly. The numbers and the choice are recorded in the task.
 - **Not in the general lanes**: `lint.yml` runs `cargo fmt --all` and the hakari checks and builds no provider; `test-providers.yml` is for the wasm providers. The implementer confirms both and leaves them alone.
 - **No publish lane** in this change (non-goal). `publish-llama-cpp.yml` and `scripts/ci-native-changed.sh` are the models for it later.
-- **Docs**: a `vllm_cpp` section in `docs/docs/core/available-providers.md`, a commented native entry in `providers.example.toml`, and `CHANGELOG.md` under "Unreleased". The section has the option table, the devices and build features (with the limits of D4), the context and pool model of D12, the two environment variables `VT_SERVER_MAX_NEW_TOKENS` and `VT_SERVER_SSE_PING_S`, when parser names are checked, that the host drops unknown keys, and a TOML example that a test parses. The crate has no README of its own, like the other providers.
+- **Docs**: a `vllm_cpp` section in `docs/docs/core/available-providers.md`, a commented native entry in `providers.example.toml`, and `CHANGELOG.md` under "Unreleased". The section has the option table, the devices and build features (with the limits of D4), the context and pool model of D12, the optional operator overrides in D24, when parser names are checked, that the host drops unknown keys, and a TOML example that a test parses. The crate has no README of its own, like the other providers.
 - **Build environment** (a Linux x86_64 host: Ryzen 9 7950X, 124 GB RAM, RTX 3090 24 GB): the default devShell for CPU; `nix develop .#cuda` (`flake.nix` `devShells.cuda`, CUDA 12 toolkit) with `VLLM_CPP_CUDA_ARCHITECTURES=86` and a separate `CARGO_TARGET_DIR` for the RTX 3090.
 
 ### D20. Tests and the seams that make them model-free
@@ -422,7 +441,7 @@ Three layers:
 
 1. **Model-free unit tests** (default set, run in CI): every scenario of both specs that is not marked live. They link the native library but load nothing.
 2. **Plugin load test** (`tests/native_plugin.rs`, ignored, needs `QMT_VLLM_CPP_PLUGIN` pointing at the built cdylib): loads it with the host's `NativeLoader`, checks the description, the schema and model listing. No checkpoint.
-3. **Live tests** (`src/live_tests.rs`, ignored, need `QMT_RUN_LIVE_VLLM_CPP=1`): `Qwen/Qwen3-0.6B` safetensors at revision `c1899de289a04d12100db370d81485cdf75e47ca`, the checkpoint the bindings' own tests use and verified on CPU, CUDA, Vulkan, Metal and ROCm. About 1.5 GB, public, no token. `QMT_VLLM_CPP_MODEL` overrides it with a local path; `QMT_VLLM_CPP_DEVICE` selects `cpu` (default) or `cuda`. Without the variable each test prints "skipped" and passes, like the `QMT_RUN_LIVE_*` tests elsewhere.
+3. **Live tests** (`src/live_tests.rs`, ignored, need `QMT_RUN_LIVE_VLLM_CPP=1`): `Qwen/Qwen3-0.6B` safetensors at revision `c1899de289a04d12100db370d81485cdf75e47ca`, the checkpoint the bindings' own tests use and verified on CPU, CUDA, Vulkan, Metal and ROCm. About 1.5 GB, public, no token. `QMT_VLLM_CPP_MODEL` overrides it with a local path; `QMT_VLLM_CPP_DEVICE` selects `cpu` (default), `auto` or `cuda`. Without the variable each test prints "skipped" and passes, like the `QMT_RUN_LIVE_*` tests elsewhere.
 
 Qwen3 reasons by default, and native detects its reasoning parser, so a small output cap can be spent on reasoning before any answer text. The live tests therefore set `chat_template_kwargs = { enable_thinking = false }` (D23). That the variable has this name and effect comes from the model's template, not from a run; G3 confirms it.
 
@@ -482,14 +501,61 @@ The provider does not depend on the terminal event alone: if native returns `Ok`
 
 `chat_template_kwargs` is a configuration key: an optional table that is copied unchanged into every request. Native hands it to the chat template as extra variables.
 
-It is needed now, not later. A model that reasons by default spends the output cap on reasoning, and the user of a local model has no other way to switch that off. The live tests need it for the same reason (D20). It is a plain pass-through: the provider knows no variable names.
+`enable_thinking` is the one shorthand. In `crates/providers/vllm-cpp/src/request.rs` (`build_request`) add its boolean once inside the table; reject conflicting values at open. Leave other keys and unset defaults alone. Send the six optional sampling values only when set, translating `repeat_penalty` to `repetition_penalty` (`src/vllm/entrypoints/openai/protocol.cpp`, `ChatCompletionRequest::to_sampling_params`). Do not imply llama.cpp's last-N penalty window.
 
 - The four keys native refuses (`messages`, `tools`, `chat_template`, `tokenize`) are rejected at open, naming the key. Otherwise every chat would fail later with native's refusal.
 - It is not part of the engine identity (D6): it changes requests, not the loaded engine.
 - The schema describes it as a free-form object, so the host's pruning keeps its content.
 - Mapping the per-request `reasoning_effort` onto template variables stays a follow-up change: it is model-specific and needs its own scenarios.
 
-## Gates for the implementer
+### D24. Embedded defaults in our bindings
+
+The Linux CPU prototype passed static and shared builds: `#pragma redefine_extname` redirects `getenv` in just `serving_chat.cpp`, `serving_utils.cpp`, `cpu_threadpool.cpp` and `inkling2_loop_ops.cpp`. Mach-O spelling has only a compile probe. Keep the forced include scoped in `vllm-cpp-sys/build.rs` (`build_bundled`); delegate unrelated lookups, add nothing to `std`, export no replacement `getenv` and leave upstream, system builds and other consumers unchanged.
+
+Use the typed initializer in `vllm-cpp` before native use. With no operator variables the native cap is off and keepalives run every second. Respect `VT_SERVER_MAX_NEW_TOKENS`, `VT_SERVER_SSE_PING_S` and `VLLM_CPP_CPU_THREADS` without writing the environment. The first explicit `n_threads` overrides the thread variable until either shared CPU pool has read its setting. Omission alone does not freeze it. Serialize that choice against both readers (`ThreadsFromEnv` and Inkling's `RowPool`); after the first explicit choice or pool read, keep the active count. A different valid request succeeds with a warning naming requested and active counts; an invalid count still fails. Apply this across factories and cache hits.
+
+### D25. Resolve the parser on an engine cache miss
+
+In `LoadPlan::new` pass explicit `tool_parser` through unchanged, including `hermes` and `qwen3` (at most one advisory log per load). Otherwise use our bindings' `DetectToolParser` on the raw template read as native does (`src/vllm/entrypoints/chat_template.cpp`, `LoadChatTemplateFromConfig`): string, default list entry then first, or sibling Jinja under the native fallback rule. For GGUF use one bindings call to the native reader for trained context and `tokenizer.chat_template`. No duplicate marker table or GGUF parser.
+
+Only `hermes` plus literal `<tool_call>` selects `kolibri1`. Missing templates and unmatched input also default to Hermes in native but do not qualify. Specific markers such as `<function=` win. This alias uses the Hermes extractor without lazy structural constraints; `build_request` sends only automatic choice. It does not enforce required/named tools. No probe chat.
+
+### D26. Format 1 recipes, one cached load path
+
+In `crates/recipes/src/document.rs` (`Recipe::parse`, `effective_options`) branch on the parsed factory base; keep `provider.rs` (`runs`) and llama.cpp errors intact. Apply a separate option list in `allowed.rs` (`check_options`) to base and variants. Treat a repository as a snapshot, not an empty GGUF path. Keep file helpers for llama.cpp. Do not link the native engine into CLI or agent recipe code.
+
+**Resolve the file list before downloading weights.** Share `crates/recipes/src/files.rs` (`state_at`, `download_refs_at`) between CLI and agent. On a confirmed pull resolve one revision to one commit. Use its listing, `config.json`, `tokenizer.json`, the optional tokenizer, generation and template companions recognized by `HuggingFaceModel::resolve` and either `model.safetensors` or the index. Fetch and parse the index at that commit first, deduplicate its weight-map shards and verify the referenced files. In `crates/agent-providers/src/recipe_downloads.rs` defer discovery from `start` into the cancellable `run_download` after any provider pin step, before passing the complete missing-file list to the existing downloader. Include discovery in progress and check remaining space before weight transfer. Use the same order in the CLI. A standalone GGUF needs only its file. Listing and readiness stay offline.
+
+**Publish readiness last.** `crates/provider-common/src/hf_files.rs` (`cached_commit`) reads `refs/<revision>`. Fetching by commit does not update that pointer. After verifying the full set in one snapshot, atomically publish the commit for a branch or tag (including implicit `main`); no ref for a commit pin. Do not advance it on failure or cancellation. Use the requested revision explicitly for vLLM, not the llama.cpp fallback to any complete snapshot.
+
+**Display and bind.** In `crates/cli/src/recipes/show.rs` (text and JSON), `commands.rs`, `plan.rs` and `crates/agent-providers/src/ext_recipes.rs` (`recipe_json`), show a snapshot's canonical ref, repository and revision rather than a blank filename. Use the repository identifier for the existing display string where a file is required. Do not infer GGUF metadata or projector files from a snapshot. Preserve the existing standalone file display and all llama.cpp messages.
+
+After `run_recipe_action` in `crates/cli/src/main.rs` and in `RecipeService::resolve` in `crates/agent-providers/src/recipes.rs`, bind the verified directory or extension-preserving file. Emit explicit JSON nulls for `revision`, `hf_revision`, `hf_file` and `hf_cache_dir` in the effective recipe parameters, not in the recipe document. `ResolvedRecipe::params` keeps these in flattened `LLMParams::custom`; `extract_llm_config_values` in `crates/agent-core/src/session/store.rs` excludes only provider/model/name/api_key. SQLite `create_or_get_llm_config` and `parse_llm_params` serialize and read that JSON intact. Runtime `resolve_provider_config` merges with `Overwrite`; the CLI builder likewise inserts explicit values before schema pruning. The four known keys survive as null and deserialize as unset. Verify save, close, reopen and actual factory input. Preserve direct local-path validation and unrelated settings. Keep the session's recipe id separate from the load path. Exclude vLLM in `RecipeService::offers` and refuse explicit `resolve_peer_recipe` requests; no changes to llama.cpp peer behavior.
+
+Example for the public model used by the live checks:
+
+```toml
+format = 1
+id = "qwen3-06b-vllm"
+title = "Qwen3 0.6B"
+[provider]
+factory = "vllm_cpp"
+[model]
+ref = "hf:Qwen/Qwen3-0.6B"
+revision = "c1899de289a04d12100db370d81485cdf75e47ca"
+[config]
+max_model_len = 8192
+max_tokens = 512
+enable_thinking = false
+```
+
+### D27. Evidence and limits
+
+Use the bindings' native `ResolveModelDeviceType` on the resolved architecture and requested device before fitting. It predicts what native would select, including queue-creation fallback; it does not measure execution. With a GPU feature and `auto`, warn at load if that answer is CPU and name the architecture. Explicit `cpu` is not fallback. Log requested, compiled and predicted separately. ABI 30 has no post-load text-engine device getter.
+
+Document the pinned backend limits: Metal accepts only `OPTForCausalLM` and `Qwen3ForCausalLM` (`MetalPlatform::supports_model_architecture`); Vulkan requires an eligible compute device with Vulkan 1.1 and 16-bit storage; ROCm needs the matching HIP architecture and a usable runtime. These three require `auto`; unavailable accelerators or failed queue creation can select CPU. CUDA needs the compiled architecture and a working CUDA device; explicit `cuda` refuses fallback. Run each build with just its backend, using strict CUDA on the 8 GB Orin Nano. Prove actual execution with backend-specific dispatch traces or activity attributable to inference, not a build flag, prediction, startup or correct text alone. Record blocked runs or CPU fallback honestly. No upstream, shared host, native plugin ABI, DB, Python, mobile or Wasm provider change.
+
+## Gates for the implementer (original baseline; new gates in tasks 11 onward)
 
 Check these in order, before writing provider logic. Each has a stop condition; on a stop, report and wait.
 
@@ -524,8 +590,7 @@ If G3 shows that a native fact in this design is wrong, the implementer proposes
 
 - **Prerelease dependencies** may change native semantics. Use exact registry versions and repeat the plugin and model gates on upgrade (D3).
 - **Native facts come from source, not from a run.** → G3 records each one before the implementation relies on it, and the live tests keep asserting them across re-pins.
-- **The 4,096 output cap makes the agent's escalation futile.** A `length` reply is discarded and retried at the ceiling, native caps the retry at 4,096 again, and the same tokens are generated twice, which is slow on a local model. → A warning at load when the cap is on, and `VT_SERVER_MAX_NEW_TOKENS=0` documented for agent use (D13). Listed under "Known upstream issues".
-- **A cancel during prefill waits for the first token** unless `VT_SERVER_SSE_PING_S` is set. → Documented with the variable (D10). A slot is held meanwhile; with `max_num_seqs = 1` the next request waits that long. Only a native chat cancel handle removes this for everyone.
+- **Operator overrides** can still cap escalation or disable prefill pings (D10, D13). Even when the callback stops, native compute may delay the next request.
 - **A derived pool can be large or too small.** Memory grows with `max_model_len` times `max_num_seqs` and is allocated at load; a model with several KV cache groups needs more blocks than derived. → The load line names the block count; native's load error is passed on; `num_blocks` and `kv_cache_memory_bytes` override; G3 records the memory of one load.
 - **Teardown during a load is not covered.** The blocking closure of an open holds the factory, and the host does not wait for a cancelled open. `release_factory` can return while a download or load is still running, and the process can exit under it. `qmt-llama-cpp` has the same exposure. → Recorded at G3 (item 13). Not fixed here: the fix belongs in the host shim, which this change does not touch.
 - **The factory destructor can run on a runtime worker.** When a `Describe` or `ListModels` call is in flight at release, the bounded wait of D17 holds one worker. → At most 10 seconds, only during a shutdown. Accepted.
@@ -533,12 +598,12 @@ If G3 shows that a native fact in this design is wrong, the implementer proposes
 - **Drop order on the generation thread.** If the tracker guard were dropped before the engine reference, the factory's wait could return while native teardown still runs. → The order is fixed in D8 and asserted by a test.
 - **A wrong parser name fails every chat, not the open** (D16). → Documented; the error carries native's text, which names the parser.
 - **Thread spawn can fail.** → The call fails with an error and the slot is freed (D8); tested through the injected spawner.
-- **Backend features are never compiled here.** `vulkan`, `metal` and `rocm` are forwarded and not even checked; `cuda` only at G4; `--all-features` cannot build. → Stated in the proposal and the docs; the bindings' own evidence is cited, not repeated as a provider claim.
+- **Silent CPU fallback** invalidates an accelerator result. Collect independent evidence on each target (D27).
 - **CI cost is unknown.** A cold native build on a 4-vCPU runner, on every push that touches the shared paths, with a cache in a 10 GB quota. → G1 measures a cold build at four jobs, and D19 gives the rule that decides the push lane.
 - **A malformed tool call that was not cut is reported as `length`.** → The agent answers it with an error result and guidance, which is also right for that case. Accepted for a rule with one test (D15).
-- **Two engines can be loaded while one is being replaced.** → Warning in the log; documented. A user who switches models on a small GPU closes the old sessions first.
+- **A live old engine still consumes memory.** Keep active owners alive; release an idle cache entry before preflight (D6).
 - **A moving branch is resolved once per load.** → Documented; `revision` takes a commit (D6).
-- **`auto` can fall back to the CPU without notice.** → The load line names the compiled backends; the docs say that `auto` proves nothing about dispatch; `cuda` is the strict choice.
+- **Device prediction is not execution evidence.** Warn when native predicts CPU on an automatic GPU build; verify real dispatch separately (D27).
 - **Two native plugins in one process.** `llama_cpp` and `vllm_cpp` both link large C++ runtimes. → G2 loads both and stops on a conflict.
 - **A generation thread that never returns** (a native hang) keeps its slot and its engine forever. → Shutdown is bounded at 10 seconds (D17). There is no watchdog in this change.
 
@@ -548,7 +613,7 @@ New provider, no existing behaviour changes, nothing to migrate. Rollback is rem
 
 The two prototype stashes stay untouched until the owner decides (Open Question 2).
 
-## Review disposition
+## Review disposition (original implementation)
 
 An independent review of 2026-12-20 against commit `bfc8513f`. Each finding was checked against the sources named in Context.
 
@@ -615,4 +680,4 @@ Only what needs the owner. Every technical question of the first version is deci
 
 1. **Upstream reports in `localai-org/vllm.cpp`.** Answered by the owner (decision 0147, amended 2026-12-20): nothing is filed upstream by this work, and the owner alone decides whether anything ever is. The provider uses native as it is. The native behaviours that shape the provider are collected for the owner in "Known upstream issues" below.
 2. **The two prototype stashes** (`00020b0f4`, `252fe5147`), unmerged and not in the repository. May both be dropped once the new provider has passed G3? Until then they stay as the reference.
-3. **Dependency availability.** Resolved by the registry release (D3).
+3. **Dependency availability.** The baseline is published. Only the owner can authorize publication of the embedded bindings extension (D3, D24).

@@ -45,6 +45,17 @@ The provider SHALL accept in `[providers.config]`: `max_tokens` (integer, at lea
 - **WHEN** `temperature = 3.0` is configured, or `top_p = 0`, or `max_tokens = 0`
 - **THEN** opening fails with an error naming the offending key
 
+### Requirement: Additional sampling defaults
+In `[providers.config]` both chat forms SHALL accept optional `top_k` (integer 0 to 2147483647; zero disables), `min_p` (number 0 to 1), `seed` (integer 0 to 4294967295), `repeat_penalty` (finite positive number), `presence_penalty` and `frequency_penalty` (numbers -2 to 2). Bounds are inclusive. Omission keeps native defaults. Invalid types or ranges SHALL fail opening naming the key. These settings SHALL NOT reload the engine.
+
+#### Scenario: Sampling values reach both chat forms
+- **WHEN** two providers on the same model use respectively no new keys and `top_k = 20`, `min_p = 0.05`, `seed = 42`, `repeat_penalty = 1.1`, `presence_penalty = -1.0`, `frequency_penalty = 0.5`
+- **THEN** the first sends none of those fields, the second sends all six, with `repeat_penalty` sent as `repetition_penalty`, and there is only one load
+
+#### Scenario: Invalid sampling values name the key
+- **WHEN** a provider is opened separately with a negative or overflowing integer, `min_p = 1.1`, `repeat_penalty = 0`, either additive penalty outside [-2, 2], or a wrong type
+- **THEN** each opening fails before a load and identifies the offending setting
+
 ### Requirement: Per-request options
 A per-request `max_tokens` SHALL replace the configured output cap for that request. The output cap SHALL be sent to the native engine unchanged; the provider SHALL NOT lower it to a native cap. A per-request `reasoning_effort` SHALL be ignored without failing the request.
 
@@ -61,19 +72,27 @@ A per-request `max_tokens` SHALL replace the configured output cap for that requ
 - **THEN** the request is sent as if no reasoning effort were given
 
 ### Requirement: Template arguments are passed through
-The provider SHALL accept `chat_template_kwargs` (table, optional) in `[providers.config]` and SHALL send it unchanged as `chat_template_kwargs` in every request. When the key is unset the request SHALL carry no such field. The keys `messages`, `tools`, `chat_template` and `tokenize`, which the native engine refuses, SHALL be rejected with an error naming the key when the provider is opened.
+The provider SHALL pass `providers.config.chat_template_kwargs` (optional table) unchanged except to merge `providers.config.enable_thinking` (optional boolean) once. Both unset means no field. Conflicting values, non-boolean shorthand or reserved table keys (`messages`, `tools`, `chat_template`, `tokenize`) SHALL fail opening naming the offending settings.
 
 #### Scenario: Template arguments are passed through
 - **WHEN** `chat_template_kwargs = { enable_thinking = false }` is configured
 - **THEN** every request sent to the native engine carries `chat_template_kwargs` with `enable_thinking` set to `false`
 
 #### Scenario: Unset template arguments send no field
-- **WHEN** no `chat_template_kwargs` is configured
+- **WHEN** neither `chat_template_kwargs` nor `enable_thinking` is configured
 - **THEN** the request sent to the native engine has no `chat_template_kwargs` field
 
 #### Scenario: Reserved template argument is rejected
 - **WHEN** `chat_template_kwargs = { messages = [] }` is configured
 - **THEN** opening fails with an error naming `chat_template_kwargs` and `messages`
+
+#### Scenario: Thinking shorthand preserves other arguments
+- **WHEN** `enable_thinking = false` is used alone or with other template arguments, including an equal duplicate
+- **THEN** both chat forms send one false value inside the template arguments, preserve the other keys and reuse the engine
+
+#### Scenario: Conflicting thinking settings are rejected
+- **WHEN** the shorthand conflicts with the table or the shorthand is a string
+- **THEN** opening fails naming both conflicting keys or the mistyped shorthand respectively
 
 ### Requirement: Streaming delivers text and reasoning as produced
 A streaming chat SHALL deliver the reply's text as text deltas and the reasoning the native engine separates as thinking deltas, in the order the native engine produces them.
@@ -313,8 +332,16 @@ With the public checkpoint `Qwen/Qwen3-0.6B`, an unpatched native library and `c
 - **THEN** both replies complete with finish reason `stop` in both runs
 
 #### Scenario: Real tool round trip
-- **WHEN** the model is offered a tool `get_weather` with a `city` string parameter and asked for the weather in Paris, and the completed call's result is sent back
-- **THEN** the first reply completes a call to `get_weather` whose arguments are a JSON object, with finish reason `tool_calls`, and the second reply is text with finish reason `stop`
+- **WHEN** no `tool_parser` is set, the model is offered a tool `get_weather` with a `city` string parameter and asked for the weather in Paris, and the completed call's result is sent back
+- **THEN** the first reply completes exactly one call to `get_weather` whose arguments are a JSON object, with finish reason `tool_calls`, and the second reply is text with finish reason `stop`
+
+#### Scenario: Real prefill cancellation permits another turn
+- **WHEN** a user cancels a long prompt before its first token with no runtime environment overrides
+- **THEN** the stream opens on keepalive metadata, cancellation is observed during prefill, and a following short request is answered on the same engine
+
+#### Scenario: Embedded chat has no hidden reply ceiling
+- **WHEN** the requested output exceeds 4096 tokens with sufficient context and no operator cap
+- **THEN** generation can pass 4096 tokens; if the model stops early, only direct evidence that native applied no clamp counts as proof
 
 #### Scenario: Real cut tool reply finishes as length
 - **WHEN** the model is offered a tool `write_file` with `path` and `content` string parameters and asked to write a text of about 200 words with it, with `max_tokens = 24`
