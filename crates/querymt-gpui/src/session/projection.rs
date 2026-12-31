@@ -18,7 +18,9 @@ use querymt_agent_session_core::entry::{
     CompactionEntry, CompactionState, Entry, EntryKind, PromptStatus, ToolCallEntry,
 };
 use querymt_agent_session_core::input::{SessionInput, UndoFrame as CoreUndoFrame};
-use querymt_agent_session_core::view::{ChangeReport, RunState, SessionHeader, SlashCommandView};
+use querymt_agent_session_core::view::{
+    ChangeReport, CompactAtTokens, RunState, SessionHeader, SlashCommandView,
+};
 use querymt_agent_session_core::{SessionCore, TurnRef};
 use serde_json::Value;
 
@@ -54,6 +56,8 @@ pub struct HeaderFields {
     /// Context size of the session's current model, when the agent named it
     /// (load summary or the model-change signal).
     pub context_limit: Option<u64>,
+    /// Effective auto-compact point for this session.
+    pub compact_at: CompactAtTokens,
     pub breakdown: Option<Breakdown>,
     pub accounting: Option<Accounting>,
     /// Run time of the ended runs, in milliseconds (the core's `active_time`).
@@ -1137,6 +1141,7 @@ fn map_header(header: &SessionHeader) -> HeaderFields {
             .as_ref()
             .and_then(|p| p.context_limit)
             .filter(|size| *size > 0),
+        compact_at: header.compact_at,
         breakdown,
         accounting,
         active_ms: header
@@ -1224,6 +1229,26 @@ mod tests {
             call.view(),
             super::super::result_view::ResultView::Text(t) if t.styled.text == "{\"partial\": true}"
         ));
+    }
+
+    #[test]
+    fn compact_at_is_copied_from_the_session_header() {
+        use querymt_agent_session_core::view::CompactAtTokens;
+        let header = SessionHeader {
+            compact_at: CompactAtTokens::At(148_000),
+            ..Default::default()
+        };
+        assert_eq!(map_header(&header).compact_at, CompactAtTokens::At(148_000));
+        let header = SessionHeader {
+            compact_at: CompactAtTokens::Disabled,
+            ..Default::default()
+        };
+        assert_eq!(map_header(&header).compact_at, CompactAtTokens::Disabled);
+        let header = SessionHeader {
+            compact_at: CompactAtTokens::Unknown,
+            ..Default::default()
+        };
+        assert_eq!(map_header(&header).compact_at, CompactAtTokens::Unknown);
     }
 
     fn with_run(mut update: Value, run: Option<&str>) -> Value {
