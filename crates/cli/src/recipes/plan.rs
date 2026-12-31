@@ -13,7 +13,7 @@ use querymt_utils::provider_type::provider_base;
 use serde_json::Value;
 
 use super::matching::{matching_recipe, parse_hf_model};
-use super::step::{Action, PinAction};
+use super::step::{Action, PinAction, plan_download};
 use super::{Env, Known, known_state, resolve_reference};
 
 /// A configured provider and, when `providers.toml` names it, its factory (its type).
@@ -323,17 +323,7 @@ async fn plan_explicit(
     // The files at the revision the provider fetches them at.
     let revision = fetch_revision(recipe, schema, &chosen.name);
     let local = recipe.provider.base() == VLLM_PROVIDER;
-    let (download, discover) = if local {
-        (
-            Vec::new(),
-            files::state_at(recipe, &env.cache_root, revision) == files::State::Missing,
-        )
-    } else {
-        (
-            files::download_refs_at(recipe, &env.cache_root, revision),
-            false,
-        )
-    };
+    let (download, discover) = plan_download(recipe, &env.cache_root, revision);
     let needed = save || discover || !download.is_empty();
     if needed && !input.yes && !input.interactive {
         bail!(

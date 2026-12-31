@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::list_view::{self, FitText, Layout, ListRow};
 use super::plan::ProviderLoader;
 use super::show::{RunsOn, details, details_json, human_bytes, provider_json, provider_section};
-use super::step::{Action, PinAction, StepIo, StepOutcome, run_step};
+use super::step::{Action, PinAction, StepIo, StepOutcome, plan_download, run_step};
 use super::{Env, Known, Origin, known_state, resolve_reference};
 
 /// How long `list` waits for a stale catalog.
@@ -389,17 +389,11 @@ pub async fn pull(
         );
     }
     let save = known == Known::New;
-    let (download, discover) = if resolved.recipe.provider.base() == VLLM_PROVIDER {
-        (
-            Vec::new(),
-            files::state(&resolved.recipe, &env.cache_root) == State::Missing,
-        )
-    } else {
-        (
-            files::download_refs(&resolved.recipe, &env.cache_root),
-            false,
-        )
-    };
+    let (download, discover) = plan_download(
+        &resolved.recipe,
+        &env.cache_root,
+        resolved.recipe.model.revision.as_deref(),
+    );
     let needed = save || discover || !download.is_empty();
     if needed && !ask.yes && !ask.interactive {
         return Err(no_terminal("downloading the recipe"));
