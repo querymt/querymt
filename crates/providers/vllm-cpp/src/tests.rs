@@ -614,39 +614,7 @@ fn context_follows_both_checkpoint_formats() {
     assert_eq!(loader.loads.load(Ordering::SeqCst), 1);
 
     let file = dir.path().join("tiny.gguf");
-    let mut bytes = b"GGUF".to_vec();
-    bytes.extend(3_u32.to_le_bytes());
-    bytes.extend(1_u64.to_le_bytes());
-    bytes.extend(6_u64.to_le_bytes());
-    let string = |bytes: &mut Vec<u8>, value: &str| {
-        bytes.extend((value.len() as u64).to_le_bytes());
-        bytes.extend(value.as_bytes());
-    };
-    for (key, value) in [
-        ("general.architecture", "qwen3"),
-        ("tokenizer.chat_template", "<tool_call>"),
-    ] {
-        string(&mut bytes, key);
-        bytes.extend(8_u32.to_le_bytes());
-        string(&mut bytes, value);
-    }
-    for (key, value) in [
-        ("qwen3.context_length", 8192_u32),
-        ("qwen3.block_count", 2),
-        ("qwen3.attention.head_count_kv", 4),
-        ("qwen3.attention.key_length", 64),
-    ] {
-        string(&mut bytes, key);
-        bytes.extend(4_u32.to_le_bytes());
-        bytes.extend(value.to_le_bytes());
-    }
-    string(&mut bytes, "dense");
-    bytes.extend(1_u32.to_le_bytes()); // one dimension
-    bytes.extend(2_u64.to_le_bytes()); // two elements
-    bytes.extend(0_u32.to_le_bytes()); // F32
-    bytes.extend(0_u64.to_le_bytes()); // offset
-    bytes.resize(bytes.len().next_multiple_of(32) + 8, 0);
-    std::fs::write(&file, bytes).unwrap();
+    write_gguf_fixture(&file, "qwen3", "dense", 0, &[2], 8);
     let cfg = json!({"model":file}).to_string();
     let parsed = VllmCppConfig::from_json(&cfg).unwrap();
     let plan = crate::model::LoadPlan::with_budget(&parsed, &file, |_| {
@@ -663,6 +631,91 @@ fn context_follows_both_checkpoint_formats() {
     std::fs::write(file, b"unreadable metadata").unwrap();
     assert!(factory.from_config(&cfg).is_ok());
     assert_eq!(loader.loads.load(Ordering::SeqCst), 2);
+}
+
+fn write_gguf_fixture(
+    path: &Path,
+    architecture: &str,
+    tensor: &str,
+    kind: u32,
+    dims: &[u64],
+    payload: usize,
+) {
+    let mut bytes = b"GGUF".to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.extend(1_u64.to_le_bytes());
+    bytes.extend(6_u64.to_le_bytes());
+    let string = |bytes: &mut Vec<u8>, value: &str| {
+        bytes.extend((value.len() as u64).to_le_bytes());
+        bytes.extend(value.as_bytes());
+    };
+    for (key, value) in [
+        ("general.architecture", architecture),
+        ("tokenizer.chat_template", "<tool_call>"),
+    ] {
+        string(&mut bytes, key);
+        bytes.extend(8_u32.to_le_bytes());
+        string(&mut bytes, value);
+    }
+    for (key, value) in [
+        ("qwen3.context_length", 8192_u32),
+        ("qwen3.block_count", 2),
+        ("qwen3.attention.head_count_kv", 4),
+        ("qwen3.attention.key_length", 64),
+    ] {
+        string(&mut bytes, key);
+        bytes.extend(4_u32.to_le_bytes());
+        bytes.extend(value.to_le_bytes());
+    }
+    string(&mut bytes, tensor);
+    bytes.extend(u32::try_from(dims.len()).unwrap().to_le_bytes());
+    for dim in dims {
+        bytes.extend(dim.to_le_bytes());
+    }
+    bytes.extend(kind.to_le_bytes());
+    bytes.extend(0_u64.to_le_bytes()); // offset
+    bytes.resize(bytes.len().next_multiple_of(32) + payload, 0);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn qwen3_gguf_bad_separate_output_head_is_refused_before_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tiny.gguf");
+    for (kind, payload) in [
+        (0, 2048),
+        (1, 1024),
+        (8, 544),
+        (12, 288),
+        (14, 420),
+        (30, 1024),
+    ] {
+        write_gguf_fixture(&path, "qwen3", "output.weight", kind, &[256, 2], payload);
+        for len in [None, Some(8192)] {
+            let cfg = VllmCppConfig::from_json(
+                &json!({"model":path, "device":"cpu", "max_model_len":len}).to_string(),
+            )
+            .unwrap();
+            let err = crate::model::LoadPlan::with_budget(&cfg, &path, |_| {
+                panic!("must refuse before memory sizing")
+            })
+            .err()
+            .expect("bad Qwen3 head must be refused");
+            let expected = format!(
+                "Invalid Request: vllm_cpp: GGUF {} has a separate Qwen3 `output.weight` in [N, K] layout on cpu; native expects [K, N]. Use the safetensors checkpoint instead",
+                path.display()
+            );
+            assert_eq!(err.to_string(), expected);
+        }
+    }
+    let cfg = VllmCppConfig::from_json(
+        &json!({"model":path, "device":"cpu", "max_model_len":8192}).to_string(),
+    )
+    .unwrap();
+    for (arch, tensor) in [("qwen3", "token_embd.weight"), ("qwen35", "output.weight")] {
+        write_gguf_fixture(&path, arch, tensor, 12, &[256, 2], 288);
+        crate::model::LoadPlan::new(&cfg, &path).expect("must not reject other heads");
+    }
 }
 
 #[test]

@@ -180,3 +180,4 @@ The completed records above are for the earlier draft. Use the project dev shell
 ## 17. Final provider follow-ups
 
 - [x] 17.1 Forward opt-in `cuda-cutlass` and warn on CUDA without it. Check the feature graph and the model-free warning; CUDA runtime performance is a separate hardware check.
+- [x] 17.2 Refuse the incompatible dense Qwen3 GGUF output head before weight load. Test explicit and automatic context sizing with metadata fixtures, including an allowed tied head.

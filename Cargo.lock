@@ -21719,7 +21719,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vllm-cpp"
 version = "0.0.3-pre.2"
-source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=b860811a03e0e58ce6e0c24621465122ebd5a453#b860811a03e0e58ce6e0c24621465122ebd5a453"
+source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=a6182635d9f0cbd3825c1f00b666bd3ab2ca7b3c#a6182635d9f0cbd3825c1f00b666bd3ab2ca7b3c"
 dependencies = [
  "hf-hub 0.5.0",
  "serde_json",
@@ -21729,7 +21729,7 @@ dependencies = [
 [[package]]
 name = "vllm-cpp-sys"
 version = "0.0.3-pre.2"
-source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=b860811a03e0e58ce6e0c24621465122ebd5a453#b860811a03e0e58ce6e0c24621465122ebd5a453"
+source = "git+https://github.com/querymt/vllm-cpp-rs.git?rev=a6182635d9f0cbd3825c1f00b666bd3ab2ca7b3c#a6182635d9f0cbd3825c1f00b666bd3ab2ca7b3c"
 dependencies = [
  "cmake",
 ]

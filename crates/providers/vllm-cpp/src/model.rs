@@ -262,6 +262,14 @@ impl LoadPlan {
             snapshot_arch
         };
         let predicted = predict_device(cfg.device, architecture)?;
+        if let (Some(metadata), Some(device)) = (metadata.as_ref(), predicted.as_deref())
+            && metadata.qwen3_has_nk_output_head(device)
+        {
+            return Err(invalid(format_args!(
+                "GGUF {} has a separate Qwen3 `output.weight` in [N, K] layout on {device}; native expects [K, N]. Use the safetensors checkpoint instead",
+                path.display()
+            )));
+        }
         let (max_model_len, origin) = if let Some(len) = cfg.max_model_len {
             (len, "explicit")
         } else {
