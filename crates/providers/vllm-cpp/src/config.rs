@@ -81,10 +81,13 @@ pub struct VllmCppConfig {
     /// once per engine load; set a commit for a fixed snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
-    /// Legacy name for `revision`. Keep it in the schema so host pruning cannot
-    /// silently turn a pinned draft configuration into a request for `main`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hf_revision: Option<String>,
+    /// Unsupported draft spelling. Retained in the schema to reject it after pruning.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "reject_hf_revision"
+    )]
+    hf_revision: Option<()>,
     /// The Hugging Face hub cache. Unset uses the default hub cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hf_cache_dir: Option<PathBuf>,
@@ -174,6 +177,12 @@ pub struct VllmCppConfig {
     /// `tokenize` are refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_template_kwargs: Option<Map<String, Value>>,
+}
+
+fn reject_hf_revision<'de, D: Deserializer<'de>>(_: D) -> Result<Option<()>, D::Error> {
+    Err(serde::de::Error::custom(
+        "`hf_revision` is not supported; use `revision`",
+    ))
 }
 
 fn reject_n_ctx<'de, D: Deserializer<'de>>(_: D) -> Result<Option<()>, D::Error> {
@@ -276,15 +285,11 @@ impl VllmCppConfig {
                 ))
             })?;
         }
-        if self.revision.is_some() && self.hf_revision.is_some() {
-            return Err(invalid("set only one of `revision` and `hf_revision`"));
-        }
         for (key, value) in [
             ("tool_parser", &self.tool_parser),
             ("reasoning_parser", &self.reasoning_parser),
             ("hf_file", &self.hf_file),
             ("revision", &self.revision),
-            ("hf_revision", &self.hf_revision),
         ] {
             if value.as_deref().is_some_and(|v| v.trim().is_empty()) {
                 return Err(invalid(format_args!("`{key}` must not be empty")));

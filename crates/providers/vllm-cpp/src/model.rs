@@ -108,7 +108,6 @@ impl EngineKey {
             for (key, set) in [
                 ("hf_file", cfg.hf_file.is_some()),
                 ("revision", cfg.revision.is_some()),
-                ("hf_revision", cfg.hf_revision.is_some()),
                 ("hf_cache_dir", cfg.hf_cache_dir.is_some()),
             ] {
                 if set {
@@ -160,7 +159,7 @@ impl EngineKey {
             ModelKey::Hub {
                 repo: repo.to_owned(),
                 file: inline_file.or(cfg.hf_file.as_deref()).map(str::to_owned),
-                revision: cfg.revision.as_ref().or(cfg.hf_revision.as_ref()).cloned(),
+                revision: cfg.revision.clone(),
                 cache_dir: cfg.hf_cache_dir.clone(),
             }
         };
@@ -218,7 +217,6 @@ pub(crate) struct LoadPlan {
     pub(crate) max_model_len: u32,
     origin: &'static str,
     predicted: Option<String>,
-    native_tool_parser: Option<String>,
 }
 
 fn native_int(value: u32) -> i32 {
@@ -306,14 +304,13 @@ impl LoadPlan {
         if let Some(on) = cfg.prefix_caching {
             params = params.with_prefix_caching(if on { Toggle::On } else { Toggle::Off });
         }
-        let mut native_tool_parser = None;
         if let Some(parser) = &cfg.tool_parser {
             if matches!(parser.as_str(), "hermes" | "qwen3") {
                 log::info!("vllm_cpp: explicit tool parser {parser} may repeat automatic calls");
             }
             params = params.with_tool_parser(parser).map_err(params_error)?;
         } else {
-            let template = if gguf {
+            let template = if path.is_file() && path.extension().is_some_and(|ext| ext == "gguf") {
                 metadata.and_then(|m| m.chat_template)
             } else {
                 snapshot_template(path)
@@ -323,17 +320,6 @@ impl LoadPlan {
                 && vllm_cpp::detect_tool_parser(template).map_err(params_error)? == "hermes"
             {
                 params = params.with_tool_parser("kolibri1").map_err(params_error)?;
-            } else {
-                // Native also checks tokenizer/ when the root tokenizer config is missing.
-                let template = if gguf && path.extension().is_some_and(|ext| ext != "gguf") {
-                    None
-                } else if !gguf && !path.join("tokenizer_config.json").exists() {
-                    snapshot_template(&path.join("tokenizer"))
-                } else {
-                    template
-                };
-                native_tool_parser =
-                    vllm_cpp::detect_tool_parser(template.as_deref().unwrap_or_default()).ok();
             }
         }
         if let Some(parser) = &cfg.reasoning_parser {
@@ -345,7 +331,6 @@ impl LoadPlan {
             max_model_len,
             origin,
             predicted,
-            native_tool_parser,
         })
     }
 }
@@ -355,6 +340,12 @@ fn snapshot_architecture(config: &serde_json::Value) -> Option<&str> {
 }
 
 fn snapshot_template(path: &Path) -> Option<String> {
+    // Like native, prefer the root config even if its contents are invalid.
+    let path = if path.join("tokenizer_config.json").exists() {
+        path.to_owned()
+    } else {
+        path.join("tokenizer")
+    };
     let doc: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path.join("tokenizer_config.json")).ok()?).ok()?;
     match &doc["chat_template"] {
@@ -448,22 +439,19 @@ pub(crate) fn load_summary(path: &Path, cfg: &VllmCppConfig, plan: &LoadPlan) ->
             format!("sized by native from {bytes} bytes (kv_cache_memory_bytes)")
         }
     };
-    let (parser, source) = match plan.params.tool_parser() {
-        Some(name) => (
-            name,
-            if cfg.tool_parser.is_some() {
+    let parser = plan.params.tool_parser().map_or_else(
+        || "native auto".into(),
+        |name| {
+            let source = if cfg.tool_parser.is_some() {
                 "set"
             } else {
                 "chosen"
-            },
-        ),
-        None => (
-            plan.native_tool_parser.as_deref().unwrap_or("unknown"),
-            "chosen by native",
-        ),
-    };
+            };
+            format!("{name} ({source})")
+        },
+    );
     format!(
-        "vllm_cpp engine: model {}, device {} (requested; built with {}; predicted {}), native {} ABI {}, max_model_len {} ({}), max_num_seqs {}, KV pool {}, tool parser {parser} ({source})",
+        "vllm_cpp engine: model {}, device {} (requested; built with {}; predicted {}), native {} ABI {}, max_model_len {} ({}), max_num_seqs {}, KV pool {}, tool parser {parser}",
         path.display(),
         cfg.device.as_str(),
         compiled_backends().join(", "),
@@ -610,10 +598,9 @@ mod tests {
     #[test]
     fn hub_options_with_a_local_path_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
-        let cfg =
-            config(&json!({"model": dir.path(), "max_model_len": 2048, "hf_revision": "main"}));
+        let cfg = config(&json!({"model": dir.path(), "max_model_len": 2048, "revision": "main"}));
         let err = resolve(&cfg).unwrap_err();
-        assert!(err.to_string().contains("`hf_revision`"), "{err}");
+        assert!(err.to_string().contains("`revision`"), "{err}");
     }
 
     #[test]
@@ -853,7 +840,28 @@ mod tests {
         let cfg = config(&json!({"model": "o/r", "max_model_len": 2048}));
         let plan = LoadPlan::new(&cfg, path).unwrap();
         assert_eq!(plan.params.tool_parser(), None);
-        assert!(load_summary(path, &cfg, &plan).contains("tool parser step3p5 (chosen by native)"));
+        assert!(load_summary(path, &cfg, &plan).contains("tool parser native auto"));
+    }
+
+    #[test]
+    fn chat_template_in_tokenizer_subdirectory_gets_the_workaround() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let tokenizer = path.join("tokenizer");
+        std::fs::create_dir(&tokenizer).unwrap();
+        std::fs::write(tokenizer.join("tokenizer_config.json"), "{}").unwrap();
+        std::fs::write(tokenizer.join("chat_template.jinja"), "<tool_call>").unwrap();
+        let cfg = config(&json!({"model": "o/r", "max_model_len": 2048}));
+        let plan = LoadPlan::new(&cfg, path).unwrap();
+        assert_eq!(plan.params.tool_parser(), Some("kolibri1"));
+        std::fs::write(
+            path.join("tokenizer_config.json"),
+            br#"{"chat_template":"unmatched"}"#,
+        )
+        .unwrap();
+        let plan = LoadPlan::new(&cfg, path).unwrap();
+        assert_eq!(plan.params.tool_parser(), None);
+        assert!(load_summary(path, &cfg, &plan).contains("tool parser native auto"));
     }
 
     #[test]

@@ -446,7 +446,7 @@ fn reserved_template_argument_is_rejected() {
 fn accepted_values_parse() {
     let cfg = VllmCppConfig::from_json(
         &json!({
-            "model": "owner/repo", "hf_file": "m.gguf", "hf_revision": "v1",
+            "model": "owner/repo", "hf_file": "m.gguf", "revision": "v1",
             "hf_cache_dir": "/tmp/hub", "offline": true, "device": "cpu",
             "max_model_len": 4096, "max_num_seqs": 64, "num_blocks": 2,
             "prefix_caching": false, "tool_parser": "hermes", "reasoning_parser": "qwen3",
@@ -468,7 +468,7 @@ fn accepted_values_parse() {
 }
 
 #[test]
-fn recipe_and_draft_revisions_survive_host_pruning() {
+fn recipe_revision_survives_host_pruning_and_draft_spelling_is_refused() {
     let schema = serde_json::from_str(&create_factory().config_schema()).unwrap();
     let key = |extra: Value| {
         let pruned = querymt::provider_config::prune_config_by_schema(&base(&extra), &schema);
@@ -476,9 +476,18 @@ fn recipe_and_draft_revisions_survive_host_pruning() {
         EngineKey::new(&cfg)
     };
     let pinned = key(json!({"revision": "v1"})).unwrap();
-    assert_eq!(pinned, key(json!({"hf_revision": "v1"})).unwrap());
     assert_ne!(pinned, key(json!({"revision": "v2"})).unwrap());
-    assert!(key(json!({"revision": "v1", "hf_revision": "v2"})).is_err());
+    for input in [
+        json!({"hf_revision": "v1"}),
+        json!({"revision": "v1", "hf_revision": "v2"}),
+        json!({"hf_revision": null}),
+    ] {
+        let err = key(input).unwrap_err().to_string();
+        assert!(
+            err.contains("`hf_revision` is not supported; use `revision`"),
+            "{err}"
+        );
+    }
 }
 
 #[test]

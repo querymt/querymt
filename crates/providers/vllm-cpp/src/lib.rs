@@ -15,6 +15,7 @@ mod model;
 mod provider;
 mod request;
 
+#[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -49,6 +50,7 @@ struct VllmCppFactory {
     tracker: Arc<GenerationTracker>,
     loader: Arc<dyn EngineLoader>,
     spawner: Arc<dyn Spawn>,
+    #[cfg(test)]
     loads: AtomicUsize,
     release_wait: Duration,
 }
@@ -72,6 +74,7 @@ impl VllmCppFactory {
             tracker: Arc::default(),
             loader,
             spawner,
+            #[cfg(test)]
             loads: AtomicUsize::new(0),
             release_wait,
         }
@@ -102,6 +105,7 @@ impl VllmCppFactory {
             *slot = None;
         }
         let (driver, max_model_len) = self.loader.load(cfg, &path)?;
+        #[cfg(test)]
         self.loads.fetch_add(1, Ordering::SeqCst);
         let engine = Arc::new(SharedEngine::new(
             driver,

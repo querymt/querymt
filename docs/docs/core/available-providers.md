@@ -1048,7 +1048,7 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `model` | string | required | existing path, `owner/repo`, `hf:owner/repo`, `hf:owner/repo:file.gguf` | An existing path takes precedence and needs no Hub access |
 | `hf_file` | string | unset | non-empty | Select a GGUF file instead of the safetensors snapshot; it must agree with any filename in `model` |
 | `revision` | string | `main` | branch, tag or commit | Recipe-compatible Hugging Face revision, resolved once per engine load. Pin a commit for reproducible loads |
-| `hf_revision` | string | unset | branch, tag or commit | Draft spelling of `revision`; do not set both |
+| `hf_revision` | refused | unset | not accepted | Use `revision`; the draft spelling is rejected |
 | `hf_cache_dir` | path | default hub cache | | The Hugging Face cache to use |
 | `offline` | bool | `false` | | Skip the Hub entirely; a cache miss is an error naming `offline` |
 | `device` | string | `auto` | `auto`, `cpu`, `cuda` | See above |
