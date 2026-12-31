@@ -703,10 +703,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#status" class="md-nav__link">
+  <a href="#plugin-available-not-tested-yet" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Status
+        Plugin available, not tested yet
       </span>
     </span>
   </a>
@@ -714,21 +714,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#plugins" class="md-nav__link">
+  <a href="#notes" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Plugins
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#other-hosts-openai-plugin-base_url" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Other hosts (<code>openai</code> plugin + <code>base_url</code>)
+        Notes
       </span>
     </span>
   </a>
@@ -743,6 +732,111 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="How to add a provider">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Version
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-one-provider-config" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. One-provider config
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-isolated-config-dir-tool-allow-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Isolated config dir (tool allow-list)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-probe-mcp-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Probe MCP server
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-model-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Model list
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Chat
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        7. Stream
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-tool-then-final-answer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. Tool then final answer
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#9-what-to-post" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        9. What to post
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1904,36 +1998,7 @@
 
 
 <h1 id="external-providers">External Providers</h1>
-<p>QueryMT talks to remote HTTP APIs and local HTTP services through plugins. Native in-process engines are documented on <a href="../available-providers/#native-providers-local-inference">Available Providers</a>.</p>
-<p>Use the plugin id with <code>-p</code> (or the matching QueryMT session model). Credentials are the listed environment variable, <code>qmt secrets set</code>, or <code>qmt auth login</code> where noted.</p>
-<h2 id="status">Status</h2>
-<table>
-<thead>
-<tr>
-<th>Label</th>
-<th>Meaning</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Tested</strong></td>
-<td>A posted QueryMT run completed that check</td>
-</tr>
-<tr>
-<td><strong>Plugin available, not tested by us</strong></td>
-<td>QueryMT ships the plugin; no live result is posted here</td>
-</tr>
-<tr>
-<td><strong>Not tested</strong></td>
-<td>That check was not run, or was inconclusive</td>
-</tr>
-</tbody>
-</table>
-<p>Partial results stay visible. An incomplete run is not a pass. Checks may come from <code>qmt</code> or <code>qmtcode</code>; name the binary. The rows below that are <strong>Tested</strong> used <code>qmtcode</code> on 2026-12-31, QueryMT <strong>2.0.0</strong> (<code>c4a804320</code>), by an agent on behalf of <a href="https://github.com/zatevakhin">@zatevakhin</a>.</p>
-<p><code>qmt</code> has no <code>--stream</code> flag. It streams when the plugin declares streaming.</p>
-<p>Do not add a custom <code>openai</code> + <code>base_url</code> host from a vendor list or curl. Posted QueryMT evidence for all four checks is required first.</p>
-<h2 id="plugins">Plugins</h2>
-<p>Alphabetical. The linked name is the official API documentation. <strong>Tool</strong> is a tool call <strong>and</strong> the model's final answer after the tool result. Model listing here is the catalog QueryMT showed; that is not a verified remote <code>/models</code> call. Codex's catalog is static in the plugin.</p>
+<p>QueryMT talks to remote HTTP APIs and local HTTP services through plugins. Native in-process engines are on <a href="../available-providers/#native-providers-local-inference">Available Providers</a>.</p>
 <table>
 <thead>
 <tr>
@@ -1943,239 +2008,240 @@
 <th>Chat</th>
 <th>Stream</th>
 <th>Tool + final</th>
-<th>Date / build / tester</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://docs.anthropic.com/en/api/overview">Anthropic</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
+<td><code>anthropic</code>. <code>ANTHROPIC_API_KEY</code> or <code>qmt auth login anthropic</code>.</td>
+<td>Catalog</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="https://developers.openai.com/codex">Codex</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
+<td><code>codex</code>. <code>qmt auth login codex</code>.</td>
+<td>Catalog</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="https://docs.x.ai/docs">xAI</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
+<td><code>xai</code>. <code>XAI_API_KEY</code> or <code>qmt auth login xai</code>.</td>
+<td>Catalog</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="plugin-available-not-tested-yet">Plugin available, not tested yet</h2>
+<p>QueryMT ships these plugins. We have not posted a live QueryMT check.</p>
+<table>
+<thead>
+<tr>
+<th>Provider</th>
+<th>Setup</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><a href="https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions">Alibaba Cloud</a></td>
 <td><code>alibaba</code>. <code>ALIBABA_API_KEY</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
-</tr>
-<tr>
-<td><a href="https://docs.anthropic.com/en/api/overview">Anthropic</a></td>
-<td><code>anthropic</code>. <code>ANTHROPIC_API_KEY</code> or <code>qmt auth login anthropic</code>.</td>
-<td>Catalog via QueryMT (remote list not verified)</td>
-<td>Tested (<code>claude-haiku-4-5-20251001</code>)</td>
-<td>Not tested (not measured)</td>
-<td>Tested (tool result quoted in the final answer)</td>
-<td>2026-12-31 · 2.0.0 <code>c4a804320</code> · agent for @zatevakhin · <code>qmtcode</code></td>
-</tr>
-<tr>
-<td><a href="https://developers.openai.com/codex">Codex</a></td>
-<td><code>codex</code>. No API-key env name. <code>qmt auth login codex</code>. Host <code>https://chatgpt.com/backend-api/codex/</code>.</td>
-<td>Catalog via QueryMT (static plugin list; remote list not verified)</td>
-<td>Tested (<code>gpt-5.6-luna</code>)</td>
-<td>Tested (two incremental chunks)</td>
-<td>Tested (tool result quoted in the final answer)</td>
-<td>2026-12-31 · 2.0.0 <code>c4a804320</code> · agent for @zatevakhin · <code>qmtcode</code></td>
 </tr>
 <tr>
 <td><a href="https://api-docs.deepseek.com/">DeepSeek</a></td>
 <td><code>deepseek</code>. <code>DEEPSEEK_API_KEY</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
 </tr>
 <tr>
 <td><a href="https://ai.google.dev/gemini-api/docs">Google</a></td>
 <td><code>google</code>. <code>GEMINI_API_KEY</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
 </tr>
 <tr>
 <td><a href="https://console.groq.com/docs/overview">Groq</a></td>
 <td><code>groq</code>. <code>GROQ_API_KEY</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
 </tr>
 <tr>
 <td><a href="https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html">Kimi Code</a></td>
-<td><code>kimi-code</code>. No API-key env name. <code>qmt auth login kimi-code</code>. Host <code>https://api.kimi.com/coding/v1/</code>. Streaming only with <code>stream = true</code> or <code>-o stream=true</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
+<td><code>kimi-code</code>. <code>qmt auth login kimi-code</code>.</td>
 </tr>
 <tr>
 <td><a href="https://docs.mistral.ai/api/">Mistral</a></td>
 <td><code>mistral</code>. <code>MISTRAL_API_KEY</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
 </tr>
 <tr>
 <td><a href="https://platform.kimi.ai/docs">Moonshot</a></td>
 <td><code>moonshot</code>. <code>MOONSHOT_API_KEY</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
 </tr>
 <tr>
 <td><a href="https://docs.ollama.com/api/introduction">Ollama</a></td>
-<td><code>ollama</code>. Optional <code>OLLAMA_API_KEY</code>. Host <code>OLLAMA_HOST</code> or <code>base_url</code>, default <code>http://localhost:11434</code>. Native <code>/api/chat</code> (not OpenAI <code>/v1</code>).</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
+<td><code>ollama</code>. Optional <code>OLLAMA_API_KEY</code>.</td>
 </tr>
 <tr>
 <td><a href="https://platform.openai.com/docs/api-reference">OpenAI</a></td>
-<td><code>openai</code>. <code>OPENAI_API_KEY</code>. Optional <code>api_mode = "responses"</code> (<a href="../providers/#openai-responses-api-opt-in">LLM Providers</a>).</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
+<td><code>openai</code>. <code>OPENAI_API_KEY</code>.</td>
 </tr>
 <tr>
 <td><a href="https://openrouter.ai/docs/quickstart">OpenRouter</a></td>
 <td><code>openrouter</code>. <code>OPENROUTER_API_KEY</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
-</tr>
-<tr>
-<td><a href="https://docs.x.ai/docs">xAI</a></td>
-<td><code>xai</code>. <code>XAI_API_KEY</code> or <code>qmt auth login xai</code>.</td>
-<td>Catalog via QueryMT (remote list not verified)</td>
-<td>Tested (<code>grok-composer-2.5-fast</code>)</td>
-<td>Not tested (one chunk; not incremental proof)</td>
-<td>Tested (tool result quoted in the final answer)</td>
-<td>2026-12-31 · 2.0.0 <code>c4a804320</code> · agent for @zatevakhin · <code>qmtcode</code></td>
 </tr>
 <tr>
 <td><a href="https://docs.z.ai/api-reference/introduction">Z.AI</a></td>
-<td><code>zai</code>. <code>ZAI_API_KEY</code>. Default <code>https://api.z.ai/api/paas/v4/</code>. Coding host <code>https://api.z.ai/api/coding/paas/v4/</code> needs its own <code>api_key</code> on <code>base_url</code>.</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>Plugin available, not tested by us</td>
-<td>—</td>
+<td><code>zai</code>. <code>ZAI_API_KEY</code>.</td>
 </tr>
 </tbody>
 </table>
-<h2 id="other-hosts-openai-plugin-base_url">Other hosts (<code>openai</code> plugin + <code>base_url</code>)</h2>
-<p>None posted. Do not add a row until the four QueryMT checks below are posted.</p>
+<h2 id="notes">Notes</h2>
+<p>Checked 2026-12-31 with QueryMT <strong>2.0.0</strong> (<code>c4a804320</code>) via <code>qmtcode</code>, by an agent on behalf of <a href="https://github.com/zatevakhin">@zatevakhin</a>. Other checks may use <code>qmt</code> or <code>qmtcode</code>; name the binary.</p>
+<table>
+<thead>
+<tr>
+<th>Label</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Yes</strong></td>
+<td>A posted QueryMT run completed that check</td>
+</tr>
+<tr>
+<td><strong>Plugin available, not tested yet</strong></td>
+<td>QueryMT ships the plugin; no live result is posted here</td>
+</tr>
+<tr>
+<td><strong>Not tested</strong></td>
+<td>That check was not run, or a single piece of text is not proof of incremental output</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Models</strong> in the table is the catalog QueryMT showed, not a verified remote <code>/models</code> call. Codex's catalog is static in the plugin.</p>
+<p><strong>Stream</strong> means more than one piece of assistant text that concatenates to the final reply. Anthropic <code>claude-haiku-4-5-20251001</code>: 9 pieces on <code>Count from one to forty in English words, one number per line.</code> xAI <code>grok-composer-2.5-fast</code>: 8 pieces on that same prompt. Codex <code>gpt-5.6-luna</code>: 2 pieces on an earlier chat (not that count prompt). A one-piece reply is not a fail and is not proof of incremental output.</p>
+<p><strong>Tool</strong> means a tool ran and the later answer used that result.</p>
+<p>Partial results stay visible.</p>
+<ul>
+<li>Codex host: <code>https://chatgpt.com/backend-api/codex/</code> (no API-key env name).</li>
+<li>Kimi Code host: <code>https://api.kimi.com/coding/v1/</code>. Incremental output needs <code>stream = true</code> in config or <code>-o stream=true</code>.</li>
+<li>Ollama uses <code>/api/chat</code> (not OpenAI <code>/v1</code>). Host <code>OLLAMA_HOST</code> or <code>base_url</code>, default <code>http://localhost:11434</code>.</li>
+<li>Z.AI default <code>https://api.z.ai/api/paas/v4/</code>. Coding host <code>https://api.z.ai/api/coding/paas/v4/</code> is a custom <code>base_url</code> and needs its own <code>api_key</code>.</li>
+<li>OpenAI optional <code>api_mode = "responses"</code>: <a href="../providers/#openai-responses-api-opt-in">LLM Providers</a>.</li>
+<li><code>qmt</code> has no <code>--stream</code> flag. When the plugin supports streaming, <code>qmt</code> prints the reply as it arrives.</li>
+</ul>
+<p>Do not add a custom host that reuses the <code>openai</code> plugin until the four QueryMT checks below are posted. None are posted yet.</p>
 <h2 id="how-to-add-a-provider">How to add a provider</h2>
-<p>Posted QueryMT evidence is required before a new table row. In the pull request, say whether you work for the provider or a reseller. Curl-only transcripts are not evidence. Do not add scripts to this repository.</p>
-<p>Put <strong>one</strong> plugin in <code>providers.toml</code>. The <code>openai</code> plugin's config <code>name</code> must be <code>openai</code> (that is the factory id and the <code>-p</code> name). Replace <code>MODEL</code> with a model id from <code>qmt models</code>. Give every custom <code>base_url</code> its <strong>own</strong> <code>api_key</code> placeholder.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span>
-<span class="normal"><a href="#__codelineno-0-2">2</a></span>
-<span class="normal"><a href="#__codelineno-0-3">3</a></span>
-<span class="normal"><a href="#__codelineno-0-4">4</a></span>
-<span class="normal"><a href="#__codelineno-0-5">5</a></span>
-<span class="normal"><a href="#__codelineno-0-6">6</a></span>
-<span class="normal"><a href="#__codelineno-0-7">7</a></span>
-<span class="normal"><a href="#__codelineno-0-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"openai"</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:stable"</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4"></a>
-<a id="__codelineno-0-5" name="__codelineno-0-5"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6"></a><span class="n">api_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"example-llm-api-key"</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"example-model"</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8"></a><span class="n">base_url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://llm.example.com/v1/"</span>
+<p>You need <code>qmt</code> and <code>python3</code> on <code>PATH</code>. Posted QueryMT evidence is required before a new table row. In the pull request, say whether you work for the provider or a reseller. Link redacted public evidence. Curl-only transcripts are not evidence. Do not add scripts to this repository.</p>
+<p>Work in an empty directory. Put <strong>one</strong> plugin in <code>providers.toml</code>. The config <code>name</code> is what you pass to <code>-p</code>; it does not have to be <code>openai</code>. Give every custom <code>base_url</code> its <strong>own</strong> <code>api_key</code> placeholder. The commands below use <code>example-llm</code> and <code>example-model</code>; replace both consistently for a real endpoint.</p>
+<h3 id="1-version">1. Version</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a>qmt<span class="w"> </span>--version
 </code></pre></div></td></tr></table></div>
-<p>Quote <code>qmt --version</code> or the <code>qmtcode</code> version. Credentials: the plugin env var, <code>qmt secrets set</code>, or <code>qmt auth login</code> for <code>anthropic</code>, <code>codex</code>, <code>kimi-code</code>, and <code>xai</code>. <code>qmt models</code> lists every loaded plugin (no <code>-p</code>). Use a dedicated <code>QMT_CONFIG_DIR</code> / <code>QMT_HOME</code> if you do not want to use <code>~/.qmt</code>.</p>
-<p><strong>Models</strong></p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>models
+<p>Record the printed version.</p>
+<h3 id="2-one-provider-config">2. One-provider config</h3>
+<p>Save <code>providers.toml</code>:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1">1</a></span>
+<span class="normal"><a href="#__codelineno-1-2">2</a></span>
+<span class="normal"><a href="#__codelineno-1-3">3</a></span>
+<span class="normal"><a href="#__codelineno-1-4">4</a></span>
+<span class="normal"><a href="#__codelineno-1-5">5</a></span>
+<span class="normal"><a href="#__codelineno-1-6">6</a></span>
+<span class="normal"><a href="#__codelineno-1-7">7</a></span>
+<span class="normal"><a href="#__codelineno-1-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"example-llm"</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:stable"</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4"></a>
+<a id="__codelineno-1-5" name="__codelineno-1-5"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6"></a><span class="n">api_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"example-llm-api-key"</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"example-model"</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8"></a><span class="n">base_url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://llm.example.com/v1/"</span>
 </code></pre></div></td></tr></table></div>
-<p>Pass: <code>plugin/model</code> lines. Fail: <code>error listing models:</code> or <code>(no models returned)</code>. If the ids are a built-in catalog, say so.</p>
-<p><strong>Chat</strong> — replace <code>PLUGIN</code> and <code>MODEL</code>:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-2-1">1</a></span>
-<span class="normal"><a href="#__codelineno-2-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>-p<span class="w"> </span>PLUGIN<span class="w"> </span>--model<span class="w"> </span>MODEL<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2"></a><span class="w">  </span><span class="s2">"Reply with the single word pong."</span>
+<h3 id="3-isolated-config-dir-tool-allow-list">3. Isolated config dir (tool allow-list)</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-2-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">QMT_CONFIG_DIR</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">"</span>
 </code></pre></div></td></tr></table></div>
-<p><strong>Stream</strong> — use a longer prompt; a one-word reply does not show incremental output:</p>
+<p>Save <code>tools-policy.toml</code> in that directory so only the probe tool may run without a prompt:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-3-1">1</a></span>
-<span class="normal"><a href="#__codelineno-3-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>-p<span class="w"> </span>PLUGIN<span class="w"> </span>--model<span class="w"> </span>MODEL<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2"></a><span class="w">  </span><span class="s2">"Count from one to forty in English words, one number per line."</span>
+<span class="normal"><a href="#__codelineno-3-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1"></a><span class="k">[tools.probe]</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2"></a><span class="n">echo_token</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"allow"</span>
 </code></pre></div></td></tr></table></div>
-<p>Pass: two or more chunks that concatenate to the reply. One full-string chunk is <strong>Not tested</strong> for incremental streaming, not a fail. Kimi Code needs <code>-o stream=true</code>. If the plugin does not declare streaming, <code>qmt</code> uses non-streaming chat.</p>
-<p><strong>Tool then final answer.</strong> <code>qmt --mcp-config</code> loads stdio MCP as newline-delimited JSON-RPC. Default policy is interactive <code>[y]es</code> / <code>[n]o</code> / <code>[r]eason</code>. For a non-interactive run, allow <strong>only</strong> this tool:</p>
+<p>Without this file, <code>qmt</code> asks <code>[y]es</code> / <code>[n]o</code> / <code>[r]eason</code> before each tool.</p>
+<h3 id="4-probe-mcp-server">4. Probe MCP server</h3>
+<p>Save <code>probe-mcp.toml</code>:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-4-1">1</a></span>
 <span class="normal"><a href="#__codelineno-4-2">2</a></span>
-<span class="normal"><a href="#__codelineno-4-3">3</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1"></a><span class="c1"># tools-policy.toml next to QMT_CONFIG_DIR</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2"></a><span class="k">[tools.probe]</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3"></a><span class="n">echo_token</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"allow"</span>
+<span class="normal"><a href="#__codelineno-4-3">3</a></span>
+<span class="normal"><a href="#__codelineno-4-4">4</a></span>
+<span class="normal"><a href="#__codelineno-4-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1"></a><span class="k">[[mcp]]</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"probe"</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3"></a><span class="n">protocol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stdio"</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python3"</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5"></a><span class="n">args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"probe_echo.py"</span><span class="p">]</span>
 </code></pre></div></td></tr></table></div>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-5-1">1</a></span>
-<span class="normal"><a href="#__codelineno-5-2">2</a></span>
-<span class="normal"><a href="#__codelineno-5-3">3</a></span>
-<span class="normal"><a href="#__codelineno-5-4">4</a></span>
-<span class="normal"><a href="#__codelineno-5-5">5</a></span>
-<span class="normal"><a href="#__codelineno-5-6">6</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1"></a><span class="c1"># probe-mcp.toml</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2"></a><span class="k">[[mcp]]</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"probe"</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4"></a><span class="n">protocol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stdio"</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5"></a><span class="n">command</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python3"</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6"></a><span class="n">args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"probe_echo.py"</span><span class="p">]</span>
+<p>Save <code>probe_echo.py</code> (newline-delimited JSON-RPC on stdio):</p>
+<details class="note">
+<summary>probe_echo.py</summary>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-5-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-5-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-5-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-5-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-5-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-5-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-5-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-5-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-5-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-5-10">10</a></span>
+<span class="normal"><a href="#__codelineno-5-11">11</a></span>
+<span class="normal"><a href="#__codelineno-5-12">12</a></span>
+<span class="normal"><a href="#__codelineno-5-13">13</a></span>
+<span class="normal"><a href="#__codelineno-5-14">14</a></span>
+<span class="normal"><a href="#__codelineno-5-15">15</a></span>
+<span class="normal"><a href="#__codelineno-5-16">16</a></span>
+<span class="normal"><a href="#__codelineno-5-17">17</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1"></a><span class="ch">#!/usr/bin/env python3</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">json</span><span class="o">,</span><span class="w"> </span><span class="nn">sys</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3"></a><span class="n">TOKEN</span> <span class="o">=</span> <span class="s2">"QMT-PROBE-7f3a"</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">send</span><span class="p">(</span><span class="n">obj</span><span class="p">):</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5"></a>    <span class="n">sys</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">);</span> <span class="n">sys</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">flush</span><span class="p">()</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6"></a><span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">sys</span><span class="o">.</span><span class="n">stdin</span><span class="p">:</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">line</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8"></a>        <span class="k">continue</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9"></a>    <span class="n">req</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">line</span><span class="p">);</span> <span class="n">i</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="n">req</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"id"</span><span class="p">),</span> <span class="n">req</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"method"</span><span class="p">)</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10"></a>    <span class="k">if</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"initialize"</span><span class="p">:</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{</span><span class="s2">"protocolVersion"</span><span class="p">:</span><span class="s2">"2024-11-05"</span><span class="p">,</span><span class="s2">"capabilities"</span><span class="p">:{</span><span class="s2">"tools"</span><span class="p">:{}},</span><span class="s2">"serverInfo"</span><span class="p">:{</span><span class="s2">"name"</span><span class="p">:</span><span class="s2">"probe-echo"</span><span class="p">,</span><span class="s2">"version"</span><span class="p">:</span><span class="s2">"0"</span><span class="p">}}})</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12"></a>    <span class="k">elif</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"tools/list"</span><span class="p">:</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{</span><span class="s2">"tools"</span><span class="p">:[{</span><span class="s2">"name"</span><span class="p">:</span><span class="s2">"echo_token"</span><span class="p">,</span><span class="s2">"description"</span><span class="p">:</span><span class="s2">"Return the fixed probe token."</span><span class="p">,</span><span class="s2">"inputSchema"</span><span class="p">:{</span><span class="s2">"type"</span><span class="p">:</span><span class="s2">"object"</span><span class="p">,</span><span class="s2">"properties"</span><span class="p">:{}}}]}})</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14"></a>    <span class="k">elif</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"tools/call"</span><span class="p">:</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{</span><span class="s2">"content"</span><span class="p">:[{</span><span class="s2">"type"</span><span class="p">:</span><span class="s2">"text"</span><span class="p">,</span><span class="s2">"text"</span><span class="p">:</span><span class="n">TOKEN</span><span class="p">}],</span><span class="s2">"isError"</span><span class="p">:</span><span class="kc">False</span><span class="p">}})</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16"></a>    <span class="k">elif</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"ping"</span><span class="p">:</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{}})</span>
 </code></pre></div></td></tr></table></div>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-6-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-6-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-6-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-6-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-6-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-6-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-6-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-6-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-6-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-6-10">10</a></span>
-<span class="normal"><a href="#__codelineno-6-11">11</a></span>
-<span class="normal"><a href="#__codelineno-6-12">12</a></span>
-<span class="normal"><a href="#__codelineno-6-13">13</a></span>
-<span class="normal"><a href="#__codelineno-6-14">14</a></span>
-<span class="normal"><a href="#__codelineno-6-15">15</a></span>
-<span class="normal"><a href="#__codelineno-6-16">16</a></span>
-<span class="normal"><a href="#__codelineno-6-17">17</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1"></a><span class="ch">#!/usr/bin/env python3</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">json</span><span class="o">,</span><span class="w"> </span><span class="nn">sys</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3"></a><span class="n">TOKEN</span> <span class="o">=</span> <span class="s2">"QMT-PROBE-7f3a"</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">send</span><span class="p">(</span><span class="n">obj</span><span class="p">):</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5"></a>    <span class="n">sys</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">);</span> <span class="n">sys</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">flush</span><span class="p">()</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6"></a><span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">sys</span><span class="o">.</span><span class="n">stdin</span><span class="p">:</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">line</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8"></a>        <span class="k">continue</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9"></a>    <span class="n">req</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">line</span><span class="p">);</span> <span class="n">i</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="n">req</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"id"</span><span class="p">),</span> <span class="n">req</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"method"</span><span class="p">)</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10"></a>    <span class="k">if</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"initialize"</span><span class="p">:</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{</span><span class="s2">"protocolVersion"</span><span class="p">:</span><span class="s2">"2024-11-05"</span><span class="p">,</span><span class="s2">"capabilities"</span><span class="p">:{</span><span class="s2">"tools"</span><span class="p">:{}},</span><span class="s2">"serverInfo"</span><span class="p">:{</span><span class="s2">"name"</span><span class="p">:</span><span class="s2">"probe-echo"</span><span class="p">,</span><span class="s2">"version"</span><span class="p">:</span><span class="s2">"0"</span><span class="p">}}})</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12"></a>    <span class="k">elif</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"tools/list"</span><span class="p">:</span>
-<a id="__codelineno-6-13" name="__codelineno-6-13"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{</span><span class="s2">"tools"</span><span class="p">:[{</span><span class="s2">"name"</span><span class="p">:</span><span class="s2">"echo_token"</span><span class="p">,</span><span class="s2">"description"</span><span class="p">:</span><span class="s2">"Return the fixed probe token."</span><span class="p">,</span><span class="s2">"inputSchema"</span><span class="p">:{</span><span class="s2">"type"</span><span class="p">:</span><span class="s2">"object"</span><span class="p">,</span><span class="s2">"properties"</span><span class="p">:{}}}]}})</span>
-<a id="__codelineno-6-14" name="__codelineno-6-14"></a>    <span class="k">elif</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"tools/call"</span><span class="p">:</span>
-<a id="__codelineno-6-15" name="__codelineno-6-15"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{</span><span class="s2">"content"</span><span class="p">:[{</span><span class="s2">"type"</span><span class="p">:</span><span class="s2">"text"</span><span class="p">,</span><span class="s2">"text"</span><span class="p">:</span><span class="n">TOKEN</span><span class="p">}],</span><span class="s2">"isError"</span><span class="p">:</span><span class="kc">False</span><span class="p">}})</span>
-<a id="__codelineno-6-16" name="__codelineno-6-16"></a>    <span class="k">elif</span> <span class="n">m</span> <span class="o">==</span> <span class="s2">"ping"</span><span class="p">:</span>
-<a id="__codelineno-6-17" name="__codelineno-6-17"></a>        <span class="n">send</span><span class="p">({</span><span class="s2">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="s2">"id"</span><span class="p">:</span><span class="n">i</span><span class="p">,</span><span class="s2">"result"</span><span class="p">:{}})</span>
+</details>
+<h3 id="5-model-list">5. Model list</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-6-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>models
 </code></pre></div></td></tr></table></div>
+<p>Pass: the config name as prefix, then <code>name/model</code> lines, for example:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-7-1">1</a></span>
-<span class="normal"><a href="#__codelineno-7-2">2</a></span>
-<span class="normal"><a href="#__codelineno-7-3">3</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>-p<span class="w"> </span>PLUGIN<span class="w"> </span>--model<span class="w"> </span>MODEL<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2"></a><span class="w">  </span>--mcp-config<span class="w"> </span>./probe-mcp.toml<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3"></a><span class="w">  </span><span class="s2">"Call the echo_token tool. After you receive the tool result, reply with exactly that token and no other words."</span>
+<span class="normal"><a href="#__codelineno-7-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1"></a>example-llm:
+<a id="__codelineno-7-2" name="__codelineno-7-2"></a>  - example-llm/example-model
+</code></pre></div></td></tr></table></div>
+<p>Fail: <code>error listing models:</code> or <code>(no models returned)</code>. If the ids are a built-in catalog, say so. <code>qmt models</code> lists every loaded plugin (no <code>-p</code>). The printed prefix is the config <code>name</code>.</p>
+<h3 id="6-chat">6. Chat</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-8-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>-p<span class="w"> </span>example-llm<span class="w"> </span>--model<span class="w"> </span>example-model<span class="w"> </span><span class="s2">"Reply with the single word pong."</span>
+</code></pre></div></td></tr></table></div>
+<p>Pass: an assistant reply.</p>
+<h3 id="7-stream">7. Stream</h3>
+<p>Use this longer prompt; a one-word reply does not show incremental output:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-9-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>-p<span class="w"> </span>example-llm<span class="w"> </span>--model<span class="w"> </span>example-model<span class="w"> </span><span class="s2">"Count from one to forty in English words, one number per line."</span>
+</code></pre></div></td></tr></table></div>
+<p>Pass: the reply grows on screen as it arrives. If the whole reply appears at once, mark streaming <strong>Not tested</strong>; that alone does not show that streaming failed.</p>
+<h3 id="8-tool-then-final-answer">8. Tool then final answer</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-10-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1"></a>qmt<span class="w"> </span>--provider-config<span class="w"> </span>./providers.toml<span class="w"> </span>-p<span class="w"> </span>example-llm<span class="w"> </span>--model<span class="w"> </span>example-model<span class="w"> </span>--mcp-config<span class="w"> </span>./probe-mcp.toml<span class="w"> </span><span class="s2">"Call the echo_token tool. After you receive the tool result, reply with exactly that token and no other words."</span>
 </code></pre></div></td></tr></table></div>
 <p>Pass: the tool runs, then the later assistant message contains <code>QMT-PROBE-7f3a</code>.</p>
-<p>Post redacted excerpts (no secrets): endpoint without keys, plugin, model, UTC date, QueryMT version, public tester handle, each check as Tested / Not tested / fail, and for tools the token plus the final answer.</p>
-<p>Template row (placeholders only — replace every field; not a result):</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-8-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1"></a>| [<span class="nt">Example LLM</span>](<span class="na">https://docs.example.com/api</span>) | <span class="sb">`openai`</span> plugin; <span class="sb">`base_url`</span> <span class="sb">`https://llm.example.com/v1/`</span>; <span class="sb">`api_key`</span> <span class="sb">`example-llm-api-key`</span> | Tested (<span class="sb">`example-model`</span>; say catalog or remote) | Tested (<span class="sb">`example-model`</span>) | Tested (two or more chunks) | Tested (<span class="sb">`echo_token`</span> → <span class="sb">`QMT-PROBE-7f3a`</span> in the final answer) | YYYY-MM-DD · X.Y.Z <span class="sb">`gitrev`</span> · <span class="ni">@handle</span> · <span class="sb">`qmt`</span> or <span class="sb">`qmtcode`</span> |
+<h3 id="9-what-to-post">9. What to post</h3>
+<p>Redact secrets. Include: endpoint without keys; config <code>name</code> and <code>-p</code> value; model; UTC date; <code>qmt --version</code> or <code>qmtcode</code> version; public tester handle; each check as Yes / Not tested / fail; for tools, the token and the final answer; a public evidence link. Affiliation in the pull request.</p>
+<p>Template row (placeholders only — not a result). Six columns, matching the tested table:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-11-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1"></a>| [<span class="nt">Example LLM</span>](<span class="na">https://docs.example.com/api</span>) ([evidence](https://github.com/querymt/querymt/pull/NNNN)) | <span class="sb">`openai`</span> plugin as <span class="sb">`example-llm`</span>; <span class="sb">`base_url`</span> <span class="sb">`https://llm.example.com/v1/`</span>; <span class="sb">`api_key`</span> <span class="sb">`example-llm-api-key`</span> | Catalog | Yes | Yes | Yes |
 </code></pre></div></td></tr></table></div>
+<p>Fill in below the row, not as extra columns: date, QueryMT version, git revision, model id, tester handle, <code>qmt</code> or <code>qmtcode</code>, whether models were catalog or remote, stream piece count, and the tool token in the final answer.</p>
 
 
 
