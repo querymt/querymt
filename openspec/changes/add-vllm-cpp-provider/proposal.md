@@ -2,11 +2,7 @@
 
 ## Why
 
-QueryMT has two local native providers, `llama_cpp` and `mrs`. vllm.cpp is a third engine with a vLLM-style scheduler (continuous batching, prefix caching, safetensors checkpoints) and CPU, CUDA, Vulkan, Metal and ROCm backends. Its Rust bindings, `querymt/vllm-cpp-rs`, now sit at native ABI 30, which refuses an overlong prompt instead of overflowing a heap buffer. That makes it safe for agent histories that grow.
-
-A prototype provider was written in October. It is parked in two git stashes, was never committed, targets plugin API v2 and the pre-0.0.2 bindings builder, and only ever ran on a patched native library. It does not compile against `dev`. The owner asked for a rebuild from scratch on the latest `dev` and the newest bindings: workable, and a solid base to build on.
-
-The first working build still needs a context size, an obscure parser name for Qwen3 tools and host environment settings. With known memory and model shape, the extension makes a public model usable from `[providers.config]` with just `model = "Qwen/Qwen3-0.6B"`, and lets users pull a recipe once and run it offline. A successful build alone is not evidence that inference used the requested hardware.
+vllm.cpp brings continuous batching, prefix caching and local safetensors checkpoints to QueryMT alongside `llama_cpp` and `mrs`. With known memory and model shape, `[providers.config]` needs only `model = "Qwen/Qwen3-0.6B"`. Users can also pull a recipe once and run it offline.
 
 ## What Changes
 
@@ -26,10 +22,9 @@ The first working build still needs a context size, an obscure parser name for Q
 - A prompt that the native engine refuses for length is reported as `ProviderErrorKind::ContextWindowExceeded`, so the agent's accounting and compaction act on it.
 - A reply that native labels `tool_calls` although a call's arguments were cut is reported with finish reason `length`. Calls whose arguments are complete are kept; the cut call is not completed.
 - Keep the 4,096 request default but remove the second implicit native ceiling and enable one-second keepalives for embedded use. Honor operator overrides without writing the process environment.
-- CI: a `test-vllm-cpp` job in `.github/workflows/test-providers-native.yml` (CPU, model-free, behind the `test-native` label like the other native providers). Whether it also runs on every push to the shared paths is decided from a measured cold build.
+- CI: `test-vllm-cpp` in `.github/workflows/test-providers-native.yml` follows the other native providers' model-free CPU checks and `test-native` label.
 - Workspace: `qmt-vllm-cpp` is added to the hakari traversal excludes; `Cargo.lock` gains `vllm-cpp` and `vllm-cpp-sys`.
 - Docs: a `vllm_cpp` section in `docs/docs/core/available-providers.md`, a commented entry in `providers.example.toml`, and an entry under "Unreleased" in `CHANGELOG.md`.
-- The prototype is not ported. A short list of its ideas is kept (design D21); its code, its README and the host library-lifetime stash are dropped.
 
 ## Non-goals
 
@@ -41,7 +36,7 @@ The first working build still needs a context size, an obscure parser name for Q
 - An OCI publish workflow (`publish-vllm-cpp.yml`) and prebuilt plugins. This change builds the plugin locally.
 - The `mlx`, `triton-aot`, `diarization`, `system` and `dynamic-link` features of the bindings. MLX corrupts output from the second request on in native code.
 - Windows, upstream patches or issue filing, changes to the shared plugin host, publication and merging this draft.
-- Gemma 4 GGUF, the October target. Native has no loader for it, and patching native is ruled out.
+- Gemma 4 GGUF: native has no loader for it.
 - vLLM peer recipes, recipe authoring, implicit matching of bare repositories, catalog entries, benchmarks, an `n_ctx` alias, `max_num_batched_tokens`, `kv_cache_dtype` and llama.cpp-specific tuning.
 - Keeping more than one engine loaded per factory.
 - Counting prompt tokens before sending. The C API has no chat token counter.
@@ -64,7 +59,7 @@ The first working build still needs a context size, an obscure parser name for Q
 
 - **Cargo packages**: new package `qmt-vllm-cpp` (features `native`, `api`, `cuda`, `vulkan`, `metal`, `rocm`). `querymt-workspace-hack` is expected to stay unchanged (`cargo hakari verify`). Extend `querymt-recipes`, `querymt-cli`, `querymt-agent-providers` and, for shared Hub operations, `querymt-provider-common` without enabling any new default features. `querymt` is used as it is, with its `native-plugin` feature.
 - **TOML/JSON config (additive)**: the keys listed above, for the new provider `vllm_cpp` only. A direct caller gets an error for an unknown key; the QueryMT host removes unknown keys before the provider sees them, as it does for every provider.
-- **Public Rust API**: `qmt_vllm_cpp::create_factory` and `VllmCppConfig` are new relative to dev. **BREAKING for draft consumers only**: `max_model_len` becomes optional, new config fields are added and implicit runtime/parser defaults change. Keep existing recipe file helpers usable for llama.cpp; add snapshot helpers only where shared.
+- **Public Rust API**: adds `qmt_vllm_cpp::create_factory` and `VllmCppConfig`. **BREAKING** for Rust callers accessing `ModelSpec.model` directly: `ModelArtifact` distinguishes a file from a snapshot. Recipe documents stay at format 1.
 - **Provider wire shapes**: none new. The provider emits the existing `StreamChunk` and `ChatOutput` shapes and the existing `ProviderErrorKind` values.
 - **Dependencies**: reuse `sysinfo` 0.39 (`default-features = false`, `system`, crate-local to the new provider) for available system memory. Use the existing accelerator runtimes for device budgets. `vllm-cpp` (pinned, crate-local, opt-in embedded mode, `default-features = false`, features `bundled`, `hf`), which brings `vllm-cpp-sys` (CMake build of the bundled vllm.cpp sources packaged in the crate) and `hf-hub` 0.5 (already in `Cargo.lock`). Not built for `wasm32-wasip1`: this is a native-only provider, like `qmt-llama-cpp`.
 - **Build requirements**: CMake and a C++ compiler. `cuda` needs the CUDA toolkit and `VLLM_CPP_CUDA_ARCHITECTURES`; `rocm` needs a vendor SDK and `VLLM_CPP_HIP_ARCHITECTURES`; `vulkan` needs the Vulkan SDK. `--all-features` cannot build the crate.

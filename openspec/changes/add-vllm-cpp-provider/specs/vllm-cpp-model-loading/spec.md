@@ -1,13 +1,7 @@
-# Spec Delta
-
-## Purpose
-
-Defines how the `vllm_cpp` provider is registered, configured and loaded: model references and Hugging Face resolution, device selection, the context size and the KV block pool, other load options, engine sharing between providers, the capabilities and context window it reports, and how it is released at shutdown.
-
 ## ADDED Requirements
 
-### Requirement: The vllm_cpp provider is a native plugin
-QueryMT SHALL offer a provider named `vllm_cpp` as a native plugin for the host's native plugin ABI. It SHALL describe itself with that name, with support for user-managed custom models, and with a JSON schema of its configuration. Listing models SHALL return the configured `model` value.
+### Requirement: Plugin identity and configuration
+The native ABI plugin SHALL identify as `vllm_cpp`, advertise custom models and a closed JSON schema, and list the configured `model`. Direct opens SHALL reject unknown keys and mistyped values by key. Accept host-pruned JSON, including `system` arrays of strings or objects with `text` and optional `cache`. The host strips undeclared top-level keys, so a typo need not reach the provider.
 
 #### Scenario: Plugin describes itself
 - **WHEN** a host loads the built `vllm_cpp` plugin library and asks it to describe itself
@@ -17,22 +11,16 @@ QueryMT SHALL offer a provider named `vllm_cpp` as a native plugin for the host'
 - **WHEN** models are listed for a configuration with `model = "Qwen/Qwen3-0.6B"`
 - **THEN** the list is exactly `["Qwen/Qwen3-0.6B"]`
 
-### Requirement: Unknown configuration keys are rejected for direct callers
-A caller that opens the provider directly, without the QueryMT host, SHALL get an error naming the key when the configuration holds a key that the configuration schema does not name, or a value of the wrong type for a known key. The QueryMT host removes keys that the schema does not name before the provider sees them, so this requirement does not promise an error for a mistyped key in `[providers.config]`.
-
 #### Scenario: Unknown configuration key is rejected by a direct open
 - **WHEN** the factory is opened directly with a configuration that contains `gpu_memory_utilization = 0.9`
 - **THEN** opening fails with an error naming `gpu_memory_utilization`, and no model is resolved or loaded
-
-### Requirement: Host-built configuration is accepted
-The provider SHALL accept the configuration JSON that the QueryMT host builds for it: `system` as an array whose entries are strings or objects with `text` and an optional `cache`, and any builder key that the provider's schema does not name already removed by the host.
 
 #### Scenario: Host-built configuration is accepted
 - **WHEN** a configuration with `model`, `max_model_len = 2048`, `system = ["Be brief.", {"text": "Use tools.", "cache": {...}}]` and the builder keys `timeout_seconds` and `stream` is pruned with the host's schema pruning and then parsed by the provider
 - **THEN** it parses without an error, the system prompts are `Be brief.` and `Use tools.`, and neither `timeout_seconds` nor `stream` reaches the provider
 
-### Requirement: Model reference
-The provider SHALL require `model` (string) in `[providers.config]`: an existing model directory or `.gguf` file, `owner/repo`, `hf:owner/repo`, or `hf:owner/repo:file.gguf`. An existing path SHALL take precedence and load without Hugging Face access. Missing or invalid references SHALL be rejected with an error naming `model`.
+### Requirement: Model and Hub references
+Require `providers.config.model` (string): existing directory or GGUF, `owner/repo`, `hf:owner/repo` or `hf:owner/repo:file.gguf`. Existing paths SHALL win without Hub access. Name `model` for missing or invalid references. Hub-only options: `hf_file` (GGUF filename instead of snapshot), `revision` or `hf_revision` (never both; branch, tag or commit, default `main`), `hf_cache_dir` (default Hub cache path). Reject these on local paths naming the key.
 
 #### Scenario: Local model path is used as given
 - **WHEN** `model` is the path of an existing directory and no `hf_*` key is set
@@ -50,9 +38,6 @@ The provider SHALL require `model` (string) in `[providers.config]`: an existing
 #### Scenario: Model that is neither a path nor a repository is rejected
 - **WHEN** `model = "missing-model.gguf"` and no such file exists
 - **THEN** opening fails with an error naming `model`, and no network request is made
-
-### Requirement: Hugging Face options
-For a repository `model`, the provider SHALL accept `hf_file` (string, optional: the GGUF file to take; unset selects the safetensors snapshot), `revision` (string, default `main`: a branch, tag or commit) and `hf_cache_dir` (path, optional: the hub cache; unset uses the default hub cache). The draft spelling `hf_revision` SHALL also be accepted, but not together with `revision`. Any of these keys together with a `model` that is an existing path SHALL be rejected with an error naming the key.
 
 #### Scenario: Recipe and draft revisions survive host pruning
 - **WHEN** a recipe sets `revision` or an existing draft configuration sets `hf_revision`
@@ -79,7 +64,7 @@ The provider SHALL accept `offline` (boolean, default `false`). With `offline = 
 - **THEN** opening fails with an error naming `offline`, and no network request is made
 
 ### Requirement: Device selection
-The provider SHALL accept `device` (string, default `"auto"`) with the values `"auto"`, `"cpu"` and `"cuda"`. `"auto"` SHALL let the native engine choose among the backends the plugin was built with. `"cpu"` SHALL require the CPU. `"cuda"` SHALL require CUDA without fallback. Any other value SHALL be rejected with an error naming `device`.
+The provider SHALL accept `providers.config.device` (string): `auto` by default selects among compiled backends, `cpu` requires CPU, `cuda` requires CUDA without fallback. Reject other values naming `device`. Reject explicit CUDA in a non-CUDA build before resolution or download, naming the setting and missing feature.
 
 #### Scenario: Device defaults to auto
 - **WHEN** a configuration has no `device` key
@@ -88,9 +73,6 @@ The provider SHALL accept `device` (string, default `"auto"`) with the values `"
 #### Scenario: Unknown device is rejected
 - **WHEN** `device = "vulkan"` is configured
 - **THEN** opening fails with an error naming `device`
-
-### Requirement: CUDA needs a CUDA build
-A plugin built without the `cuda` feature SHALL reject `device = "cuda"` when the provider is opened, before the model is resolved or downloaded, with an error naming `device` and the `cuda` feature.
 
 #### Scenario: CUDA device without the CUDA build is rejected
 - **WHEN** a plugin built without the `cuda` feature is opened with `device = "cuda"` and a `model` that is not in any cache
@@ -137,22 +119,16 @@ For an omitted size and a readable device budget, the provider SHALL choose the 
 - **WHEN** native rejects the block pool because the cache groups together need more blocks
 - **THEN** the error preserves the diagnostic and names `num_blocks` as the remedy rather than suggesting only a shorter context
 
-### Requirement: Concurrency load option
-The provider SHALL accept `max_num_seqs` (integer, 1 to 64, default 1): how many generations may run on the engine at the same time. The engine SHALL be loaded with that value.
+### Requirement: Concurrency and KV capacity
+Load `max_num_seqs` (integer 1 to 64, default 1) concurrent sequences. Default blocks: `max_num_seqs x ceil(max_model_len / native block size) + 1` (32 tokens/block). Reject overflow above 2147483647 naming `max_model_len`. Pass either integer `num_blocks` (at least 2) or `kv_cache_memory_bytes` (at least 1 byte; native sizes the pool) unchanged. Setting both SHALL fail naming both. Exclude `gpu_memory_utilization`: it does not size the pool.
 
 #### Scenario: Concurrency defaults to one
 - **WHEN** a configuration sets only `model` and `max_model_len`
 - **THEN** the engine is loaded with 1 concurrent sequence
 
-### Requirement: The KV block pool is derived from the context size
-When neither pool key is set, the provider SHALL load the engine with `num_blocks = max_num_seqs x ceil(max_model_len / block size) + 1`, where the block size is the native default (32 tokens). A derived value above 2,147,483,647 SHALL be rejected with an error naming `max_model_len`.
-
 #### Scenario: Pool is derived from context size and concurrency
 - **WHEN** a configuration sets `max_model_len = 8192` and no pool key, and a second one sets `max_model_len = 2048` and `max_num_seqs = 2`
 - **THEN** the first engine is loaded with 257 blocks and the second with 129 blocks
-
-### Requirement: Pool keys override the derived pool
-The provider SHALL accept `num_blocks` (integer, at least 2, optional): the size of the native KV block pool in blocks; and `kv_cache_memory_bytes` (integer, at least 1, bytes, optional): a memory budget from which the native engine sizes the pool. A configured value SHALL be passed to the native engine unchanged. Setting both SHALL be rejected with an error naming both keys. `gpu_memory_utilization` SHALL NOT be a configuration key: the native engine does not size the pool from it.
 
 #### Scenario: Explicit pool size is passed unchanged
 - **WHEN** a configuration sets `max_model_len = 8192` and `num_blocks = 1024`, and a second one sets `max_model_len = 8192` and `kv_cache_memory_bytes = 1073741824`
@@ -162,8 +138,10 @@ The provider SHALL accept `num_blocks` (integer, at least 2, optional): the size
 - **WHEN** a configuration sets both `num_blocks = 1024` and `kv_cache_memory_bytes = 1073741824`
 - **THEN** opening fails with an error naming `num_blocks` and `kv_cache_memory_bytes`, and the model is not loaded
 
-### Requirement: Caching and parser load options
-The provider SHALL pass `[providers.config]` keys `prefix_caching` (optional boolean), `tool_parser` and `reasoning_parser` (optional non-empty strings) unchanged at load. Unset options keep native defaults, including parser detection, unless specified otherwise. The provider SHALL NOT check parser names itself: native checks them at first chat.
+### Requirement: Caching and parser selection
+The provider SHALL pass optional `prefix_caching` (boolean), `tool_parser` and `reasoning_parser` (non-empty strings) unchanged at load. Native validates names at first chat. Use native defaults for omitted values except where specified.
+
+Only when `tool_parser` is absent, native detection selects `hermes` and the raw template contains literal `<tool_call>`, the provider SHALL select `kolibri1`. Leave all other automatic choices to native. Do not generate a probe or retry.
 
 #### Scenario: Load options reach the native engine
 - **WHEN** `max_model_len = 2048`, `max_num_seqs = 2`, `prefix_caching = true` and `tool_parser = "hermes"` are configured
@@ -172,9 +150,6 @@ The provider SHALL pass `[providers.config]` keys `prefix_caching` (optional boo
 #### Scenario: Unset load options keep the native defaults
 - **WHEN** a configuration sets only `model` and `max_model_len = 2048` for a checkpoint without a matching Hermes marker
 - **THEN** the engine is loaded with the native defaults for every load option except the context limit of 2,048 tokens, 1 concurrent sequence and the derived pool of 65 blocks
-
-### Requirement: Automatic Hermes tool calls
-With `providers.config.tool_parser` absent, the provider SHALL use `kolibri1` only when native detection selects `hermes` and the model's resolved raw template contains the literal `<tool_call>`. Otherwise it SHALL leave the choice to native. An explicit parser SHALL always win unchanged. No probe generation or retry SHALL be used to select a parser.
 
 #### Scenario: Hermes marker selects the working parser
 - **WHEN** a safetensors or GGUF template matches the native Hermes row and no parser is configured
@@ -195,16 +170,15 @@ A load option outside its range SHALL be rejected when the provider is opened, w
 - **WHEN** a configuration sets `max_num_seqs = 0`, or `max_num_seqs = 65`, or `max_model_len = 0`, or `num_blocks = 1`, or `kv_cache_memory_bytes = 0`, or `tool_parser = ""`, or `max_model_len = 2147483647` with `max_num_seqs = 64` and no pool key
 - **THEN** opening fails with an error naming the offending key, and the model is not loaded
 
-### Requirement: Providers on the same model share one engine
-Providers opened from one factory with the same engine identity SHALL share one loaded engine. Opening a provider with a different identity SHALL load a new engine, which replaces the shared one for later providers.
+### Requirement: Engine identity and reuse
+One factory SHALL share one loaded engine for identical keys. A hit makes no resolution, download or load. Resolve repositories only on a miss. Different keys replace the cached engine for subsequent opens.
+
+Key only on the canonical local path or repository with `hf_file`, effective `revision` and `hf_cache_dir` as supplied, plus `device`, `max_model_len`, `max_num_seqs`, `num_blocks`, `kv_cache_memory_bytes`, `prefix_caching`, `tool_parser` and `reasoning_parser`.
 
 #### Scenario: Second provider reuses the loaded engine
 - **WHEN** two providers are opened with identical configuration on a real model
 - **THEN** the model is loaded once, and both providers answer a chat request
 - **AND** this is verified by a live test that counts the loads of the factory
-
-### Requirement: Engine identity
-The engine identity SHALL consist of the model reference, `device`, and the load options `max_model_len`, `max_num_seqs`, `num_blocks`, `kv_cache_memory_bytes`, `prefix_caching`, `tool_parser` and `reasoning_parser`. The model reference SHALL be the canonical path of a local `model`, and for a repository the `model`, `hf_file`, effective `revision` and `hf_cache_dir` values as written. No other key SHALL be part of the identity.
 
 #### Scenario: Sampling defaults do not reload the model
 - **WHEN** two providers are opened with the same `model` and load options but different `offline`, `system`, `max_tokens`, `temperature`, `top_p` and `chat_template_kwargs`
@@ -218,36 +192,27 @@ The engine identity SHALL consist of the model reference, `device`, and the load
 - **WHEN** two providers are opened with `model` set to a file and to a symbolic link to that file
 - **THEN** both have the same engine identity, and each load is asked for the path as it was written
 
-### Requirement: A loaded engine is reused without resolving the model
-When the factory already holds an engine with the identity of a new configuration, opening a provider SHALL NOT resolve the model again: it SHALL make no Hugging Face request and SHALL NOT load anything. A repository `model` SHALL be resolved only when an engine has to be loaded.
-
 #### Scenario: Loaded engine is reused without resolving the model
 - **WHEN** a provider is opened on `model = "owner/repo"` with `offline = false`, and then a second provider with the same model reference and load options
 - **THEN** the model is resolved once and loaded once, and the second open neither resolves nor loads
 
-### Requirement: An idle engine releases memory before replacement
-On a cache miss the provider SHALL release an idle cached engine before estimating free memory and loading the replacement. It SHALL NOT unload an engine held by another provider or a generation.
+### Requirement: Engine replacement
+On a miss the provider SHALL release an idle cached engine before measuring free memory and loading the replacement. Warn on replacing a still-held engine; keep it usable for existing providers and generations until the last owner releases it, then free it.
 
 #### Scenario: Idle engine drops before preflight
 - **WHEN** the last provider on a repository model closes and the next open uses the cached local recipe path for the same model
 - **THEN** the idle engine is freed before the new memory measurement and load, even if the new load fails
 
-### Requirement: A replaced engine stays usable
-An engine that was replaced as the shared one SHALL stay usable by the providers and generations that hold it, and SHALL be freed when the last of them is gone. The provider SHALL log a warning when it replaces an engine that is still held.
-
 #### Scenario: Replaced engine serves its providers
 - **WHEN** a provider is opened on model A, then a provider on model B, and the first provider receives a chat request
 - **THEN** the first provider answers from model A, and a warning that model A is still in use was logged when model B was loaded
 
-### Requirement: Reported capabilities and context window
-The provider SHALL report: streaming supported; a per-request `max_tokens` override honoured; no `reasoning_effort` control; no tool changes inside a conversation; no prompt-cache declaration. It SHALL report a context window equal to the pinned `max_model_len` whether explicit or derived.
+### Requirement: Capabilities and load diagnostics
+Report streaming, per-request `max_tokens` and the pinned window, not reasoning effort, tool updates or prompt caching. Log at info on load: resolved path, requested device, compiled backends, native ABI version, `max_model_len` and origin, `max_num_seqs`, pool size and whether derived. For `auto` predicting CPU in a GPU build, warn with the architecture. The provider SHALL NOT log message content, tool arguments or Hub tokens at any level.
 
 #### Scenario: Configured context size is reported
 - **WHEN** a provider is opened with `max_model_len = 8192`
 - **THEN** its capabilities report a context window of 8,192 tokens, streaming, and the `max_tokens` option
-
-### Requirement: Loading is logged without prompt content
-On load the provider SHALL log at info level the resolved path, requested device, compiled backends, native ABI version, `max_model_len` and origin (explicit, trained, capped or memory-limited), `max_num_seqs`, pool size and whether derived. When a GPU build with `auto` predicts CPU selection it SHALL warn and name the architecture. It SHALL NOT log message content, tool arguments or a Hugging Face token at any level.
 
 #### Scenario: Load summary names model, device and limits
 - **WHEN** an engine is loaded with `device = "cpu"`, `max_model_len = 2048`, `max_num_seqs = 2` and no pool key
@@ -255,10 +220,10 @@ On load the provider SHALL log at info level the resolved path, requested device
 
 #### Scenario: Load reports context origin and device evidence
 - **WHEN** `device = "auto"` is used with a compiled GPU backend and a derived context
-- **THEN** the log identifies the context origin and predicted device, warns with the architecture for a CPU prediction and never equates prediction with observed execution
+- **THEN** the log identifies the context origin (explicit, trained, capped or memory-limited) and predicted device, warns with the architecture for a CPU prediction and never equates prediction with observed execution
 
 ### Requirement: Embedded runtime defaults
-Embedded use SHALL default to no additional output cap and one-second prefill keepalives. Honor `VT_SERVER_MAX_NEW_TOKENS`, `VT_SERVER_SSE_PING_S` and `VLLM_CPP_CPU_THREADS` unless the first explicit `providers.config.n_threads` (optional integer 1 to 512) overrides CPU sizing before first pool use. Otherwise use the native default. Conflicts SHALL keep the first count and warn, including on reuse. The plugin SHALL NOT mutate the environment or affect unrelated providers.
+Default to no additional output cap, one-second prefill pings and native threads. Honor `VT_SERVER_MAX_NEW_TOKENS`, `VT_SERVER_SSE_PING_S` and `VLLM_CPP_CPU_THREADS`; the first explicit `providers.config.n_threads` (integer 1 to 512) before pool use overrides CPU sizing. Conflicts SHALL warn and keep the first count even on reuse. Never change the environment or unrelated providers. Warn at load naming the cap and its variable only when active.
 
 #### Scenario: Embedded settings need no environment
 - **WHEN** two providers open without these variables or explicit thread settings
@@ -278,15 +243,12 @@ Embedded use SHALL default to no additional output cap and one-second prefill ke
 - **THEN** opening succeeds with 4 retained and a warning naming `n_threads`, 8 and 4
 - **AND** invalid values such as 0, 513 or a non-integer still fail opening with the key named
 
-### Requirement: An active native output cap is announced at load
-When an engine is loaded with an active operator cap, the provider SHALL log a warning naming the effective cap and `VT_SERVER_MAX_NEW_TOKENS`. It SHALL NOT warn when the cap is removed.
-
 #### Scenario: Active native output cap is warned about at load
 - **WHEN** separate processes load with `VT_SERVER_MAX_NEW_TOKENS` unset, set to `128`, and set to `0`
 - **THEN** only the second warns and names `128` and `VT_SERVER_MAX_NEW_TOKENS`
 
-### Requirement: Release stops the generations that are running
-When the host releases the factory, the provider SHALL tell every generation that is running at that moment to stop at its next native event, and SHALL wait for them to end and for their hold on the engine to be given up, for at most 10 seconds, before the release returns. If generations are still running after that time it SHALL log a warning and return. A generation stopped this way whose reply is still being read SHALL end its reply with an error and without a done event.
+### Requirement: Factory release and surviving providers
+Release SHALL stop all currently running generations at their next native event and wait for them to end and release their engine references, at most ten seconds. Warn and return on timeout. A reader still listening gets a release error without a done event. Existing providers SHALL remain usable; later generations are not stopped by that release.
 
 #### Scenario: Factory release stops running generations
 - **WHEN** the factory is released while a generation is running and its reply stream is still open
@@ -299,9 +261,6 @@ When the host releases the factory, the provider SHALL tell every generation tha
 #### Scenario: Release waits for the engine to be freed
 - **WHEN** the factory is released while a running generation is the last holder of its engine
 - **THEN** the release returns only after that engine was freed
-
-### Requirement: Providers outlive a released factory
-A provider SHALL stay usable after the factory it was opened from was released. A generation that such a provider starts after the release SHALL NOT be stopped by that release.
 
 #### Scenario: Provider chats after its factory was released
 - **WHEN** a provider is opened, its factory is released, and the provider then receives a chat request
