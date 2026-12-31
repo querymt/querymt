@@ -751,6 +751,7 @@ mod grammar_tests {
     use crate::chat_format::ToolFormat;
     use crate::common_chat::ReasoningFormat;
     use crate::test_vocab::{self, Vocab};
+    use crate::tools::llg::{Tier, test_hooks::FORCE_GENERIC};
     use llama_cpp_2::token::LlamaToken;
     use llama_cpp_2::token::data::LlamaTokenData;
     use llama_cpp_2::token::data_array::LlamaTokenDataArray;
@@ -891,6 +892,131 @@ mod grammar_tests {
         let prefix = "<tool_call>\n<function=write_file>\n<parameter=path>\na.py\n</parameter>\n<parameter=content>\nx\n</parameter";
         let allowed = allowed_after(&model, grammar, prefix, ">");
         assert!(allowed.iter().all(|(_, ok)| *ok), "{allowed:?}");
+    }
+
+    const COMPACT_QWEN_TEMPLATE: &str = "{{- '<tool_call><function=' ~ tool_call.name ~ '>' -}}";
+    const NEAR_MISS_QWEN_TEMPLATE: &str = "{{- '<tool_call><function=' ~ call.name ~ '>' -}}";
+
+    fn qwen_parameter_closes(tier: Option<Tier>) {
+        let backend = if tier.is_some() {
+            GrammarBackend::Llguidance
+        } else {
+            GrammarBackend::Gbnf
+        };
+        let Some(model) = vocab_model() else { return };
+        let mut tool = write_file_tool();
+        tool.function.parameters = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "number": {"type": "number"},
+                "choice": {"type": "string", "enum": ["red", "blue"]},
+                "flag": {"type": "boolean"},
+                "list": {"type": "array"},
+                "object": {"type": "object"}
+            },
+            "additionalProperties": true
+        });
+        let format = ToolFormat::detect(COMPACT_QWEN_TEMPLATE, None, None).unwrap();
+        let grammar = format.grammar(std::slice::from_ref(&tool)).unwrap();
+        let name = tool.function.name.as_str();
+        let mut result = template_result(grammar);
+        result.tools[0] = tool.clone();
+        let cfg: LlamaCppConfig =
+            serde_json::from_value(serde_json::json!({ "model": "vocab-only" })).unwrap();
+        let params = SamplingParams::from_config(&cfg, None);
+        let mut failures = Vec::new();
+        let cases = [
+            (
+                name,
+                "text>\na < b <b>markup</b> </param</parameter>\n",
+                true,
+            ),
+            (name, "text>\n</parameter>\n", true),
+            (
+                name,
+                "text>inline</parameter>\n",
+                tier == Some(Tier::Schema),
+            ),
+            (name, "number>1.25</parameter>\n", false),
+            (name, "text>\ninline</parameter>", false),
+            (name, "text>\nfirst line\n\n</parameter>\n", true),
+            (name, "number>\n1.25</parameter>\n", true),
+            (name, "number>\n1.25\n</parameter>\n", true),
+            (name, "number>\n</parameter>\n", false),
+            (name, "choice>\nred</parameter>\n", true),
+            (name, "flag>\ntrue</parameter>\n", true),
+            (name, "list>\n[1]</parameter>\n", true),
+            (name, "object>\n{\"a\":1}</parameter>\n", true),
+            (name, "choice>\nwrong</parameter>\n", false),
+            (
+                name,
+                "text>\nfirst</parameter>\nsecond</parameter>\n",
+                false,
+            ),
+            ("unknown", "text>\nvalue</parameter>\n", false),
+        ];
+        let extra_cases = [
+            (name, "extra>\nmarkup <b> and </param</parameter>\n", true),
+            (name, "extra>\n</parameter>\n", true),
+        ];
+        let extra_cases = (tier == Some(Tier::Schema)).then_some(extra_cases);
+        for (tool_name, argument, should_close) in
+            cases.into_iter().chain(extra_cases.into_iter().flatten())
+        {
+            FORCE_GENERIC.with(|f| f.set(tier == Some(Tier::Generic)));
+            let mut sampler = build_tool_sampler(&model, &result, &params, backend).unwrap();
+            FORCE_GENERIC.with(|f| f.set(false));
+            assert_eq!(sampler.llg_tier(), tier);
+            let call = format!(
+                "<tool_call>\n<function={tool_name}>\n<parameter={argument}</function>\n</tool_call>"
+            );
+            let rejected = replay_tokens(&model, &mut sampler, &call).err();
+            let completed = rejected.is_none() && end_of_turn_allowed(&model, &mut sampler);
+            if completed != should_close {
+                failures.push(format!(
+                    "{tool_name} {argument:?}: completed={completed}, rejected={rejected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{backend:?}/{tier:?}: {}",
+            failures.join("; ")
+        );
+    }
+
+    #[test]
+    fn qwen_parameter_closes_in_gbnf() {
+        qwen_parameter_closes(None);
+    }
+
+    #[test]
+    fn qwen_parameter_closes_in_llguidance() {
+        qwen_parameter_closes(Some(Tier::Schema));
+        qwen_parameter_closes(Some(Tier::Generic));
+    }
+
+    #[test]
+    fn qwen_near_miss_requires_padded_parameter_closes() {
+        let Some(model) = vocab_model() else { return };
+        let format = ToolFormat::detect(NEAR_MISS_QWEN_TEMPLATE, Some("qwen35"), None).unwrap();
+        for backend in BACKENDS {
+            for (padding, expected) in [("\n", true), ("", false)] {
+                let call = format!(
+                    "<tool_call>\n<function=write_file>\n<parameter=path>\na.py{padding}</parameter>\n<parameter=content>\nx{padding}</parameter>\n</function>\n</tool_call>"
+                );
+                let grammar = format.grammar(&[write_file_tool()]).unwrap();
+                let mut sampler = sampler_after(&model, grammar, "", backend);
+                assert_eq!(
+                    sampler.uses_llguidance(),
+                    backend == GrammarBackend::Llguidance
+                );
+                let completed = replay_tokens(&model, &mut sampler, &call).is_ok()
+                    && end_of_turn_allowed(&model, &mut sampler);
+                assert_eq!(completed, expected, "{backend:?}, padding={padding:?}");
+            }
+        }
     }
 
     fn vocab_model() -> Option<Arc<LlamaModel>> {
@@ -1082,7 +1208,9 @@ mod grammar_tests {
     /// Tokenizer of a real model that uses `format` (design D7).
     fn vocab_for(format: ToolFormat) -> Vocab {
         match format {
-            ToolFormat::Qwen3 | ToolFormat::QwenFunction => Vocab::Qwen35,
+            ToolFormat::Qwen3 | ToolFormat::QwenFunction | ToolFormat::QwenFunctionCompact => {
+                Vocab::Qwen35
+            }
             ToolFormat::Ministral3 => Vocab::NemoChonk,
             ToolFormat::Gemma4 => Vocab::Gemma4,
             ToolFormat::Lfm2 => Vocab::Lfm2,
@@ -1301,7 +1429,9 @@ mod grammar_tests {
             );
             // The checks run on the tokenizer of a model that uses the format.
             let expected = match format {
-                ToolFormat::Qwen3 | ToolFormat::QwenFunction => Vocab::Qwen35,
+                ToolFormat::Qwen3 | ToolFormat::QwenFunction | ToolFormat::QwenFunctionCompact => {
+                    Vocab::Qwen35
+                }
                 ToolFormat::Ministral3 => Vocab::NemoChonk,
                 ToolFormat::Gemma4 => Vocab::Gemma4,
                 ToolFormat::Lfm2 => Vocab::Lfm2,
@@ -1482,6 +1612,15 @@ mod grammar_tests {
     ) -> Result<ConstrainedSampler, (usize, String)> {
         let grammar = format.grammar(&[write_file_tool()]).unwrap();
         let mut sampler = sampler_after(model, grammar, "", backend);
+        replay_tokens(model, &mut sampler, text)?;
+        Ok(sampler)
+    }
+
+    fn replay_tokens(
+        model: &LlamaModel,
+        sampler: &mut ConstrainedSampler,
+        text: &str,
+    ) -> Result<(), (usize, String)> {
         for (i, token) in model
             .vocab()
             .tokenize(text.as_bytes(), false, true)
@@ -1494,7 +1633,7 @@ mod grammar_tests {
             }
             sampler.accept(token);
         }
-        Ok(sampler)
+        Ok(())
     }
 
     /// Whether some end-of-generation token (`<|im_end|>`, ...) is allowed.

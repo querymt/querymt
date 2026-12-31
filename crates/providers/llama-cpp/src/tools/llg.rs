@@ -15,7 +15,7 @@
 //! The Lark text itself is generated in [`super::lark`].
 
 pub(crate) use super::lark::Tier;
-use super::lark::{self, Delim};
+use super::lark::{self, Delim, qwen_function_lark};
 use crate::chat_format::ToolFormat;
 use crate::common_chat::ToolGrammar;
 use llama_cpp_2::model::LlamaModel;
@@ -143,7 +143,8 @@ impl LlgToolGrammar {
             };
             let generate = |tier| match grammar.format {
                 ToolFormat::Qwen3 => lark::qwen3_lark(tools, &tag, tier),
-                ToolFormat::QwenFunction => lark::qwen_function_lark(tools, &tag, tier),
+                ToolFormat::QwenFunction => qwen_function_lark(tools, &tag, tier, false),
+                ToolFormat::QwenFunctionCompact => qwen_function_lark(tools, &tag, tier, true),
                 ToolFormat::Ministral3 => lark::ministral_lark(tools, &tag, tier),
                 ToolFormat::Lfm2 => lark::lfm2_lark(tools, &tag, tier),
                 ToolFormat::FunctionGemma => lark::function_gemma_lark(tools, &tag, tier),
