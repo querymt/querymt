@@ -1888,7 +1888,7 @@ pub fn compact_at_sentence(
         CompactAtTokens::Unknown => "This agent does not report when it compacts.".into(),
         CompactAtTokens::At(point) if size > 0 => {
             let at = format!("{:.0}%", point as f64 * 100. / size as f64);
-            if used >= point {
+            if used > point {
                 format!(
                     "Past the auto-compact point ({at}). It may compact before the next request."
                 )
@@ -2601,7 +2601,10 @@ mod tests {
         assert!(off.contains("Auto-compact is off"), "{off}");
         let known = context_tip(148_000, 200_000, CompactAtTokens::At(150_000), false);
         assert!(known.contains("Auto-compacts near 75%"), "{known}");
-        let past = context_tip(151_000, 200_000, CompactAtTokens::At(150_000), false);
+        let at = context_tip(850_000, 1_000_000, CompactAtTokens::At(850_000), false);
+        assert!(at.contains("Auto-compacts near 85%"), "{at}");
+        assert!(!at.contains("Past the auto-compact"), "{at}");
+        let past = context_tip(850_001, 1_000_000, CompactAtTokens::At(850_000), false);
         assert!(past.contains("Past the auto-compact point"), "{past}");
         let running = context_tip(151_000, 200_000, CompactAtTokens::At(150_000), true);
         assert!(running.contains("Compacting now"), "{running}");
@@ -2628,6 +2631,18 @@ mod tests {
         assert!(
             compact_at_sentence(148_000, 200_000, CompactAtTokens::Disabled, false)
                 .contains("Auto-compact is off")
+        );
+        assert!(
+            compact_at_sentence(849_999, 1_000_000, CompactAtTokens::At(850_000), false)
+                .contains("Auto-compacts near 85%")
+        );
+        assert!(
+            compact_at_sentence(850_000, 1_000_000, CompactAtTokens::At(850_000), false)
+                .contains("Auto-compacts near 85%")
+        );
+        assert!(
+            compact_at_sentence(850_001, 1_000_000, CompactAtTokens::At(850_000), false)
+                .contains("Past the auto-compact point")
         );
     }
 

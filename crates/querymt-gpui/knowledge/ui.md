@@ -1274,7 +1274,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_tools.rs` | A session's tools dialog (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
-| `../src/ui/kit.rs` | Small shared presentational helpers, including `overlay_fill`, `radius` (the theme's corner radius) and `shortcut_label` (a shortcut hint read from the keymap). |
+| `../src/ui/kit.rs` | Shared presentational helpers, including `overlay_fill`, `radius` (the theme's corner radius), `shortcut_label` (a keymap hint), and the context ring, bar and tooltip. The tooltip says "near" at the exact auto-compact point and "past" only above it; "Compacting now" requires a compaction update. |
 | `../src/ui/md.rs` | Transcript Markdown: styling, code/table/Mermaid cards (a table's copy chip on `overlay_fill`), verified session links and glances, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |
 | `../src/ui/mermaid.rs` | Mermaid layout cache, `DiagramElement` (fit, zoom, pan), viewport maths, palette look; `mermaid/paint.rs` and `svg.rs` paint limu scenes with GPUI. |
