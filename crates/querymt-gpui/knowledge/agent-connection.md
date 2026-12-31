@@ -191,7 +191,10 @@ title string or explicit null to reset. It projects the committed `title` and `u
 from a successful reply through the same path as a live patch, never the draft. It ignores
 replies from old connections. If a newer title was observed for that session while the
 request was pending, including an explicit clear, it schedules a catalog refresh instead
-of applying the reply over that observation.
+of applying the reply over that observation. `regenerate_title` takes the same path
+(`request_title`) with `_querymt/services/call`; `title_pending` covers both requests. It is
+offered while `Connection::regenerates_titles` is set: the capabilities phase reads
+`_querymt/services/list` when it is advertised and looks for a ready `session_title` service.
 
 Transcript references use the advertised `querymt/session/lookup` separately from action
 pending state. Unknown IDs are batched on the transcript's owning connection for metadata

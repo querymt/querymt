@@ -9,6 +9,8 @@ use super::AgentsStore;
 use crate::session::open::SessionKey;
 
 const SET_TITLE: &str = "querymt/session/setTitle";
+const SERVICE: &str = "session_title";
+const REGENERATE: &str = "regenerate";
 
 /// Observation order within one agent connection; the title itself stays in the views.
 #[derive(Default)]
@@ -60,8 +62,44 @@ pub(super) async fn read_catalog<T, F: Future<Output = Result<T, String>>>(
     }
 }
 
+/// Whether the agent has a ready title service. Agents without services, or
+/// with the service turned off, keep manual titles only.
+pub(crate) async fn regenerates_titles(
+    store: &WeakEntity<AgentsStore>,
+    agent: &str,
+    rpc: &crate::rpc::RpcClient,
+    cx: &AsyncApp,
+) -> bool {
+    let supported = store.read_with(cx, |store, _| {
+        store.runtime(agent).is_some_and(|rt| {
+            ["querymt/services/list", "querymt/services/call"]
+                .iter()
+                .all(|method| rt.supports_method(method))
+        })
+    });
+    if !supported.unwrap_or(false) {
+        return false;
+    }
+    let answer = rpc.request("_querymt/services/list", json!({})).await;
+    answer.is_ok_and(|answer| {
+        answer["services"].as_array().is_some_and(|services| {
+            services.iter().any(|service| {
+                service["name"] == SERVICE
+                    && service["status"] == "ready"
+                    && service["operations"]
+                        .as_array()
+                        .is_some_and(|operations| operations.iter().any(|op| op == REGENERATE))
+            })
+        })
+    })
+}
+
 fn tag(session: &str) -> String {
     format!("session:title:edit:{session}")
+}
+
+fn regenerate_tag(session: &str) -> String {
+    format!("session:title:regenerate:{session}")
 }
 
 impl AgentsStore {
@@ -101,6 +139,44 @@ impl AgentsStore {
 
     pub(crate) fn title_pending(&self, key: &SessionKey) -> bool {
         self.is_pending(key.agent.as_str(), &tag(key.session.as_str()))
+            || self.title_regenerating(key)
+    }
+
+    pub(crate) fn title_regenerating(&self, key: &SessionKey) -> bool {
+        self.is_pending(key.agent.as_str(), &regenerate_tag(key.session.as_str()))
+    }
+
+    pub(crate) fn offers_title_regeneration(&self, key: &SessionKey, cx: &App) -> bool {
+        self.offers_title_edit(key, cx)
+            && self
+                .runtime(key.agent.as_str())
+                .is_some_and(|rt| rt.connection.regenerates_titles)
+    }
+
+    /// Ask the agent for a new title. Returns the generated title when a manual
+    /// one keeps hiding it.
+    pub(crate) fn regenerate_title(
+        &mut self,
+        key: SessionKey,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Option<String>, String>> {
+        if !self.offers_title_regeneration(&key, cx) {
+            return Task::ready(Err("This agent cannot regenerate titles.".into()));
+        }
+        let sid = key.session.as_str();
+        let params = json!({
+            "service": SERVICE,
+            "operation": REGENERATE,
+            "input": {"sessionId": sid},
+        });
+        let tag = regenerate_tag(sid);
+        let request = self.request_title(key, tag, "_querymt/services/call", params, cx);
+        cx.spawn(async move |_, _| {
+            let answer = request.await?;
+            let hidden = answer["manualTitleKept"] == true;
+            let generated = answer["generatedTitle"].as_str();
+            Ok(generated.filter(|_| hidden).map(str::to_owned))
+        })
     }
 
     pub(crate) fn change_title(
@@ -112,6 +188,22 @@ impl AgentsStore {
         if !self.offers_title_edit(&key, cx) {
             return Task::ready(Err("Title changes are unavailable for this session.".into()));
         }
+        let sid = key.session.as_str();
+        let params = json!({"sessionId": sid, "title": title});
+        let tag = tag(sid);
+        let request = self.request_title(key, tag, "_querymt/session/setTitle", params, cx);
+        cx.spawn(async move |_, _| request.await.map(drop))
+    }
+
+    /// Send a title change and show the title that the agent committed.
+    fn request_title(
+        &mut self,
+        key: SessionKey,
+        tag: String,
+        method: &str,
+        params: Value,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Value, String>> {
         if self.title_pending(&key) {
             return Task::ready(Err("A title change is already pending.".into()));
         }
@@ -122,14 +214,10 @@ impl AgentsStore {
         let Some(rpc) = rt.connection.rpc.clone() else {
             return Task::ready(Err("The agent is not connected.".into()));
         };
-        let tag = tag(sid);
         rt.pending.insert(tag.clone());
         let generation = rt.connection.generation;
         let before = rt.catalog.title_order.stamp(sid);
-        let request = rpc.request_detailed(
-            "_querymt/session/setTitle",
-            json!({"sessionId": sid, "title": title}),
-        );
+        let request = rpc.request_detailed(method, params);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let answer = request.await;
@@ -146,6 +234,9 @@ impl AgentsStore {
                         .and_then(|v| v["message"].as_str())
                         .map_or_else(|| err.to_string(), str::to_owned)
                 })?;
+                if let Some(output) = answer.get_mut("output") {
+                    answer = output.take();
+                }
                 if title_field(&answer).is_none()
                     || answer.get("updatedAt").and_then(Value::as_str).is_none()
                 {
@@ -153,13 +244,13 @@ impl AgentsStore {
                 }
                 if unchanged {
                     answer["sessionUpdate"] = json!("session_info_update");
-                    let params = json!({"sessionId": sid, "update": answer});
+                    let params = json!({"sessionId": sid, "update": answer.clone()});
                     store.project_title_notification(&key, &params, cx);
                 } else {
                     // A live patch raced the reply; ask the owner rather than rolling it back.
                     store.schedule_sessions_refresh(agent, Duration::ZERO, cx);
                 }
-                Ok(())
+                Ok(answer)
             })
             .unwrap_or_else(|_| Err("The agent connection closed.".into()))
         })

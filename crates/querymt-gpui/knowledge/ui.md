@@ -76,7 +76,11 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   title can; empty if none), saves on Enter and offers **Reset to default**. Escape,
   Cancel, the close button and the backdrop dismiss it even while saving. The request keeps
   running without the editor; errors appear inline only if it is still open. Drafts never
-  replace the displayed title.
+  replace the displayed title. The row ends in a **Regenerate title** button that closes the
+  menu and acts without a dialog; it is disabled while a title change is pending or the
+  agent has no ready title service. `pending_mark` shows a spinner beside the old title on
+  the sidebar rows, the Sessions list and the header; a failure or a kept manual title is
+  reported in a notification.
 - **Mesh page** (`ui/mesh.rs`, organised around machines, not counters; OpenSpec change
   `redesign-gpui-mesh-page`). *Mesh off*: two equal choices, `Start a mesh` (turns mesh on:
   rewrites the bundled agent's command line and restarts it, confirming first when sessions

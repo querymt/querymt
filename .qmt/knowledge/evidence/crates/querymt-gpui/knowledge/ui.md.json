@@ -279,7 +279,7 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view/chrome.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view/chrome.rs": "sha256-v1:db895f7e8700b20af6c23c27e326798f5d47a77a3c81aebc3c4b46ac25115d43"
+        "crates/querymt-gpui/src/ui/session_view/chrome.rs": "sha256-v1:ab898b4368523b75459c0e953eab84a7915d1526e4babe485bae73fa403d770a"
       },
       "text": "sha256-v1:c47e337fc93ce482685550b271a83f56140d6b24f65397b0ccdcb5feaa04c21a"
     },
@@ -357,7 +357,7 @@
     },
     "row:crates/querymt-gpui/src/ui/sidebar.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/sidebar.rs": "sha256-v1:e9d7cab20f1139d6733ccff47d354990df04044acbd6a1721bd474d7bad217c7"
+        "crates/querymt-gpui/src/ui/sidebar.rs": "sha256-v1:7abfd635484e16dd113e580d4060ddab4e1a606471540ea61b54e6ded5f9b3e9"
       },
       "text": "sha256-v1:6f2873969a5f647224635a924c1f659d951faca5859157a39b74cd6b8b6acb66"
     },
@@ -551,7 +551,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:ca6c7f634a2bd6a354ce409d5eb639231eb52d121c1e93b0e1a951a3785e53ec",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:8efab4eafe0e8b4e315fd4cc83312b203e210712bf876f411a8443eda2918f2a"
       },
-      "text": "sha256-v1:718c99676b396a2d92f94a4b8343fc13957c576f3494e64fcb9bd98cf336fc19"
+      "text": "sha256-v1:cb04c5c309410ed800100712acf9f0a804b0760e3ae3adc7a2bacae1c2319c53"
     },
     "section:[\"UI shell, pages and the session pane\",\"Theme and palette\"]": {
       "dependencies": {

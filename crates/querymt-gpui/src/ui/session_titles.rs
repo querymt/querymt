@@ -3,8 +3,9 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dialog::{DialogEntrance, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Icon, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -14,6 +15,7 @@ use crate::store::AgentsStore;
 use crate::theme::palette;
 
 const EDIT_TITLE: &str = "Edit title";
+const REGENERATE_TITLE: &str = "Regenerate title";
 
 #[derive(Clone)]
 pub(super) struct TitleMenuRow {
@@ -40,26 +42,42 @@ impl TitleMenuRow {
         cx: &mut Context<T>,
     ) -> Stateful<Div> {
         let app = cx.entity().downgrade();
+        let close = move |cx: &mut App| {
+            let _ = app.update(cx, |app, cx| {
+                dismiss(app);
+                cx.notify();
+            });
+        };
         let busy = self.store.read(cx).title_pending(&self.key);
         kit::menu_item("edit-title", IconName::Pencil, EDIT_TITLE, palette(cx))
             .debug_selector(|| "edit-title".into())
             .when(busy, |row| row.opacity(0.5).cursor_default())
+            .child(self.regenerate_button(close.clone(), cx))
             .when(!busy, |row| {
                 row.on_click(move |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        dismiss(app);
-                        cx.notify();
-                    });
+                    close(cx);
                     self.edit(window, cx);
                 })
             })
     }
 
-    pub(super) fn popup(self) -> PopupMenuItem {
-        PopupMenuItem::element(|_, _| {
-            div()
-                .debug_selector(|| "edit-title".into())
-                .child(EDIT_TITLE)
+    pub(super) fn popup(self, cx: &mut Context<PopupMenu>) -> PopupMenuItem {
+        let menu = cx.entity().downgrade();
+        let row = self.clone();
+        PopupMenuItem::element(move |_, cx| {
+            let menu = menu.clone();
+            let close = move |cx: &mut App| {
+                let _ = menu.update(cx, |_, cx| cx.emit(DismissEvent));
+            };
+            h_flex()
+                .flex_1()
+                .gap_2()
+                .child(
+                    div()
+                        .debug_selector(|| "edit-title".into())
+                        .child(EDIT_TITLE),
+                )
+                .child(row.regenerate_button(close, cx))
         })
         .icon(Icon::new(IconName::Pencil))
         .accessibility_label(EDIT_TITLE)
@@ -67,6 +85,83 @@ impl TitleMenuRow {
             let row = self.clone();
             window.defer(cx, move |window, cx| row.edit(window, cx));
         })
+    }
+
+    /// The trailing button of the row: closes the menu and acts at once.
+    fn regenerate_button(&self, close: impl Fn(&mut App) + 'static, cx: &App) -> Stateful<Div> {
+        let store = self.store.read(cx);
+        let offered = store.offers_title_regeneration(&self.key, cx);
+        let busy = store.title_pending(&self.key);
+        let tooltip = if !offered {
+            "No title model is set up for this agent"
+        } else if busy {
+            "A title change is pending"
+        } else {
+            REGENERATE_TITLE
+        };
+        let row = self.clone();
+        div()
+            .id("regenerate-title-slot")
+            .ml_auto()
+            .flex_none()
+            .debug_selector(|| "regenerate-title".into())
+            // A click on the disabled button must not open the editor.
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                kit::row_icon_button(
+                    "regenerate-title",
+                    IconName::RefreshCw,
+                    tooltip,
+                    palette(cx),
+                    cx,
+                )
+                .size(kit::rpx(22.))
+                .accessibility_label(REGENERATE_TITLE)
+                .disabled(busy || !offered)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    close(cx);
+                    row.regenerate(window, cx);
+                }),
+            )
+    }
+
+    fn regenerate(&self, window: &mut Window, cx: &mut App) {
+        let request = self
+            .store
+            .update(cx, |store, cx| store.regenerate_title(self.key.clone(), cx));
+        window
+            .spawn(cx, async move |cx| {
+                let (kind, title, text) = match request.await {
+                    Ok(None) => return,
+                    Ok(Some(generated)) => (
+                        NotificationType::Info,
+                        "Your title was kept",
+                        format!("Reset it in Edit title to show the new one: {generated}"),
+                    ),
+                    Err(error) => (
+                        NotificationType::Error,
+                        "Could not regenerate the title",
+                        error,
+                    ),
+                };
+                let _ =
+                    cx.update(|window, cx| {
+                        let selector = format!("title-notice:{text}");
+                        let notice = Notification::new().with_type(kind).title(title).content(
+                            move |_, _, _| {
+                                let selector = selector.clone();
+                                div()
+                                    .debug_selector(move || selector.clone())
+                                    .text_sm()
+                                    .child(text.clone())
+                                    .into_any_element()
+                            },
+                        );
+                        window.push_notification(notice, cx);
+                    });
+            })
+            .detach();
     }
 
     fn edit(&self, window: &mut Window, cx: &mut App) {
@@ -99,6 +194,24 @@ impl TitleMenuRow {
                 .child(dialog.clone())
         });
     }
+}
+
+/// Shown beside the unchanged title while a new one is generated.
+pub(super) fn pending_mark(
+    store: &AgentsStore,
+    agent: &str,
+    session: &str,
+    id: &'static str,
+    color: Hsla,
+) -> Option<Div> {
+    store
+        .title_regenerating(&SessionKey::new(agent, session))
+        .then(|| {
+            div()
+                .flex_none()
+                .debug_selector(move || id.into())
+                .child(kit::spinner(id, 12., color))
+        })
 }
 
 struct TitleDialog {

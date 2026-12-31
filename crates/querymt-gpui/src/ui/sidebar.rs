@@ -827,6 +827,13 @@ impl QmtApp {
                     p.bg.blend(hover_bg)
                 },
             ))
+            .children(super::session_titles::pending_mark(
+                self.store.read(cx),
+                &s.agent_id,
+                &s.id,
+                "pinned-title-pending",
+                p.dim,
+            ))
             .children(child_mark(s, &p))
             .when(rows.waiting.contains(&key), |el| {
                 el.child(waiting_dot(&s.id, &p))
@@ -894,6 +901,13 @@ impl QmtApp {
                         .text_color(if current { p.text } else { p.muted })
                         .when(current, |el| el.font_medium()),
                     )
+                    .children(super::session_titles::pending_mark(
+                        self.store.read(cx),
+                        &s.agent_id,
+                        &s.id,
+                        "open-title-pending",
+                        p.dim,
+                    ))
                     .when(rows.waiting.contains(&key), |el| {
                         el.child(waiting_dot(&s.id, &p))
                     })
@@ -2157,6 +2171,194 @@ mod ui_tests {
         click(handle, "title-reset", cx);
         let req = take_title_request(&requests, "_querymt/session/setTitle");
         assert_eq!(req["params"], json!({"sessionId":"s1", "title":null}));
+    }
+
+    fn regeneration_support(app: &gpui_kit::Entity<QmtApp>, cx: &mut TestAppContext) {
+        title_support(app, cx);
+        app.update(cx, |app, cx| {
+            app.store.update(cx, |store, cx| {
+                let rt = store.runtime_mut_for_test("test-agent");
+                rt.connection.regenerates_titles = true;
+                cx.notify();
+            })
+        });
+    }
+
+    /// Answer the regeneration request for `s1` with `output` or an error.
+    fn answer_regeneration(
+        rpc: &crate::rpc::RpcClient,
+        requests: &async_channel::Receiver<String>,
+        answer: Value,
+        handle: AnyWindowHandle,
+        cx: &mut TestAppContext,
+    ) {
+        let mut answer = answer;
+        let req = take_title_request(requests, "_querymt/services/call");
+        assert_eq!(
+            req["params"],
+            json!({"service": "session_title", "operation": "regenerate", "input": {"sessionId": "s1"}})
+        );
+        answer["id"] = req["id"].clone();
+        rpc.handle(&answer.to_string());
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(32));
+        cx.run_until_parked();
+        render(handle, cx);
+    }
+
+    fn regenerated(title: &str) -> Value {
+        json!({"result": {"output": {"title": title, "updatedAt": "2026-03-01T10:00:00Z",
+            "generatedTitle": title, "manualTitleKept": false}}})
+    }
+
+    #[gpui_kit::test]
+    fn regenerating_acts_at_once_from_all_three_menus(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        regeneration_support(&app, cx);
+        let shown = |cx: &mut TestAppContext| {
+            app.read_with(cx, |app, cx| app.sidebar_shown(cx).pinned[0].title.clone())
+        };
+        let regenerate = |mark: &'static str, title: &str, cx: &mut TestAppContext| {
+            let before = shown(cx);
+            click(handle, "regenerate-title", cx);
+            cx.run_until_parked();
+            render(handle, cx);
+            assert!(!has(handle, "edit-title", cx), "the menu closes");
+            assert!(!has(handle, "title-submit", cx), "no editor opens");
+            assert!(has(handle, mark, cx));
+            assert_eq!(shown(cx), before);
+            answer_regeneration(&rpc, &requests, regenerated(title), handle, cx);
+            assert!(!has(handle, mark, cx));
+            assert_eq!(shown(cx), title);
+        };
+        menu_on(handle, "s1", cx);
+        regenerate("pinned-title-pending", "From the sidebar", cx);
+        app.update(cx, |app, cx| app.go(crate::ui::Page::Sessions, cx));
+        render(handle, cx);
+        click(handle, "catalog-session-menu-s1", cx);
+        regenerate("catalog-title-pending", "From the list", cx);
+        open_title_test_session(handle, &app, cx);
+        let load = take_title_request(&requests, "session/load");
+        rpc.handle(
+            &json!({"id": load["id"], "result": {"_meta": {"title": "From the list"}}}).to_string(),
+        );
+        cx.run_until_parked();
+        render(handle, cx);
+        click(handle, "header-session-menu", cx);
+        regenerate("header-title-pending", "From the header", cx);
+        app.read_with(cx, |app, cx| {
+            assert_eq!(app.main_view(cx).unwrap().title, "From the header")
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_or_hidden_regeneration_is_reported(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        regeneration_support(&app, cx);
+        let shown = |cx: &mut TestAppContext| {
+            app.read_with(cx, |app, cx| app.sidebar_shown(cx).pinned[0].title.clone())
+        };
+        menu_on(handle, "s1", cx);
+        click(handle, "regenerate-title", cx);
+        // The row is inert while the title is pending.
+        menu_on(handle, "s1", cx);
+        for id in ["regenerate-title", "edit-title"] {
+            click(handle, id, cx);
+            assert!(!has(handle, "title-submit", cx));
+        }
+        let error = json!({"error": {"code": -32603, "message": "No title model.", "data": {"reason": "failed"}}});
+        answer_regeneration(&rpc, &requests, error, handle, cx);
+        assert!(sent(&requests).is_empty());
+        assert!(has(handle, "title-notice:No title model.", cx));
+        assert!(!has(handle, "pinned-title-pending", cx));
+        assert_eq!(shown(cx), "Session s1");
+
+        click(handle, "regenerate-title", cx);
+        let hidden = json!({"result": {"output": {"title": "Session s1",
+            "updatedAt": "2026-03-01T10:00:00Z", "generatedTitle": "New", "manualTitleKept": true}}});
+        answer_regeneration(&rpc, &requests, hidden, handle, cx);
+        assert!(has(
+            handle,
+            "title-notice:Reset it in Edit title to show the new one: New",
+            cx
+        ));
+        assert_eq!(shown(cx), "Session s1");
+    }
+
+    #[gpui_kit::test]
+    fn agents_without_a_title_service_keep_manual_editing(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        title_support(&app, cx);
+        menu_on(handle, "s1", cx);
+        click(handle, "regenerate-title", cx);
+        assert!(!has(handle, "title-submit", cx));
+        assert!(sent(&requests).is_empty());
+        click(handle, "edit-title", cx);
+        assert!(has(handle, "title-submit", cx));
+
+        let service = |name: &str, status: &str, operations: Value| json!({"services": [{"name": name, "status": status, "operations": operations}]});
+        let titles = "session_title";
+        for (methods, answer, expected) in [
+            (json!([]), None, false),
+            (json!(["querymt/services/list"]), None, false),
+            (
+                json!(["querymt/services/list", "querymt/services/call"]),
+                Some(json!({"services": []})),
+                false,
+            ),
+            (
+                json!(["querymt/services/list", "querymt/services/call"]),
+                Some(service(titles, "disabled", json!(["regenerate"]))),
+                false,
+            ),
+            (
+                json!(["querymt/services/list", "querymt/services/call"]),
+                Some(service(titles, "error", json!(["regenerate"]))),
+                false,
+            ),
+            (
+                json!(["querymt/services/list", "querymt/services/call"]),
+                Some(service(titles, "ready", json!([]))),
+                false,
+            ),
+            (
+                json!(["querymt/services/list", "querymt/services/call"]),
+                Some(service("other", "ready", json!(["regenerate"]))),
+                false,
+            ),
+            (
+                json!(["querymt/services/list", "querymt/services/call"]),
+                Some(service(titles, "ready", json!(["regenerate"]))),
+                true,
+            ),
+        ] {
+            let store = app.read_with(cx, |app, _| app.store.clone());
+            store.update(cx, |store, _| {
+                store
+                    .runtime_mut_for_test("test-agent")
+                    .connection
+                    .capabilities = Some(json!({"methods": methods}));
+            });
+            let (store, client) = (store.downgrade(), rpc.clone());
+            let result = std::rc::Rc::new(std::cell::Cell::new(None));
+            let found = result.clone();
+            cx.spawn(async move |cx| {
+                use crate::store::titles::regenerates_titles;
+                found.set(Some(
+                    regenerates_titles(&store, "test-agent", &client, &cx).await,
+                ));
+            })
+            .detach();
+            cx.run_until_parked();
+            if let Some(answer) = answer {
+                let req = take_title_request(&requests, "_querymt/services/list");
+                rpc.handle(&json!({"id": req["id"], "result": answer}).to_string());
+                cx.run_until_parked();
+            }
+            assert!(sent(&requests).is_empty());
+            assert_eq!(result.get(), Some(expected), "{methods}");
+        }
     }
 
     /// A title made of a prompt is shown, and offered for editing, as one line
