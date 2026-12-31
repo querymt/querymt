@@ -984,6 +984,25 @@ VLLM_CPP_CUDA_ARCHITECTURES=86 cargo build --release -p qmt-vllm-cpp --features 
 
 The library is `target/release/libqmt_vllm_cpp.so` (`.dylib` on macOS).
 
+**Local model recipes:** Pull a format 1 recipe to cache it, then use it from the CLI or a local agent session without contacting the Hub. vLLM recipes are not offered to peers. This recipe pins a safetensors snapshot:
+
+```toml
+format = 1
+id = "qwen3-06b-vllm"
+title = "Qwen3 0.6B"
+[provider]
+factory = "vllm_cpp"
+[model]
+ref = "hf:Qwen/Qwen3-0.6B"
+revision = "c1899de289a04d12100db370d81485cdf75e47ca"
+[config]
+max_model_len = 8192
+max_tokens = 512
+enable_thinking = false
+```
+
+For one standalone GGUF, use `ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.gguf"` in `[model]` and omit the snapshot's revision (or pin the GGUF repository's revision instead). Do not use a split GGUF or a projector file.
+
 **Build features and devices:**
 
 | Feature | Backend | Status |
@@ -998,14 +1017,16 @@ Never build this crate with `--all-features`: the bindings refuse some combinati
 
 `device = "auto"` (the default) is required for Vulkan, Metal and ROCm. An unavailable accelerator, unsupported architecture or failed queue creation can select CPU. The provider logs which device was requested, which backends were built, and the predicted selection when known. A prediction or a correct reply alone does not establish accelerator execution. `device = "cpu"` requires CPU. `device = "cuda"` requires a CUDA build for the device architecture and a working device; it refuses fallback.
 
+On Jetson Orin, build with NVIDIA's Jetson CUDA 12.6 packages and `VLLM_CPP_CUDA_ARCHITECTURES=87` (compute capability 8.7). The CUDA packages for ARM servers fail on Jetson at the first request.
+
 This Vulkan backend has no sampling kernels: at nonzero temperature each token is sent to the CPU for sampling. On one RTX 3090, the same short reply took 1.5 s at temperature 0 versus 57 s at 0.6. Prefer CUDA on NVIDIA cards, or configure `temperature = 0` if greedy decoding suits the task. The provider never changes the configured temperature.
 
 **Configuration options:**
 
 | Key | Type | Default | Range / values | Meaning |
 |---|---|---|---|---|
-| `model` | string | required | existing path, or `owner/repo` | A model directory or `.gguf` file, or a Hugging Face repository. An existing path always wins and is loaded without Hugging Face access |
-| `hf_file` | string | unset | non-empty | The GGUF file to take from a repository; unset selects the safetensors snapshot |
+| `model` | string | required | existing path, `owner/repo`, `hf:owner/repo`, `hf:owner/repo:file.gguf` | An existing path takes precedence and needs no Hub access |
+| `hf_file` | string | unset | non-empty | Select a GGUF file instead of the safetensors snapshot; it must agree with any filename in `model` |
 | `revision` | string | `main` | branch, tag or commit | Recipe-compatible Hugging Face revision, resolved once per engine load. Pin a commit for reproducible loads |
 | `hf_revision` | string | unset | branch, tag or commit | Draft spelling of `revision`; do not set both |
 | `hf_cache_dir` | path | default hub cache | | The Hugging Face cache to use |
@@ -1033,11 +1054,26 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `enable_thinking` | bool | unset | true or false | Shorthand for `chat_template_kwargs.enable_thinking`; conflicting values are an error |
 | `chat_template_kwargs` | table | unset | not `messages`, `tools`, `chat_template`, `tokenize` | Extra chat-template variables sent with every request, for example `{ enable_thinking = false }` |
 
-**Coming from llama.cpp:** Use `max_model_len` instead of `n_ctx`, and `prefix_caching` for the similar goal of `cache_prompt`. The shared names `model`, `revision`, `n_threads`, `system`, `max_tokens`, the sampling keys and `enable_thinking` keep their general purpose. There is no one-to-one llama.cpp setting for the remaining vLLM options. In particular, do not copy `devices`, `n_gpu_layers` or KV cache types into this configuration.
+**Coming from llama.cpp:**
+
+| Setting | `llama_cpp` | `vllm_cpp` |
+|---|---|---|
+| Checkpoint | `model` (GGUF) | `model` (GGUF or safetensors snapshot) |
+| Hub revision | `revision` | `revision` |
+| CPU threads | `n_threads` | `n_threads` (shared by the native CPU pools) |
+| Context window | `n_ctx` | `max_model_len` |
+| Prompt reuse | `cache_prompt` | `prefix_caching` (reuse cached prefixes) |
+| System prompts | `system` | `system` |
+| Reply token limit | `max_tokens` | `max_tokens` |
+| Temperature | `temperature` | `temperature` |
+| Sampling controls | `top_p`, `top_k`, `min_p`, `seed`, `repeat_penalty` | Same keys; defaults and ranges can differ |
+| Thinking toggle | `enable_thinking` | `enable_thinking` |
+
+Do not copy `devices`, `n_gpu_layers`, or KV cache types into the `vllm_cpp` configuration.
 
 `gpu_memory_utilization` is not a key: native accepts the value and sizes nothing with it. Like every provider, the QueryMT host removes keys the schema does not name before the provider sees them, so a misspelled key in `[providers.config]` is dropped, not reported. A program that opens the provider directly gets an error naming the key.
 
-**Context size and the KV pool.** Omit `max_model_len` to try the trained context capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. The provider checks weight and KV estimates plus a 1 GiB reserve against free RAM or the selected GPU's free memory (shared RAM is counted once). These are estimates, not reservations. If the checkpoint or budget cannot be estimated safely, including Vulkan without a reliable device budget, set an explicit value such as `max_model_len = 4096`; it bypasses fitting and is not guaranteed to fit. Automatic fitting supports ordinary full- and sliding-attention snapshots and supported standalone GGUF checkpoints with known tensor residency and KV geometry. The estimate counts native weight expansion where needed and uses the native KV storage width (BF16 by default). Recurrent or unknown layouts require an explicit size. An explicit size can exceed the trained length, but may degrade results.
+**Context size and the KV pool.** Omit `max_model_len` to try the trained context capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. The provider checks weight and KV estimates plus a 1 GiB reserve against free RAM or the selected GPU's free memory (shared RAM is counted once). These are estimates, not reservations. When free device memory is unknown (including Vulkan), the provider checks weights plus reserve against system RAM and uses 8,192 tokens or the trained length if shorter. It warns that the device fit is unverified and `max_model_len` can be raised. If the checkpoint or system RAM cannot be estimated, set an explicit value such as `max_model_len = 4096`; this bypasses fitting and does not guarantee a fit. Automatic fitting supports ordinary full- and sliding-attention snapshots and supported standalone GGUF checkpoints with known tensor residency and KV geometry. The estimate uses the native KV storage width (BF16 by default). This engine partly expands compressed GGUF weights in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone. Recurrent or unknown layouts require an explicit size. An explicit size can exceed the trained length, but may degrade results.
 
 Unless either pool override is set, `num_blocks = max_num_seqs × ceil(max_model_len / 32) + 1` (including native's null block). `8192` with one sequence gives 257 blocks. A model with multiple cache groups may need more blocks; increase `num_blocks` if the load error names the KV capacity. Do not combine `num_blocks` and `kv_cache_memory_bytes`. The native warning about `gpu_memory_utilization` does not mean the provider used that setting.
 
@@ -1060,25 +1096,6 @@ Native reports `tool_calls` whenever it streamed a call, also when the output ca
 The first explicit `n_threads` wins over the thread variable if neither CPU pool has read its setting. Omission does not lock a choice. Later conflicting requests keep the active setting and warn, including on an engine cache hit.
 
 Native writes its own diagnostics to stderr, and logs every chat request there at INFO with the rendered prompt: treat captured stderr as containing prompts.
-
-**Local model recipes:** Pull a format 1 recipe to cache it, then use it from the CLI or a local agent session without contacting the Hub. vLLM recipes are not offered to peers. This recipe pins a safetensors snapshot:
-
-```toml
-format = 1
-id = "qwen3-06b-vllm"
-title = "Qwen3 0.6B"
-[provider]
-factory = "vllm_cpp"
-[model]
-ref = "hf:Qwen/Qwen3-0.6B"
-revision = "c1899de289a04d12100db370d81485cdf75e47ca"
-[config]
-max_model_len = 8192
-max_tokens = 512
-enable_thinking = false
-```
-
-For one standalone GGUF, use `ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.gguf"` in `[model]` and omit the snapshot's revision (or pin the GGUF repository's revision instead). Do not use a split GGUF or a projector file.
 
 ---
 

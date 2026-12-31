@@ -71,10 +71,10 @@ impl<'de> Deserialize<'de> for Device {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct VllmCppConfig {
-    /// A model directory or `.gguf` file, or a Hugging Face repository `owner/repo`.
-    /// An existing path always wins and is loaded without Hugging Face access.
+    /// An existing model directory or `.gguf` file, `owner/repo`, `hf:owner/repo`,
+    /// or `hf:owner/repo:file.gguf`. An existing path takes precedence.
     pub model: String,
-    /// The GGUF file to take from a repository. Unset selects the safetensors snapshot.
+    /// Select a GGUF file instead of the safetensors snapshot. Must agree with any filename in `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hf_file: Option<String>,
     /// Branch, tag or commit of a repository (default `main`). A branch is resolved

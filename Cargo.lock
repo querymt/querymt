@@ -14838,6 +14838,7 @@ dependencies = [
  "futures",
  "log",
  "querymt",
+ "querymt-provider-common",
  "schemars 1.2.3",
  "serde",
  "serde_json",

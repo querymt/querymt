@@ -125,18 +125,49 @@ impl EngineKey {
                 ))
             })?;
             ModelKey::Local(canonical)
-        } else if is_repository(&cfg.model) {
+        } else {
+            use querymt_provider_common::{HfSelector, ModelRef, parse_model_ref};
+
+            let bad_model = || {
+                invalid(format_args!(
+                    "`model` = {:?} must be an existing path or a Hugging Face reference `owner/repo`, `hf:owner/repo`, or `hf:owner/repo:file.gguf`",
+                    cfg.model
+                ))
+            };
+            let (repo, inline_file) = match cfg.model.strip_prefix("hf:") {
+                Some(repo) if !repo.contains(':') => (repo.to_owned(), None),
+                Some(_) => match parse_model_ref(&cfg.model) {
+                    Ok(ModelRef::Hf(model)) => match model.selector {
+                        HfSelector::File(file)
+                            if !file.contains(':')
+                                && Path::new(&file)
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf")) =>
+                        {
+                            (model.repo, Some(file))
+                        }
+                        _ => return Err(bad_model()),
+                    },
+                    _ => return Err(bad_model()),
+                },
+                None => (cfg.model.clone(), None),
+            };
+            if !is_repository(&repo) {
+                return Err(bad_model());
+            }
+            if let (Some(inline), Some(explicit)) = (&inline_file, &cfg.hf_file)
+                && inline != explicit
+            {
+                return Err(invalid(format_args!(
+                    "the GGUF filename in `model` ({inline:?}) conflicts with `hf_file` ({explicit:?})"
+                )));
+            }
             ModelKey::Hub {
-                repo: cfg.model.clone(),
-                file: cfg.hf_file.clone(),
+                repo,
+                file: inline_file.or_else(|| cfg.hf_file.clone()),
                 revision: cfg.revision.as_ref().or(cfg.hf_revision.as_ref()).cloned(),
                 cache_dir: cfg.hf_cache_dir.clone(),
             }
-        } else {
-            return Err(invalid(format_args!(
-                "`model` = {:?} is neither an existing path nor a Hugging Face repository `owner/repo`",
-                cfg.model
-            )));
         };
         Ok(Self {
             model,
@@ -373,14 +404,14 @@ fn device_budget(device: &str) -> Result<Budget, LLMError> {
             Ok(Budget::Shared { ram, free: None })
         }
         _ => {
-            let info = vllm_cpp::device_memory_info(device)
-                .map_err(cannot_fit)?
-                .filter(|info| info.free_bytes > 0)
-                .ok_or_else(|| {
-                    cannot_fit(format_args!(
-                        "free memory unavailable for the selected {device} device"
-                    ))
-                })?;
+            let info = match vllm_cpp::device_memory_info(device) {
+                Ok(Some(info)) => info,
+                Ok(None) => return Ok(Budget::UnknownDevice { ram }),
+                Err(err) => {
+                    log::debug!("vllm_cpp: could not read {device} free memory: {err}");
+                    return Ok(Budget::UnknownDevice { ram });
+                }
+            };
             if info.integrated {
                 Ok(Budget::Shared {
                     ram,
@@ -561,6 +592,47 @@ mod tests {
             matches!(&err, LLMError::InvalidRequest(m) if m.contains("`model`")),
             "{err}"
         );
+    }
+
+    #[test]
+    fn prefixed_hub_references_share_the_same_engine_key() {
+        let key = |value| EngineKey::new(&config(&value)).unwrap();
+        assert_eq!(
+            key(json!({"model": "hf:owner/repo"})),
+            key(json!({"model": "owner/repo"}))
+        );
+        let explicit = key(json!({"model":"owner/repo", "hf_file":"sub/model.gguf"}));
+        for cfg in [
+            json!({"model":"hf:owner/repo:sub/model.gguf"}),
+            json!({"model":"hf:owner/repo:sub/model.gguf", "hf_file":"sub/model.gguf"}),
+            json!({"model":"hf:owner/repo", "hf_file":"sub/model.gguf"}),
+        ] {
+            assert_eq!(key(cfg), explicit);
+        }
+        let err = resolve(&config(
+            &json!({"model":"hf:owner/repo:model.gguf", "hf_file":"other.gguf"}),
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid Request: vllm_cpp: the GGUF filename in `model` (\"model.gguf\") conflicts with `hf_file` (\"other.gguf\")"
+        );
+    }
+
+    #[test]
+    fn malformed_prefixed_hub_references_name_model() {
+        for model in [
+            "hf:owner",
+            "hf:owner/repo:",
+            "hf:owner/repo:model.safetensors",
+            "hf:owner/repo:malformed:path.gguf",
+        ] {
+            let err = resolve(&config(&json!({"model":model}))).unwrap_err();
+            assert!(
+                matches!(err, LLMError::InvalidRequest(ref message) if message.contains("`model`")),
+                "{err}"
+            );
+        }
     }
 
     #[test]

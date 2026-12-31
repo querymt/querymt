@@ -64,6 +64,7 @@ fn snapshot_bytes(dir: &Path) -> Result<u64, LLMError> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Budget {
     Host(u64),
+    UnknownDevice { ram: u64 },
 
     Shared { ram: u64, free: Option<u64> },
 
@@ -222,24 +223,30 @@ impl Estimate {
             .weights
             .checked_add(RESERVE)
             .ok_or_else(|| cannot_fit("weight size overflow"))?;
+        let unknown_device = matches!(budget, Budget::UnknownDevice { .. });
         let available = match budget {
             Budget::Host(ram) => ram,
 
             Budget::Shared { ram, free } => ram.min(free.unwrap_or(ram)),
 
-            Budget::Discrete { ram, free } => {
+            Budget::Discrete { ram, .. } | Budget::UnknownDevice { ram } => {
                 if ram < base {
                     return Err(cannot_fit(format_args!(
                         "host RAM {ram} bytes below weight staging and reserve {base} bytes"
                     )));
                 }
-                free
+                match budget {
+                    Budget::Discrete { free, .. } => free,
+                    _ => ram,
+                }
             }
         };
         if available == 0 {
             return Err(cannot_fit("free memory unavailable"));
         }
-        let first = self.trained.min(CEILING);
+        let first = self
+            .trained
+            .min(if unknown_device { 8192 } else { CEILING });
         let candidates =
             std::iter::once(first).chain([16384, 8192].into_iter().filter(|n| *n < first));
         for len in candidates {
@@ -260,6 +267,15 @@ impl Estimate {
                     .checked_mul(blocks)
                     .ok_or_else(|| cannot_fit("KV pool size overflow"))?
             };
+            if unknown_device {
+                log::warn!(
+                    "vllm_cpp: free device memory is unknown; using {len} context tokens; set `max_model_len` to raise it"
+                );
+                return Ok((
+                    len,
+                    "free device memory is unknown; set `max_model_len` to raise it",
+                ));
+            }
             if base
                 .checked_add(bytes)
                 .is_some_and(|total| total <= available)
@@ -277,6 +293,11 @@ impl Estimate {
                 );
                 return Ok((len, origin));
             }
+        }
+        if unknown_device {
+            return Err(cannot_fit(format_args!(
+                "the configured KV pool cannot hold {first} context tokens with free device memory unknown"
+            )));
         }
         Err(cannot_fit(format_args!(
             "insufficient memory or KV capacity: {available} bytes available, {} weight bytes plus KV pool and 1024 MiB reserve, num_blocks {:?}, kv_cache_memory_bytes {:?}",

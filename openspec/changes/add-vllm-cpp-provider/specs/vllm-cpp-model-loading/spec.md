@@ -32,11 +32,16 @@ The provider SHALL accept the configuration JSON that the QueryMT host builds fo
 - **THEN** it parses without an error, the system prompts are `Be brief.` and `Use tools.`, and neither `timeout_seconds` nor `stream` reaches the provider
 
 ### Requirement: Model reference
-The provider SHALL require `model` (string) in `[providers.config]`: a path to a model directory or a `.gguf` file, or a Hugging Face repository `owner/repo`. A value that is an existing path SHALL be loaded from that path without Hugging Face access. An empty or missing value, and a value that is neither an existing path nor of the form `owner/repo`, SHALL be rejected with an error naming `model`.
+The provider SHALL require `model` (string) in `[providers.config]`: an existing model directory or `.gguf` file, `owner/repo`, `hf:owner/repo`, or `hf:owner/repo:file.gguf`. An existing path SHALL take precedence and load without Hugging Face access. Missing or invalid references SHALL be rejected with an error naming `model`.
 
 #### Scenario: Local model path is used as given
 - **WHEN** `model` is the path of an existing directory and no `hf_*` key is set
 - **THEN** the engine is loaded from that directory and no Hugging Face cache or network is used
+
+#### Scenario: Prefixed Hub references select the same model
+- **WHEN** `model` uses `hf:owner/repo` or `hf:owner/repo:file.gguf`
+- **THEN** it resolves and shares an engine key like `owner/repo` with the equivalent `hf_file`, if any
+- **AND** a conflicting `hf_file` is rejected with an error naming `model` and `hf_file`
 
 #### Scenario: Missing model is rejected
 - **WHEN** a `vllm_cpp` provider is opened without a `model` key
@@ -99,7 +104,7 @@ A plugin built without the `cuda` feature SHALL reject `device = "cuda"` when th
 - **THEN** both direct and host-built opens reject `n_ctx` and direct the user to `max_model_len` before any download
 
 ### Requirement: Automatic context fits before allocation
-For an omitted size the provider SHALL choose the largest candidate fitting estimated weights, pool and a 1024 MiB reserve in available memory on the selected device. Candidates are the trained limit capped at 32768, then 16384 and 8192 if smaller. If no candidate fits or a safe estimate is unavailable it SHALL refuse before loading and name `max_model_len`. It SHALL NOT retry a failed load.
+For an omitted size and a readable device budget, the provider SHALL choose the largest candidate fitting estimated weights, pool and a 1024 MiB reserve. Candidates are the trained limit capped at 32768, then 16384 and 8192 if smaller. If no candidate fits or a safe estimate is unavailable it SHALL refuse before loading and name `max_model_len`. It SHALL NOT retry a failed load.
 
 #### Scenario: Resident storage sets the estimate
 - **WHEN** a checkpoint has ordinary full or sliding attention and known weight storage
@@ -110,8 +115,12 @@ For an omitted size the provider SHALL choose the largest candidate fitting esti
 - **THEN** exactly one load uses that size, the agent receives that window and the load line identifies memory as the limit
 - **AND** a shorter trained length is never rounded up
 
+#### Scenario: Unknown free device memory uses a small window
+- **WHEN** free device memory cannot be read, model shape is known, and weights plus reserve fit available system RAM
+- **THEN** the provider chooses `min(trained, 8192)` subject to KV pool capacity, and warns and records that free device memory is unknown and `max_model_len` can be raised
+
 #### Scenario: Default context exceeds memory
-- **WHEN** even the smallest candidate fails the estimate or the device budget or model shape is unknown
+- **WHEN** the smallest candidate fails the estimate, the host budget is unknown, or the model shape is unknown
 - **THEN** no load starts and the error explains the reason and how to set an explicit size, e.g. `max_model_len = 4096`
 - **AND** if the selected load itself runs out of memory the error retains the native reason and suggests a smaller size where possible
 

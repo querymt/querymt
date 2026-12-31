@@ -666,6 +666,61 @@ fn context_follows_both_checkpoint_formats() {
 }
 
 #[test]
+fn unknown_device_memory_uses_a_small_window_if_weights_fit_host_ram() {
+    use crate::{context::Budget, model::LoadPlan};
+
+    capture_logs();
+    let host = 128 + (1 << 30);
+    for (trained, chosen) in [(40960, 8192), (4096, 4096)] {
+        let dir = snapshot(trained);
+        let cfg =
+            VllmCppConfig::from_json(&json!({"model":dir.path(), "device":"cpu"}).to_string())
+                .unwrap();
+        let plan = LoadPlan::with_budget(&cfg, dir.path(), |_| {
+            Ok(Budget::UnknownDevice { ram: host })
+        })
+        .unwrap();
+        let line = crate::model::load_summary(dir.path(), &cfg, &plan);
+        assert!(line.contains(&format!("max_model_len {chosen} (free device memory is unknown; set `max_model_len` to raise it)")), "{line}");
+        assert!(logged(
+            "WARN",
+            &format!(
+                "free device memory is unknown; using {chosen} context tokens; set `max_model_len` to raise it"
+            )
+        ));
+        let error = LoadPlan::with_budget(&cfg, dir.path(), |_| {
+            Ok(Budget::UnknownDevice { ram: host - 1 })
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(
+            error.contains("below weight staging and reserve"),
+            "{error}"
+        );
+        let mut cfg = cfg;
+        cfg.num_blocks = Some(2);
+        let error = LoadPlan::with_budget(&cfg, dir.path(), |_| {
+            Ok(Budget::UnknownDevice { ram: host })
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(error.contains(&format!("the configured KV pool cannot hold {chosen} context tokens with free device memory unknown")), "{error}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cfg =
+        VllmCppConfig::from_json(&json!({"model":dir.path(), "device":"cpu"}).to_string()).unwrap();
+    let error = LoadPlan::with_budget(&cfg, dir.path(), |_| {
+        panic!("unknown model shape must still refuse")
+    })
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(error.contains("`max_model_len = 4096`"), "{error}");
+}
+
+#[test]
 fn load_reports_context_origin_and_device_evidence() {
     let dir = snapshot(40960);
     let cfg =

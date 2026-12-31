@@ -15,7 +15,7 @@ workspace = true
 # `VLLM_CPP_CUDA_ARCHITECTURES` at build time. Name the features on every command.
 [features]
 default = ["native"]
-api = ["querymt", "querymt/tracing"]
+api = ["querymt", "querymt/tracing", "dep:querymt-provider-common"]
 native = ["api", "querymt/native-plugin"]
 cuda = ["api", "vllm-cpp/cuda"]
 vulkan = ["api", "vllm-cpp/vulkan"]
@@ -30,6 +30,7 @@ async-trait.workspace = true
 futures.workspace = true
 log.workspace = true
 querymt = { path = "../../querymt", default-features = false, optional = true }
+querymt-provider-common = { path = "../../provider-common", optional = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

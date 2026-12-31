@@ -61,14 +61,20 @@ pub(crate) fn load_error(error: &vllm_cpp::Error, offline: bool) -> LLMError {
                 || message.contains("No available memory for the cache blocks")
             {
                 "; the cache groups may need more blocks. Increase `num_blocks` (cannot be combined with `kv_cache_memory_bytes`)"
-            } else if [
-                "out of memory",
-                "bad_alloc",
-                "cannot allocate memory",
-                "allocation failed",
-            ]
-            .iter()
-            .any(|needle| lower.contains(needle))
+            } else if message.contains("vulkan:")
+                && message
+                    .split_once("failed with VkResult ")
+                    .is_some_and(|(_, code)| {
+                        matches!(code.split_whitespace().next(), Some("-1" | "-2"))
+                    })
+                || [
+                    "out of memory",
+                    "bad_alloc",
+                    "cannot allocate memory",
+                    "allocation failed",
+                ]
+                .iter()
+                .any(|needle| lower.contains(needle))
             {
                 "; try a smaller `max_model_len` or reduce the explicit KV pool size"
             } else {
@@ -148,18 +154,23 @@ mod tests {
 
     #[test]
     fn allocation_failure_keeps_native_reason() {
-        let reason = "CUDA out of memory";
-        let err = load_error(
-            &vllm_cpp::Error::Runtime {
-                message: reason.into(),
-            },
-            false,
-        )
-        .to_string();
-        assert!(
-            err.contains(reason) && err.contains("max_model_len"),
-            "{err}"
-        );
+        for reason in [
+            "CUDA out of memory",
+            "vulkan: vkAllocateMemory failed with VkResult -1",
+            "vulkan: vkAllocateMemory failed with VkResult -2",
+        ] {
+            let err = load_error(
+                &vllm_cpp::Error::Runtime {
+                    message: reason.into(),
+                },
+                false,
+            )
+            .to_string();
+            assert!(
+                err.contains(reason) && err.contains("`max_model_len`"),
+                "{err}"
+            );
+        }
     }
 
     #[test]
