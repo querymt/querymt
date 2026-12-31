@@ -106,7 +106,7 @@ A service SHALL be able to work without offering any ACP operations. The runtime
 - **THEN** the caller receives an unavailable result without starting the target or changing either service's status
 
 ### Requirement: Call failures do not change activation
-ACP SHALL return invalid params (`-32602`) for malformed calls, unknown services, unknown public operations on ready services or rejected input. A known service that is not ready SHALL yield `data.reason = "unavailable"`; execution failure SHALL yield `data.reason = "failed"`. Both are server errors (`-32603`). No call failure SHALL disable the service or affect other registrations.
+ACP SHALL return invalid params (`-32602`) for malformed calls, unknown services, unknown public operations on ready services or rejected input. A known service that is not ready SHALL yield `data.reason = "unavailable"`; execution failure SHALL yield `data.reason = "failed"`. Both are server errors (`-32603`). A service rejection or execution failure SHALL include an actionable, client-facing reason in the standard JSON-RPC `message`, not raw internal diagnostics. No call failure SHALL disable the service or affect other registrations.
 
 #### Scenario: Invalid and unavailable calls
 - **WHEN** a client supplies a malformed call, an unknown name, invalid input or a disabled or failed target
