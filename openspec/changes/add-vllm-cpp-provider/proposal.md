@@ -39,7 +39,7 @@ The first working build still needs a context size, an obscure parser name for Q
 - Structured output (`response_format`), logits processors, speculative decoding, LoRA, KV transfer and offload configuration.
 - Prompt-cache declarations and tool changes inside a conversation.
 - An OCI publish workflow (`publish-vllm-cpp.yml`) and prebuilt plugins. This change builds the plugin locally.
-- The `mlx`, `cuda-cutlass`, `triton-aot`, `diarization`, `system` and `dynamic-link` features of the bindings. MLX corrupts output from the second request on in native code.
+- The `mlx`, `triton-aot`, `diarization`, `system` and `dynamic-link` features of the bindings. MLX corrupts output from the second request on in native code.
 - Windows, upstream patches or issue filing, changes to the shared plugin host, publication and merging this draft.
 - Gemma 4 GGUF, the October target. Native has no loader for it, and patching native is ruled out.
 - vLLM peer recipes, recipe authoring, implicit matching of bare repositories, catalog entries, benchmarks, an `n_ctx` alias, `max_num_batched_tokens`, `kv_cache_dtype` and llama.cpp-specific tuning.

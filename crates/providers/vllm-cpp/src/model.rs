@@ -364,6 +364,12 @@ fn snapshot_template(path: &Path) -> Option<String> {
     }
 }
 
+fn cuda_context_warning(device: Option<&str>, cutlass: bool) -> Option<&'static str> {
+    (device == Some("cuda") && !cutlass).then_some(
+        "vllm_cpp: CUDA without CUTLASS: long contexts will be slow; rebuild with `cuda-cutlass`",
+    )
+}
+
 fn predict_device(
     requested: Device,
     architecture: Option<&str>,
@@ -554,6 +560,14 @@ impl EngineLoader for NativeLoader {
             load_summary(path, cfg, &plan),
             started.elapsed().as_secs_f64()
         );
+        let device = if cfg.device == Device::Cuda {
+            Some("cuda")
+        } else {
+            plan.predicted.as_deref()
+        };
+        if let Some(warning) = cuda_context_warning(device, cfg!(feature = "cuda-cutlass")) {
+            log::warn!("{warning}");
+        }
         if let Some(warning) =
             output_cap_warning(std::env::var(OUTPUT_CAP_VARIABLE).ok().as_deref())
         {
@@ -855,6 +869,19 @@ mod tests {
             line.contains(&format!("ABI {}", vllm_cpp::abi_version())),
             "{line}"
         );
+    }
+
+    #[test]
+    fn cuda_load_without_cutlass_warns_about_long_contexts() {
+        assert_eq!(
+            cuda_context_warning(Some("cuda"), false),
+            Some(
+                "vllm_cpp: CUDA without CUTLASS: long contexts will be slow; rebuild with `cuda-cutlass`"
+            )
+        );
+        assert_eq!(cuda_context_warning(Some("cuda"), true), None);
+        assert_eq!(cuda_context_warning(Some("cpu"), false), None);
+        assert_eq!(cuda_context_warning(None, false), None);
     }
 
     #[test]

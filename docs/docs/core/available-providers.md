@@ -1024,7 +1024,16 @@ For one standalone GGUF, use `ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.ggu
 | `metal` | Apple Metal | Qwen3-0.6B exercised on Apple silicon. This native pin accepts `OPTForCausalLM` and `Qwen3ForCausalLM` only |
 | `rocm` | AMD ROCm | Qwen3-0.6B exercised on gfx1152. Requires a usable HIP runtime and matching `VLLM_CPP_HIP_ARCHITECTURES` |
 
-Never build this crate with `--all-features`: the bindings refuse some combinations and each backend needs its SDK. `mlx`, `cuda-cutlass` and `triton-aot` are not offered (MLX corrupts output from the second request on; CUTLASS batches can differ from serial runs).
+Never build this crate with `--all-features`: the bindings refuse some combinations and each backend needs its SDK. `mlx` and `triton-aot` are not offered.
+
+For NVIDIA cards, prefer `cuda-cutlass`: the engine builds its CUDA FlashAttention-2 kernels only with the CUTLASS headers. On an RTX 3090 with Qwen3 4B and a 4,000-token context, decode rose from 4.5 to 68 tokens/s. Point `VLLM_CPP_CUTLASS_DIR` at CUTLASS 4.5.0 or newer (4.6.1 tested):
+
+```sh
+VLLM_CPP_CUTLASS_DIR=/path/to/cutlass VLLM_CPP_CUDA_ARCHITECTURES=86 \
+  cargo build --release -p qmt-vllm-cpp --no-default-features --features native,cuda-cutlass
+```
+
+Generated text can differ from a build without CUTLASS and between parallel and single requests. CUTLASS headers are [BSD-3-Clause](https://raw.githubusercontent.com/NVIDIA/cutlass/v4.6.1/LICENSE.txt); binary redistribution must reproduce the copyright notice, conditions, and disclaimer.
 
 `device = "auto"` (the default) is required for Vulkan, Metal and ROCm. An unavailable accelerator, unsupported architecture or failed queue creation can select CPU. The provider logs which device was requested, which backends were built, and the predicted selection when known. A prediction or a correct reply alone does not establish accelerator execution. `device = "cpu"` requires CPU. `device = "cuda"` requires a CUDA build for the device architecture and a working device; it refuses fallback.
 

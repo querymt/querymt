@@ -71,7 +71,7 @@ Documented limits that shape this design:
 - `Request` cancellation takes a raw prompt, not chat JSON. A chat can only be stopped from its stream callback.
 - ABI 30 refuses a prompt that fills or exceeds the effective `max_model_len`. `vllm-cpp/tests/lifecycle.rs` `native_context_boundaries_leave_the_engine_usable` asserts the message contains `maximum model length of 128` for `chat_json` and `chat_stream_json`, and that the engine stays usable.
 - Native streaming refuses processed media before the first event; blocking chat accepts it.
-- MLX returns corrupt text from the second request on. CUTLASS batches can differ from serial runs. The device results were measured through the bindings, never through a QueryMT provider.
+- MLX returns corrupt text from the second request on. The opt-in CUTLASS build can produce different text from plain CUDA and from serial runs. The original device results were measured through the bindings.
 - `vllm-cpp-sys/build.rs` asserts on feature combinations (`system` with a backend, `rocm` on macOS) and panics for `cuda` without `VLLM_CPP_CUDA_ARCHITECTURES`. `--all-features` cannot build.
 
 ### What native does, read from the sources at `c68008b`
@@ -165,12 +165,13 @@ default = ["native"]
 api = ["querymt", "querymt/tracing"]
 native = ["api", "querymt/native-plugin"]
 cuda = ["api", "vllm-cpp/cuda"]
+cuda-cutlass = ["cuda", "vllm-cpp/cuda-cutlass"]
 vulkan = ["api", "vllm-cpp/vulkan"]
 metal = ["api", "vllm-cpp/metal"]
 rocm = ["api", "vllm-cpp/rocm"]
 ```
 
-This is the shape of `crates/providers/llama-cpp/Cargo.toml`. CPU is the build without a backend feature. Not forwarded: `mlx` (native corruption), `cuda-cutlass` and `triton-aot` (need extra SDK directories; CUTLASS batches differ from serial), `diarization`, `system`, `dynamic-link`.
+This is the shape of `crates/providers/llama-cpp/Cargo.toml`. CPU is the build without a backend feature. `cuda-cutlass` is opt-in and uses external CUTLASS 4.5.0+ headers to build FlashAttention-2. Warn at a CUDA load without it. Not forwarded: `mlx` (native corruption), `triton-aot`, `diarization`, `system`, `dynamic-link`.
 
 The backend features are forwarded and nothing more. The earlier G4 CUDA result does not cover the new Vulkan, macOS Metal, AMD ROCm and Orin Nano CUDA gates (D27). `--all-features` cannot build this crate, and `cuda` needs `VLLM_CPP_CUDA_ARCHITECTURES` at build time. Every command in the tasks and in CI names its features. The docs say all of this.
 
@@ -665,7 +666,7 @@ Collected for the owner (decision 0147). Nothing here is filed or patched; the p
 | 6 | `gpu_memory_utilization` is accepted and sizes nothing (the profile run is not implemented) | A user expecting vLLM's meaning gets the 256-block default pool | D12: not a configuration key; documented |
 | 7 | The header comment of `max_num_seqs` says 8 where `vllm_model_params_default()` sets 32 | None at runtime | The provider sets `max_num_seqs` itself (default 1) |
 | 8 | Native streaming refuses processed media before the first event | No image, audio or file input over the stream path | Non-goal: the provider rejects attachments (D7) |
-| 9 | MLX returns corrupt text from the second request on; CUTLASS batches can differ from serial runs | Those backends are not usable for agent sessions | D4: `mlx`, `cuda-cutlass` and `triton-aot` are not forwarded |
+| 9 | MLX returns corrupt text from the second request on; CUTLASS results can differ from plain CUDA and from serial runs | MLX is unusable; CUTLASS trades exact text parity for throughput | D4: `mlx` and `triton-aot` are not forwarded; `cuda-cutlass` is opt-in |
 | 10 | Native diagnostics (load fit, warnings) go to stderr only | They bypass the host logger | D18: not routed in this change |
 | 11 | Native logs every chat request at INFO on stderr with the rendered prompt (G3) | Message content reaches the host's stderr although the provider never logs it | Documented; operators who capture stderr must treat it as containing prompts |
 | 12 | Every load prints a `--gpu-memory-utilization 0.92 ... did NOT size the KV cache` warning, from native's own default; the load error for a too-small pool recommends `gpu_memory_utilization` (G3 items 6, 7) | Noise on every load, and advice that does not apply | Documented: size the pool with `num_blocks` or `kv_cache_memory_bytes` |
