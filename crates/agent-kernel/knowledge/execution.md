@@ -113,6 +113,13 @@ the tool results appended since:
   the model is real; the middleware's fallback window (0 is none) is planned with but the output is never fitted
   to it.
 
+The same `ceiling`, with default generation options and without a restricted-turn filter, is the
+session's effective auto-compact point for clients. `compact_at_tokens` records it on
+`ProviderChanged` as tagged `compact_at` (absent = unknown, `disabled` = auto off, `at` = tokens)
+when the window and model profile are authoritative. ACP sends `_meta.querymt.compactAtTokens`
+(positive integer, JSON `null`, or omitted) on `usage_update` and the model-change
+`session_info_update`. A restricted turn is not published as off.
+
 A request at or above the ceiling is stopped before it is sent (`Stopping` with `StopType::ContextThreshold`);
 the message names the counted and estimated parts, the margin, the reserve and the ceiling. Otherwise
 `fitted_options` lowers the output cap (the request override, else the session's initial cap) to the room the
