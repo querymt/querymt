@@ -32,6 +32,52 @@ impl SqliteSessionRepository {
             .await
     }
 
+    pub(super) async fn claim_automatic_title(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<Option<i64>> {
+        let session_id = session_id.to_owned();
+        self.run_blocking(move |conn| {
+            conn.query_row(
+                &format!(
+                    "UPDATE sessions AS s SET title_attempted = 1
+                     WHERE public_id = ? AND {AUTOMATIC_TITLE_LEFT}
+                     RETURNING CASE WHEN name IS NULL THEN title_revision END"
+                ),
+                [session_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })
+        .await
+    }
+
+    pub(super) async fn set_generated_title(
+        &self,
+        session_id: &str,
+        revision: i64,
+        title: String,
+    ) -> SessionResult<Option<SessionTitle>> {
+        let session_id = session_id.to_owned();
+        self.run_blocking(move |conn| {
+            let tx = conn.transaction()?;
+            let changed = tx.execute(
+                "UPDATE sessions SET generated_title = ?, title_revision = title_revision + 1,
+                     title_attempted = 1
+                 WHERE public_id = ? AND title_revision = ?",
+                params![title, session_id, revision],
+            )?;
+            if changed == 0 {
+                return Ok(None);
+            }
+            let title = read_session_title(&tx, &session_id)?;
+            tx.commit()?;
+            Ok(title)
+        })
+        .await
+    }
+
     async fn run_blocking<F, R>(&self, f: F) -> SessionResult<R>
     where
         F: FnOnce(&mut Connection) -> Result<R, rusqlite::Error> + Send + 'static,
@@ -290,7 +336,8 @@ impl SessionRepository for SqliteSessionRepository {
             let tx = conn.transaction()?;
             let updated_at = format_rfc3339(&OffsetDateTime::now_utc());
             tx.execute(
-                "UPDATE sessions SET name = ?, updated_at = ? WHERE public_id = ?",
+                "UPDATE sessions SET name = ?, updated_at = ?, title_revision = title_revision + 1
+                 WHERE public_id = ?",
                 params![name, updated_at, id],
             )?;
             let Some(title) = read_session_title(&tx, &id)? else {
@@ -477,14 +524,23 @@ impl SessionRepository for SqliteSessionRepository {
     }
 }
 
+/// Only new root sessions that were created on this node, for its user, get an
+/// automatic title.
+const AUTOMATIC_TITLE_LEFT: &str = "(s.title_attempted = 0 AND s.parent_session_id IS NULL
+     AND s.fork_origin IS NULL AND s.peer_origin_json IS NULL)";
+
 fn read_session_title(
     conn: &Connection,
     session_id: &str,
 ) -> rusqlite::Result<Option<SessionTitle>> {
     conn.query_row(
-        "SELECT s.name, CASE WHEN s.name IS NULL THEN (
-             SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id LIMIT 1
-         ) END, s.updated_at FROM sessions s WHERE s.public_id = ?",
+        &format!(
+            "SELECT COALESCE(s.name, s.generated_title),
+                    CASE WHEN COALESCE(s.name, s.generated_title) IS NULL THEN (
+                        SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id LIMIT 1
+                    ) END, s.updated_at, s.name IS NOT NULL, {AUTOMATIC_TITLE_LEFT}, s.title_revision
+             FROM sessions s WHERE s.public_id = ?"
+        ),
         [session_id],
         |row| {
             let name: Option<String> = row.get(0)?;
@@ -494,6 +550,9 @@ fn read_session_title(
                     querymt_agent_core::session::projection::truncate_with_ellipsis(&summary, 80)
                 })),
                 updated_at: row.get(2)?,
+                named: row.get(3)?,
+                automatic: row.get(4)?,
+                revision: row.get(5)?,
             })
         },
     )

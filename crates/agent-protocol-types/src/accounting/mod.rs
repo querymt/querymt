@@ -35,6 +35,10 @@ pub enum AttemptPurpose {
     Compaction,
     /// A delegation summary generated for a parent.
     DelegationSummary,
+    /// A session title. Sent as `compaction` with `service: "session_title"`,
+    /// because earlier readers reject a purpose they do not know.
+    #[typeshare(skip)]
+    SessionTitle,
 }
 
 /// How the attempt was dispatched.
@@ -51,8 +55,8 @@ pub enum DispatchMode {
 /// `attempt_id` is the idempotency key: it is unique per dispatched attempt,
 /// stable across settlement re-appends, and distinct for each retry.
 /// `operation_id` groups the attempts of one logical operation.
-#[typeshare]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "AttemptRefWire", into = "AttemptRefWire")]
 pub struct AttemptRef {
     pub operation_id: String,
     pub attempt_id: String,
@@ -64,6 +68,70 @@ pub struct AttemptRef {
     /// attempt settles after a newer cycle has begun.
     pub cycle_id: String,
     pub purpose: AttemptPurpose,
+}
+
+/// [`AttemptRef`] as it is stored and sent.
+#[typeshare]
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "AttemptRef")]
+struct AttemptRefWire {
+    operation_id: String,
+    attempt_id: String,
+    /// Zero-based position of this attempt within its operation.
+    attempt_index: u32,
+    /// Session that initiated (and is charged for) the attempt.
+    session_id: String,
+    /// Execution cycle that initiated the attempt. Retained even if the
+    /// attempt settles after a newer cycle has begun.
+    cycle_id: String,
+    /// Why the attempt was dispatched. If `service` is set, this is only the
+    /// closest purpose that readers without `service` know.
+    purpose: AttemptPurpose,
+    /// The global service that dispatched the attempt: `session_title`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service: Option<String>,
+}
+
+const SESSION_TITLE_SERVICE: &str = "session_title";
+
+impl From<AttemptRef> for AttemptRefWire {
+    fn from(attempt: AttemptRef) -> Self {
+        let (purpose, service) = match attempt.purpose {
+            // Like a compaction outside a prompt: a summary of the conversation
+            // in a maintenance cycle, not a step of the chat.
+            AttemptPurpose::SessionTitle => (
+                AttemptPurpose::Compaction,
+                Some(SESSION_TITLE_SERVICE.to_owned()),
+            ),
+            purpose => (purpose, None),
+        };
+        Self {
+            operation_id: attempt.operation_id,
+            attempt_id: attempt.attempt_id,
+            attempt_index: attempt.attempt_index,
+            session_id: attempt.session_id,
+            cycle_id: attempt.cycle_id,
+            purpose,
+            service,
+        }
+    }
+}
+
+impl From<AttemptRefWire> for AttemptRef {
+    fn from(attempt: AttemptRefWire) -> Self {
+        let purpose = match attempt.service.as_deref() {
+            Some(SESSION_TITLE_SERVICE) => AttemptPurpose::SessionTitle,
+            _ => attempt.purpose,
+        };
+        Self {
+            operation_id: attempt.operation_id,
+            attempt_id: attempt.attempt_id,
+            attempt_index: attempt.attempt_index,
+            session_id: attempt.session_id,
+            cycle_id: attempt.cycle_id,
+            purpose,
+        }
+    }
 }
 
 /// Appended durably before the attempt is dispatched.

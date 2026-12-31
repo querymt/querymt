@@ -305,6 +305,36 @@ pub(crate) mod tests {
         assert!(matches!(parsed, AgentEventKind::LlmAttemptStarted { .. }));
     }
 
+    /// Earlier readers know three purposes and fail on any other, so a title is
+    /// stored under one of them and told apart by `service`.
+    #[test]
+    fn title_attempts_are_readable_without_the_service_field() {
+        use querymt_agent_core::events::AgentEventKind;
+        let mut start = sample_start();
+        start.attempt.purpose = AttemptPurpose::SessionTitle;
+        let mut settlement = sample_settlement();
+        settlement.attempt.purpose = AttemptPurpose::SessionTitle;
+        for (kind, record) in [
+            (AgentEventKind::LlmAttemptStarted { start }, "start"),
+            (
+                AgentEventKind::LlmAttemptSettled { settlement },
+                "settlement",
+            ),
+        ] {
+            let mut json = serde_json::to_value(kind).unwrap();
+            let current: AgentEventKind = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(serde_json::to_value(current).unwrap(), json);
+            let attempt = &mut json["data"][record]["attempt"];
+            assert_eq!(attempt["purpose"], "compaction");
+            assert_eq!(attempt["service"], "session_title");
+            let read: AttemptRef = serde_json::from_value(attempt.clone()).unwrap();
+            assert_eq!(read.purpose, AttemptPurpose::SessionTitle);
+            attempt["service"] = "a later service".into();
+            let read: AttemptRef = serde_json::from_value(attempt.clone()).unwrap();
+            assert_eq!(read.purpose, AttemptPurpose::Compaction);
+        }
+    }
+
     #[test]
     fn documented_request_end_example() {
         use querymt_agent_core::events::{AgentEventKind, ExecutionMetrics};

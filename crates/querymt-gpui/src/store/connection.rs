@@ -770,6 +770,10 @@ impl DetailsLoad {
                 .instrument(tracing::info_span!("agent.recover_elicitations"))
                 .await;
         }
+        let regenerates = super::titles::regenerates_titles(&self.this, &self.id, &self.rpc, cx)
+            .instrument(tracing::info_span!("agent.services"))
+            .await;
+        self.apply(cx, |rt| rt.connection.regenerates_titles = regenerates)?;
         Some(has_mesh)
     }
 

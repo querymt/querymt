@@ -1307,6 +1307,14 @@ impl QmtApp {
                     ),
                 )
         } else {
+            let pending = super::session_titles::pending_mark(
+                self.store.read(cx),
+                &s.agent_id,
+                &s.id,
+                "catalog-title-pending",
+                p.dim,
+            );
+            let title = h_flex().min_w_0().gap_1p5().child(title).children(pending);
             text.flex_1().child(title).child(meta)
         };
 
@@ -1492,7 +1500,7 @@ impl QmtApp {
                     let key = crate::session::open::SessionKey::new(&agent, &sid);
                     menu.when_some(
                         super::session_titles::TitleMenuRow::new(&store, key, local, cx),
-                        |m, row| m.item(row.popup()),
+                        |m, row| m.item(row.popup(cx)),
                     )
                     .when(can_pin, |m| {
                         let (store, agent, sid) = (store.clone(), agent.clone(), sid.clone());

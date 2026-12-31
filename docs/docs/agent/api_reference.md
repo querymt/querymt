@@ -316,13 +316,16 @@ Cost is a supported token-cost estimate computed from recorded provider usage an
 
 #### Auxiliary generation
 
-Besides the main response, two components make paid provider requests. Both are recorded in the same ledger, with their own `purpose`, and neither changes the main conversation's context size or step counters:
+Besides the main response, three components make paid provider requests. All are recorded in the same ledger, apart from the main response, and neither changes the main conversation's context size or step counters:
 
 | Purpose | Dispatched by | Charged to |
 | --- | --- | --- |
 | `main_response` | the execution loop | the executing cycle |
 | `compaction` | AI context compaction | the cycle that triggered it (a dedicated `maintenance-…` cycle when compaction runs outside a prompt) |
 | `delegation_summary` | the delegation planning summary | the parent cycle that requested the delegation |
+| `compaction` with `service: "session_title"` | the `session_title` service | a `maintenance-…` cycle of the session |
+
+`purpose` keeps the values that existing readers know. `attempt.service` is optional and names the global service that made the request; check it first. A reader that ignores it counts a title as auxiliary spend of the session under `compaction`, with the correct totals. No context was compacted.
 
 Compaction lowers the effective context while increasing spend. A summary refused or rejected by validation (empty, truncated, or with tool calls) still incurs and records its usage, and each retry is a separate attempt.
 
@@ -757,9 +760,25 @@ a public `echo` operation; it is not shipped with `qmtcode`.
 
 A service rejection or execution failure gives an actionable client-facing reason
 in the standard `error.message`, not raw internal diagnostics. A failed call does
-not change activation status. A future QueryMT Desktop (`querymt-gpui`) change
-can use capability discovery to offer service operations; no client change is
-required for this foundation.
+not change activation status.
+
+#### Regenerate a session title
+
+The [`session_title`](configuration.md#session-titles) service has one public
+operation, `regenerate`. Offer it when `querymt/services/list` shows the service
+as `ready` with that operation.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"_querymt/services/call","params":{"service":"session_title","operation":"regenerate","input":{"sessionId":"session-id"}}}
+{"jsonrpc":"2.0","id":3,"result":{"output":{"title":"Build investigation","updatedAt":"2026-12-31T10:00:00Z","generatedTitle":"Build investigation","manualTitleKept":false}}}
+```
+
+`title` is the title that the session shows now. If it has a manual title,
+`manualTitleKept` is `true` and `generatedTitle` shows after a reset. Attached
+clients get `session_info_update` when the shown title changes. A session of
+another node, an unknown one or one without text is rejected (`-32602`). A failed
+request, or a title that was changed meanwhile, gives `-32603` with
+`data.reason` `failed`.
 
 ### Turn usage on `session/prompt`
 
@@ -905,7 +924,7 @@ Call `_querymt/capabilities` and check `methods` for `querymt/session/setTitle` 
 {"jsonrpc":"2.0","id":1,"result":{"title":"Build investigation","updatedAt":"2026-01-02T03:04:05Z"}}
 ```
 
-Both parameters are required. `sessionId` must be a non-blank string. A title is plain text: it must contain 1–80 Unicode scalar values after trimming, and any control character or line separator (including U+2028/U+2029) is rejected even at the edges. Send `"title": null` to reset. The result always includes the committed effective title (the saved name, the original initial-intent display fallback, or `null`) and its persisted RFC 3339 `updatedAt`.
+Both parameters are required. `sessionId` must be a non-blank string. A title is plain text: it must contain 1–80 Unicode scalar values after trimming, and any control character or line separator (including U+2028/U+2029) is rejected even at the edges. Send `"title": null` to reset. The result always includes the committed effective title (the saved name, else a [generated title](#regenerate-a-session-title), else the original initial-intent display fallback, or `null`) and its persisted RFC 3339 `updatedAt`.
 
 The local owner performs the write, using any existing profile binding, without opening the transcript or calling a model. Invalid params return `-32602`; an unknown session returns `-32002`; an unsupported store returns `-32601`. Remote bookmarks and conflicting local/remote IDs are rejected with `error.data.code` of `title_remote_session` or `title_location_conflict` respectively. Connect directly to the owner to rename a remote session. A storage failure returns `title_storage_error` and emits no title update.
 

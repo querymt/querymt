@@ -5257,10 +5257,35 @@ async fn the_renamed_title_persists_and_is_searchable() {
         written.updated_at
     );
 
+    // A generated title stays below the name and only a current one is stored.
+    let named = storage.get_session_title(id).await.unwrap().unwrap();
+    assert!(named.named);
+    let generated = "Generated mango";
+    let generate = |revision| storage.set_generated_title(id, revision, generated.into());
+    let below = generate(named.revision).await.unwrap().unwrap();
+    assert_eq!(below.title, written.title);
+    assert_eq!(below.updated_at, written.updated_at);
+    assert!(generate(named.revision).await.unwrap().is_none());
+    assert_eq!(search(&storage, "mango").await, None);
+
     let reset = storage.set_session_name_with_title(id, None).await.unwrap();
-    assert_eq!(reset.title.as_deref(), Some("Investigate the scheduler"));
+    assert_eq!(reset.title.as_deref(), Some(generated));
+    assert_eq!(search(&storage, "mango").await, reset.title);
+    let (rows, _, _) = storage
+        .list_session_items(None, None, 10, SessionScope::Root)
+        .await
+        .unwrap();
+    assert_eq!(rows[0].name, reset.title);
+    storage
+        .conn_for_test()
+        .lock()
+        .execute("UPDATE sessions SET generated_title = NULL", [])
+        .unwrap();
+    let title = storage.get_session_title(id).await.unwrap().unwrap().title;
+    assert_eq!(title.as_deref(), Some("Investigate the scheduler"));
+    assert_eq!(search(&storage, "mango").await, None);
     assert_eq!(search(&storage, "blueberry").await, None);
-    assert_eq!(search(&storage, "scheduler").await, reset.title);
+    assert_eq!(search(&storage, "scheduler").await, title);
     let row = storage.get_session(id).await.unwrap().unwrap();
     assert!(row.name.is_none());
     assert_eq!(
@@ -6297,6 +6322,13 @@ fn legacy_baseline_upgrade_matches_fresh_install() {
     legacy.execute_batch(LEGACY_BASELINE_SCHEMA).unwrap();
     legacy
         .execute_batch(
+            "INSERT INTO sessions(id, public_id, name, created_at, updated_at) VALUES
+             (1, 'named', 'Legacy marigold', '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z'),
+             (2, 'unnamed', NULL, '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z');",
+        )
+        .unwrap();
+    legacy
+        .execute_batch(
             "CREATE TABLE schema_migrations (
                  version TEXT PRIMARY KEY,
                  applied_at INTEGER NOT NULL
@@ -6305,6 +6337,29 @@ fn legacy_baseline_upgrade_matches_fresh_install() {
         )
         .unwrap();
     apply_migrations(&mut legacy).expect("upgrade legacy baseline");
+    // Titles and activity survive, and stored sessions get no automatic title.
+    let titles: Vec<(Option<String>, Option<String>, String, bool)> = legacy
+        .prepare(
+            "SELECT name, generated_title, updated_at, title_attempted FROM sessions ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let updated_at = "2025-01-02T00:00:00Z".to_owned();
+    assert_eq!(
+        titles,
+        [
+            (
+                Some("Legacy marigold".into()),
+                None,
+                updated_at.clone(),
+                true
+            ),
+            (None, None, updated_at, true)
+        ]
+    );
 
     let mut fresh = Connection::open_in_memory().unwrap();
     fresh.execute("PRAGMA foreign_keys = ON;", []).unwrap();

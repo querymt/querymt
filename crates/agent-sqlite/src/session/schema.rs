@@ -44,6 +44,9 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             fork_instructions TEXT,
             provider_node_id TEXT,
             peer_origin_json TEXT,
+            generated_title TEXT,
+            title_revision INTEGER NOT NULL DEFAULT 0,
+            title_attempted INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(parent_session_id) REFERENCES sessions(id) ON DELETE SET NULL,
             FOREIGN KEY(llm_config_id) REFERENCES llm_configs(id) ON DELETE SET NULL,
             FOREIGN KEY(current_intent_snapshot_id) REFERENCES intent_snapshots(id) ON DELETE SET NULL,
@@ -624,6 +627,21 @@ pub(crate) const SESSIONS_FTS_DDL: &str = r#"
 
     CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
         DELETE FROM sessions_fts WHERE rowid = old.id;
+    END;
+"#;
+
+/// Index a generated title in the `name` column while the session has no
+/// manual name. Migration `0049_generated_session_titles` replaces `sessions_au`
+/// with this one, on fresh installs too; [`SESSIONS_FTS_DDL`] stays as migration
+/// `0046_sessions_fts_rebuild` needs it.
+pub(crate) const GENERATED_TITLE_FTS_DDL: &str = r#"
+    DROP TRIGGER IF EXISTS sessions_au;
+    CREATE TRIGGER sessions_au AFTER UPDATE OF public_id, name, generated_title, cwd ON sessions BEGIN
+        INSERT OR REPLACE INTO sessions_fts(rowid, public_id, name, cwd, title)
+        VALUES (
+            new.id, new.public_id, COALESCE(new.name, new.generated_title, ''), COALESCE(new.cwd, ''),
+            COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
+        );
     END;
 "#;
 

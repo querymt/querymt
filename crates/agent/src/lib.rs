@@ -45,6 +45,7 @@ pub mod profiles;
 pub mod runner;
 #[cfg(feature = "api")]
 pub mod server;
+pub mod session_title;
 mod tool_images;
 
 // Runtime layer.

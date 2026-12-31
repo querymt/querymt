@@ -99,7 +99,7 @@ impl IntentRepository for SqliteIntentRepository {
             // but checking is more expensive than just always refreshing.
             conn.execute(
                 r#"INSERT OR REPLACE INTO sessions_fts(rowid, public_id, name, cwd, title)
-                   SELECT s.id, s.public_id, COALESCE(s.name, ''), COALESCE(s.cwd, ''),
+                   SELECT s.id, s.public_id, COALESCE(s.name, s.generated_title, ''), COALESCE(s.cwd, ''),
                           COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id ASC LIMIT 1), '')
                    FROM sessions s WHERE s.id = ?1"#,
                 params![session_id],

@@ -197,6 +197,12 @@ pub struct Session {
 pub struct SessionTitle {
     pub title: Option<String>,
     pub updated_at: String,
+    /// Whether `title` is the manual name.
+    pub named: bool,
+    /// Whether the session can still get its one automatic title attempt.
+    pub automatic: bool,
+    /// Advances with every change of the manual name or the generated title.
+    pub revision: i64,
 }
 
 /// Stored LLM configuration (internal only, no public_id needed)

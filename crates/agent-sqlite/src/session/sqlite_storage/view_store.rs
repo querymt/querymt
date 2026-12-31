@@ -613,7 +613,7 @@ impl ViewStore for SqliteStorage {
                 SELECT
                     s.id,
                     s.public_id,
-                    s.name,
+                    COALESCE(s.name, s.generated_title),
                     s.cwd,
                     s.created_at,
                     s.updated_at,
@@ -978,7 +978,7 @@ impl ViewStore for SqliteStorage {
                         r#"
                         SELECT
                             s.public_id,
-                            s.name,
+                            COALESCE(s.name, s.generated_title),
                             s.cwd,
                             s.created_at,
                             s.updated_at,
@@ -1002,7 +1002,7 @@ impl ViewStore for SqliteStorage {
                         r#"
                         SELECT
                             s.public_id,
-                            s.name,
+                            COALESCE(s.name, s.generated_title),
                             s.cwd,
                             s.created_at,
                             s.updated_at,
@@ -1145,7 +1145,7 @@ impl ViewStore for SqliteStorage {
                     r#"
                     SELECT
                         s.public_id,
-                        s.name,
+                        COALESCE(s.name, s.generated_title),
                         s.cwd,
                         s.created_at,
                         s.updated_at,
@@ -1169,7 +1169,7 @@ impl ViewStore for SqliteStorage {
                     r#"
                     SELECT
                         s.public_id,
-                        s.name,
+                        COALESCE(s.name, s.generated_title),
                         s.cwd,
                         s.created_at,
                         s.updated_at,
@@ -1289,7 +1289,7 @@ impl ViewStore for SqliteStorage {
                 r#"
                 SELECT
                     s.public_id,
-                    s.name,
+                    COALESCE(s.name, s.generated_title),
                     s.cwd,
                     s.created_at,
                     s.updated_at,
@@ -1413,7 +1413,7 @@ impl ViewStore for SqliteStorage {
                     r#"
                     SELECT
                         s.public_id,
-                        s.name,
+                        COALESCE(s.name, s.generated_title),
                         s.cwd,
                         s.created_at,
                         s.updated_at,
@@ -1442,7 +1442,7 @@ impl ViewStore for SqliteStorage {
                     r#"
                     SELECT
                         s.public_id,
-                        s.name,
+                        COALESCE(s.name, s.generated_title),
                         s.cwd,
                         s.created_at,
                         s.updated_at,
@@ -1634,7 +1634,7 @@ impl ViewStore for SqliteStorage {
                 r#"
                 SELECT
                     s.public_id,
-                    s.name,
+                    COALESCE(s.name, s.generated_title),
                     s.cwd,
                     s.created_at,
                     s.updated_at,

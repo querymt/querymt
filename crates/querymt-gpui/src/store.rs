@@ -33,7 +33,7 @@ pub(crate) mod remote_usage;
 pub(crate) mod request_help;
 pub(crate) mod setup;
 pub(crate) mod sidebar;
-mod titles;
+pub(crate) mod titles;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod updates;
 pub(crate) mod usage_data;

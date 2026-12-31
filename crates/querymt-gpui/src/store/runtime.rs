@@ -25,6 +25,8 @@ pub struct Connection {
     pub agent_title: Option<String>,
     pub agent_version: Option<String>,
     pub capabilities: Option<Value>,
+    /// Whether the agent's `session_title` service can regenerate titles.
+    pub regenerates_titles: bool,
     pub log: agent_log::AgentLog,
     /// JSON-RPC traffic across reconnects (debug events, Developer mode).
     pub wire: Rc<crate::rpc_log::WireLog>,

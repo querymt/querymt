@@ -690,6 +690,13 @@ impl SessionPane {
                     .truncate()
                     .child(title),
             )
+            .children(session_titles::pending_mark(
+                self.store.read(cx),
+                &view.agent_id,
+                &view.session_id,
+                "header-title-pending",
+                p.dim,
+            ))
             .child(id_button)
             .into_any_element()
     }

@@ -12,6 +12,7 @@ pub use service::{GlobalService, OperationError};
 use crate::api::AgentInfra;
 use futures_util::future::BoxFuture;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use querymt_agent_kernel::extension::WeakAgentRuntime;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -91,7 +92,7 @@ impl ServiceCatalog {
             .await
     }
 
-    async fn run_configured<S, R>(
+    pub(crate) async fn run_configured<S, R>(
         self,
         infra: &AgentInfra,
         config: toml::Table,
@@ -288,6 +289,25 @@ impl ServiceRegistry {
             return Err(OperationError::UnknownOperation.into());
         }
         Ok(service.clone())
+    }
+
+    fn runtime_started(&self, runtime: &WeakAgentRuntime) {
+        let Some(registry) = self.0.upgrade() else {
+            return;
+        };
+        let ready: Vec<_> = {
+            let registry = registry.lock().unwrap();
+            let states = registry.entries.values().map(|entry| &entry.state);
+            states
+                .filter_map(|state| match state {
+                    State::Ready(service) => Some(service.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        for service in ready {
+            service.runtime_started(runtime);
+        }
     }
 
     fn list(&self) -> Vec<ServiceInfo> {
