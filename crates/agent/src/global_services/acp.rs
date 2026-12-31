@@ -1,7 +1,9 @@
 use super::{CallError, OperationError, ServiceRegistry};
 use crate::acp::protocol::Error;
+use async_trait::async_trait;
 use querymt_agent_kernel::extension::{
-    AgentRuntimeBuilder, CallCx, Extension, ExtensionFactory, ExtensionId, InstallError, Method,
+    AgentRuntimeBuilder, CallCx, Extension, ExtensionError, ExtensionFactory, ExtensionId,
+    InstallError, Method, WeakAgentRuntime,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,6 +38,7 @@ impl ServicesExtension {
     }
 }
 
+#[async_trait]
 impl Extension for ServicesExtension {
     fn id(&self) -> ExtensionId {
         ExtensionId::new("global-services")
@@ -44,6 +47,11 @@ impl Extension for ServicesExtension {
     fn install(self: Arc<Self>, builder: &mut AgentRuntimeBuilder) -> Result<(), InstallError> {
         builder.method::<List, _, _>(&self, Self::list);
         builder.method::<Call, _, _>(&self, Self::call);
+        Ok(())
+    }
+
+    async fn start(&self, runtime: &WeakAgentRuntime) -> Result<(), ExtensionError> {
+        self.0.runtime_started(runtime);
         Ok(())
     }
 }

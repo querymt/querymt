@@ -35,6 +35,8 @@ pub enum AttemptPurpose {
     Compaction,
     /// A delegation summary generated for a parent.
     DelegationSummary,
+    /// A session title requested by the `session_title` service.
+    SessionTitle,
 }
 
 /// How the attempt was dispatched.

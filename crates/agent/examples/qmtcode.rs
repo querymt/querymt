@@ -677,7 +677,7 @@ async fn run(
     }
 
     let shared_infra = AgentInfra::shared_with_db_path(cli.db.clone()).await?;
-    let result = ServiceCatalog::default()
+    let result = ServiceCatalog::new(vec![querymt_agent::session_title::registration()])?
         .run(
             &shared_infra,
             SHUTDOWN_TIMEOUT,
