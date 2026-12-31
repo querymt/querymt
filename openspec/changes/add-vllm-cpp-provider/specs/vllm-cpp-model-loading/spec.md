@@ -68,7 +68,11 @@ The provider SHALL accept `offline` (boolean, default `false`). With `offline = 
 #### Scenario: Unreachable Hub uses only a complete requested revision
 - **WHEN** online resolution fails with a connection, DNS, or timeout error
 - **THEN** a complete cached snapshot or GGUF for the requested revision is used with one warning; an incomplete cache preserves the network error
-- **AND** the revision lookup has a two-second deadline and Hub HTTP errors do not fall back
+- **AND** Hub HTTP errors do not fall back
+
+#### Scenario: Revision lookup allows a slow first download
+- **WHEN** online resolution checks the requested revision
+- **THEN** the lookup has a two-second deadline only if that revision is fully cached, and a 60-second deadline otherwise
 
 #### Scenario: Offline cache miss names the offline key
 - **WHEN** `model = "owner/not-cached"`, `offline = true` and `hf_cache_dir` is an empty directory

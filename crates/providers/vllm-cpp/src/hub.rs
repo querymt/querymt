@@ -12,7 +12,8 @@ use vllm_cpp::{HuggingFaceError, HuggingFaceModel};
 
 use crate::{context, error::load_error};
 
-const REVISION_TIMEOUT: Duration = Duration::from_secs(2);
+const CACHED_REVISION_TIMEOUT: Duration = Duration::from_secs(2);
+const UNCACHED_REVISION_TIMEOUT: Duration = Duration::from_secs(60);
 const WEIGHTS: &str = "model.safetensors";
 const INDEX: &str = "model.safetensors.index.json";
 const CONFIG: &str = "config.json";
@@ -85,11 +86,16 @@ fn resolve_at(
     let api = builder
         .build()
         .map_err(|error| hub_error("build client", &error))?;
+    let timeout = if complete_cache(cache.path(), repo, revision, file).is_some() {
+        CACHED_REVISION_TIMEOUT
+    } else {
+        UNCACHED_REVISION_TIMEOUT
+    };
     let result = api
         .repo(target.clone())
         .info_request()
         .config()
-        .timeout_global(Some(REVISION_TIMEOUT))
+        .timeout_global(Some(timeout))
         .build()
         .call()
         .and_then(|mut response| response.body_mut().read_json::<hf_hub::api::RepoInfo>());
@@ -327,6 +333,72 @@ mod tests {
     }
 
     #[test]
+    fn slow_revision_check_can_download_into_an_empty_cache() {
+        let cache = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = endpoint(&listener);
+        let server = thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let stop = Instant::now() + Duration::from_secs(8);
+            for i in 0..3 {
+                let mut client = loop {
+                    match listener.accept() {
+                        Ok((client, _)) => break client,
+                        Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                            if Instant::now() >= stop {
+                                return;
+                            }
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("fake Hub accept: {error}"),
+                    }
+                };
+                client.set_nonblocking(false).unwrap();
+                client
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut reader = BufReader::new(&client);
+                let mut request = String::new();
+                while reader.read_line(&mut request).unwrap() > 0 && !request.ends_with("\r\n\r\n")
+                {
+                }
+                if i == 0 {
+                    assert!(request.starts_with("GET /api/models/owner/model"));
+                    thread::sleep(Duration::from_secs(3));
+                    let body =
+                        format!(r#"{{"sha":"{COMMIT}","siblings":[{{"rfilename":"test.gguf"}}]}}"#);
+                    let _ = write!(
+                        client,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                } else {
+                    assert!(
+                        request
+                            .starts_with(&format!("GET /owner/model/resolve/{COMMIT}/test.gguf "))
+                    );
+                    let (end, body) = if i == 1 { (0, "g") } else { (3, "gguf") };
+                    write!(client, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{end}/4\r\nETag: test-blob\r\nX-Repo-Commit: {COMMIT}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                }
+            }
+        });
+        let started = Instant::now();
+        let result = resolve_at(
+            "owner/model",
+            "main",
+            Some("test.gguf"),
+            Some(cache.path()),
+            false,
+            Some(&endpoint),
+        );
+        let elapsed = started.elapsed();
+        println!("empty cache: {elapsed:.3?}");
+        server.join().unwrap();
+        assert_eq!(std::fs::read(result.unwrap()).unwrap(), b"gguf");
+        assert!(elapsed >= Duration::from_secs(3), "{elapsed:?}");
+    }
+
+    #[test]
     fn stalled_revision_check_uses_cache_within_the_timeout() {
         let cache = tempfile::tempdir().unwrap();
         let snapshot = fixture(cache.path());
@@ -335,7 +407,7 @@ mod tests {
         let (done, stop) = std::sync::mpsc::channel();
         let server = thread::spawn(move || {
             let (_client, _) = listener.accept().unwrap();
-            let _ = stop.recv_timeout(Duration::from_secs(8));
+            let _ = stop.recv_timeout(Duration::from_secs(3));
         });
         let started = Instant::now();
         let result = resolve_at(
@@ -349,9 +421,10 @@ mod tests {
         let elapsed = started.elapsed();
         let _ = done.send(());
         server.join().unwrap();
+        println!("complete cache: {elapsed:.3?}");
         assert_eq!(result.unwrap(), snapshot);
         assert!(
-            elapsed < REVISION_TIMEOUT + Duration::from_secs(2),
+            (CACHED_REVISION_TIMEOUT..Duration::from_secs(3)).contains(&elapsed),
             "{elapsed:?}"
         );
     }

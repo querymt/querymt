@@ -1065,7 +1065,7 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `enable_thinking` | bool | unset | true or false | Shorthand for `chat_template_kwargs.enable_thinking`; conflicting values are an error |
 | `chat_template_kwargs` | table | unset | not `messages`, `tools`, `chat_template`, `tokenize` | Extra chat-template variables sent with every request, for example `{ enable_thinking = false }` |
 
-The online revision check has a two-second deadline. If the Hub is unreachable, the provider warns and uses the complete cached snapshot or GGUF file for the requested revision. A Hub HTTP error or an incomplete cache does not fall back.
+The online revision check allows two seconds if the requested snapshot or GGUF is fully cached, or 60 seconds otherwise. If the Hub is unreachable, the provider warns and uses the complete cached revision. Hub HTTP errors do not fall back.
 
 **Coming from llama.cpp:**
 
