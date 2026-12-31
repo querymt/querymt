@@ -3,12 +3,13 @@
 //! notifications, and a model list refresh when it ends.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use querymt_provider_common::{DownloadProgress, HfFileRef, ProgressCallback};
-use querymt_recipes::document::Recipe;
+use querymt_recipes::document::{Recipe, VLLM_PROVIDER};
 use querymt_recipes::files;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -136,7 +137,17 @@ pub(crate) struct RecipeDownloads {
     free_space: Mutex<FreeSpace>,
     interval: Duration,
     /// The task of the running download. Locked before `RecipeService::active`.
-    task: Mutex<Option<JoinHandle<()>>>,
+    task: Mutex<Option<RunningDownload>>,
+}
+
+struct RunningDownload {
+    handle: JoinHandle<()>,
+    cancelled: Arc<AtomicBool>,
+}
+
+enum DownloadFiles {
+    Known(Vec<HfFileRef>, Option<String>),
+    Vllm(Box<Recipe>, FreeSpace),
 }
 
 impl Default for RecipeDownloads {
@@ -204,7 +215,9 @@ impl RecipeDownloads {
                 ));
             }
         }
-        if recipe.model.size_bytes.is_some()
+        let vllm = recipe.provider.base() == VLLM_PROVIDER;
+        if !vllm
+            && recipe.model.size_bytes.is_some()
             && let Some(needed) = service.missing_bytes(recipe)
             && needed > 0
         {
@@ -223,7 +236,17 @@ impl RecipeDownloads {
                 ));
             }
         }
-        let refs = files::download_refs(recipe, service.cache_root());
+        let files = if vllm {
+            DownloadFiles::Vllm(
+                Box::new(recipe.clone()),
+                Arc::clone(&lock(&self.free_space)),
+            )
+        } else {
+            DownloadFiles::Known(
+                files::download_refs(recipe, service.cache_root()),
+                recipe.model.revision.clone(),
+            )
+        };
         let id = recipe.id.clone();
         let total_hint = recipe.model.size_bytes;
         *lock(&service.active) = Some(ActiveDownload {
@@ -232,12 +255,20 @@ impl RecipeDownloads {
             bytes_total: total_hint,
         });
         let downloader = Arc::clone(&lock(&self.downloader));
-        let revision = recipe.model.revision.clone();
         let ctx = ctx.clone();
         let interval = self.interval;
-        *task = Some(tokio::spawn(run_download(
-            ctx, downloader, id, pin, refs, revision, total_hint, interval,
-        )));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let handle = tokio::spawn(run_download(
+            ctx,
+            downloader,
+            id,
+            pin,
+            files,
+            total_hint,
+            interval,
+            cancelled.clone(),
+        ));
+        *task = Some(RunningDownload { handle, cancelled });
         Ok(StartState::Downloading)
     }
 
@@ -250,8 +281,9 @@ impl RecipeDownloads {
                 return false;
             }
             let last = active.take();
-            if let Some(handle) = task.take() {
-                handle.abort();
+            if let Some(task) = task.take() {
+                task.cancelled.store(true, Ordering::Relaxed);
+                task.handle.abort();
             }
             last
         };
@@ -294,19 +326,23 @@ async fn run_download(
     downloader: Arc<dyn Downloader>,
     id: String,
     pin: Option<querymt_recipes::provider::TrustedPin>,
-    refs: Vec<HfFileRef>,
-    revision: Option<String>,
+    files: DownloadFiles,
     total_hint: Option<u64>,
     interval: Duration,
+    cancelled: Arc<AtomicBool>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RecipeDownloadProgress>();
-    let callback: ProgressCallback = {
+    let callback: Arc<dyn Fn(DownloadProgress) + Send + Sync> = {
         let service = Arc::clone(&ctx.service);
         let id = id.clone();
         let last_sent: Mutex<Option<Instant>> = Mutex::new(None);
-        Box::new(move |progress: DownloadProgress| {
+        let cancelled = cancelled.clone();
+        Arc::new(move |progress: DownloadProgress| {
             {
                 let mut active = lock(&service.active);
+                if cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
                 if let Some(active) = active.as_mut().filter(|a| a.id == id) {
                     active.bytes_done = progress.bytes_downloaded;
                     active.bytes_total = progress.bytes_total.or(active.bytes_total);
@@ -327,6 +363,8 @@ async fn run_download(
             }
         })
     };
+    let discovery_ctx = &ctx;
+    let discovery_id = &id;
     let forward = async {
         while let Some(message) = rx.recv().await {
             ctx.notifier.send(&message).await;
@@ -337,34 +375,69 @@ async fn run_download(
         None => Ok(()),
     };
     let (result, ()) = tokio::join!(
-        async {
-            match provider_phase {
-                // The files are fetched only once the provider is fetched and reports the
-                // recipe's type.
-                Ok(()) if refs.is_empty() => Ok(()),
-                Ok(()) => {
-                    downloader
-                        .download(refs, revision, total_hint, callback)
-                        .await
+        async move {
+            // Resolve and fetch model data only after the pinned provider is ready.
+            provider_phase?;
+            match files {
+                DownloadFiles::Known(refs, revision) => {
+                    if !refs.is_empty() {
+                        downloader
+                            .download(refs, revision, total_hint, Box::new(move |p| callback(p)))
+                            .await?;
+                    }
+                    Ok(None)
                 }
-                Err(error) => {
-                    drop(callback);
-                    Err(error)
+                DownloadFiles::Vllm(recipe, free_space) => {
+                    let mut message =
+                        RecipeDownloadProgress::new(discovery_id, "downloading", 0, total_hint);
+                    message.phase = Some("discovering".to_owned());
+                    discovery_ctx.notifier.send(&message).await;
+                    let root = discovery_ctx.service.cache_root();
+                    let index_progress = callback.clone();
+                    let plan = files::discover_vllm_download(
+                        &recipe,
+                        root,
+                        Box::new(move |p| index_progress(p)),
+                    )
+                    .await?;
+                    if let Some(plan) = &plan {
+                        if let Some(free) = free_space(root)
+                            && free < plan.bytes
+                        {
+                            return Err(format!(
+                                "not enough disk space: {} bytes needed, {free} free",
+                                plan.bytes
+                            ));
+                        }
+                        if !plan.missing.is_empty() {
+                            downloader
+                                .download(
+                                    plan.missing.clone(),
+                                    None,
+                                    Some(plan.bytes),
+                                    plan.transfer_progress(Box::new(move |p| callback(p))),
+                                )
+                                .await?;
+                        }
+                    }
+                    Ok(plan)
                 }
             }
         },
         forward
     );
     // A cancel has already taken the entry (and is aborting this task).
-    let Some(last) = ({
+    let (last, result) = {
         let mut active = lock(&ctx.service.active);
-        if active.as_ref().is_some_and(|a| a.id == id) {
-            active.take()
-        } else {
-            None
+        if cancelled.load(Ordering::Relaxed) || !active.as_ref().is_some_and(|a| a.id == id) {
+            return;
         }
-    }) else {
-        return;
+        let Some(last) = active.take() else { return };
+        // Finalization and cancellation both hold the active lock: an accepted cancellation
+        // cannot advance the ref, even if a new download for the same id has already started.
+        let result =
+            result.and_then(|plan| plan.map_or(Ok(()), |p| p.finish(ctx.service.cache_root())));
+        (last, result)
     };
     let message = match result {
         Ok(()) => {

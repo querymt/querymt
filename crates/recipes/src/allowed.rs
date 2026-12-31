@@ -196,6 +196,64 @@ pub fn check_options(
     Ok(())
 }
 
+pub(crate) fn check_vllm_options(
+    path: &str,
+    options: &Map<String, Value>,
+) -> Result<(), RecipeError> {
+    for (key, value) in options {
+        let full = format!("{path}.{key}");
+        let within = |low, high| value.as_f64().is_some_and(|n| (low..=high).contains(&n));
+        let integer = |low, high| value.as_u64().is_some_and(|n| (low..=high).contains(&n));
+        let (valid, expected) = match key.as_str() {
+            "temperature" => (within(0., 2.), "a number from 0 to 2"),
+            "top_p" => (
+                value.as_f64().is_some_and(|n| n > 0. && n <= 1.),
+                "a number above 0 and at most 1",
+            ),
+            "min_p" => (within(0., 1.), "a number from 0 to 1"),
+            "repeat_penalty" => (
+                value
+                    .as_f64()
+                    .is_some_and(|n| (n as f32).is_finite() && (n as f32) > 0.),
+                "a finite positive number",
+            ),
+            "presence_penalty" | "frequency_penalty" => (within(-2., 2.), "a number from -2 to 2"),
+            "top_k" => (
+                integer(0, i32::MAX as u64),
+                "an integer from 0 to 2147483647",
+            ),
+            "max_model_len" => (
+                integer(1, i32::MAX as u64),
+                "an integer from 1 to 2147483647",
+            ),
+            "num_blocks" => (
+                integer(2, i32::MAX as u64),
+                "an integer from 2 to 2147483647",
+            ),
+            "max_tokens" => (
+                integer(1, u32::MAX as u64),
+                "a positive 32-bit unsigned integer",
+            ),
+            "prefix_caching" | "enable_thinking" => (value.is_boolean(), "true or false"),
+            "tool_parser" | "reasoning_parser" => (
+                value.as_str().is_some_and(|s| !s.is_empty()),
+                "a non-empty string",
+            ),
+            "n_ctx" => return Err(RecipeError::new(full, "use `max_model_len` for vllm_cpp")),
+            _ => {
+                return Err(RecipeError::new(
+                    full,
+                    "vllm_cpp recipes cannot set this option",
+                ));
+            }
+        };
+        if !valid {
+            return Err(RecipeError::new(full, format!("must be {expected}")));
+        }
+    }
+    Ok(())
+}
+
 fn check_speculative(path: &str, value: &Value, build: bool) -> Result<(), RecipeError> {
     let Some(table) = value.as_object() else {
         return Ok(());

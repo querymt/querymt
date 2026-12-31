@@ -1,12 +1,26 @@
 //! The files of a recipe and whether they are in the Hugging Face cache.
 
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::path::{Path, PathBuf};
 
 use querymt_provider_common::{
-    HfFileRef, cached_hf_file_at, cached_hf_files_together, split_parts,
+    DownloadProgress, DownloadStatus, HfFileRef, ProgressCallback, cached_hf_file_at,
+    cached_hf_files_together, cached_hf_snapshot_dir, download_hf_files, hf_file_sizes,
+    hf_revision_files, publish_hf_ref, split_parts,
 };
+use serde_json::{Map, Value};
 
-use crate::document::{HfFile, Recipe};
+use crate::document::{HfFile, ModelArtifact, Recipe, VLLM_PROVIDER};
+
+const REQUIRED: &[&str] = &["config.json", "tokenizer.json"];
+const OPTIONAL: &[&str] = &[
+    "tokenizer_config.json",
+    "generation_config.json",
+    "chat_template.jinja",
+];
+const WEIGHTS: &str = "model.safetensors";
+const INDEX_FILE: &str = "model.safetensors.index.json";
 
 /// Whether a recipe can be run without downloading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,10 +42,13 @@ impl State {
 /// shards.
 pub fn model_parts(recipe: &Recipe) -> Vec<String> {
     let model = &recipe.model;
+    let Some(file) = model.model.file() else {
+        return Vec::new();
+    };
     if model.shards.is_empty() {
-        split_parts(&model.model.path)
+        split_parts(&file.path)
     } else {
-        vec![model.model.path.clone()]
+        vec![file.path.clone()]
     }
 }
 
@@ -42,7 +59,7 @@ pub fn needed_files(recipe: &Recipe) -> Vec<HfFile> {
     let mut files: Vec<HfFile> = model_parts(recipe)
         .into_iter()
         .map(|path| HfFile {
-            repo: model.model.repo.clone(),
+            repo: model.model.repo().to_owned(),
             path,
         })
         .collect();
@@ -67,7 +84,7 @@ pub fn missing_files_at(recipe: &Recipe, cache_root: &Path, revision: Option<&st
     let parts = model_parts(recipe);
     let scattered = revision.is_none()
         && parts.len() > 1
-        && cached_hf_files_together(cache_root, &recipe.model.model.repo, &parts, None).is_none();
+        && cached_hf_files_together(cache_root, recipe.model.model.repo(), &parts, None).is_none();
     needed_files(recipe)
         .into_iter()
         .enumerate()
@@ -83,6 +100,23 @@ pub fn missing_files_at(recipe: &Recipe, cache_root: &Path, revision: Option<&st
 /// it fetches at `main`, so of a split model that no snapshot has whole only the parts there
 /// count.
 pub fn cached_bytes_at(recipe: &Recipe, cache_root: &Path, revision: Option<&str>) -> u64 {
+    if recipe.provider.base() == VLLM_PROVIDER {
+        let artifact = &recipe.model.model;
+        let Some(dir) =
+            cached_hf_snapshot_dir(cache_root, artifact.repo(), revision.unwrap_or("main"))
+        else {
+            return 0;
+        };
+        let files = match artifact {
+            ModelArtifact::File(file) => vec![file.path.clone()],
+            ModelArtifact::Snapshot(_) => snapshot_files_in(&dir).unwrap_or_default(),
+        };
+        return files
+            .iter()
+            .filter_map(|file| std::fs::metadata(dir.join(file)).ok())
+            .map(|file| file.len())
+            .sum();
+    }
     let missing = missing_files_at(recipe, cache_root, revision);
     needed_files(recipe)
         .iter()
@@ -106,11 +140,12 @@ pub fn state(recipe: &Recipe, cache_root: &Path) -> State {
 
 /// [`state`] at `revision` (see [`missing_files_at`]).
 pub fn state_at(recipe: &Recipe, cache_root: &Path, revision: Option<&str>) -> State {
-    if missing_files_at(recipe, cache_root, revision).is_empty() {
-        State::Ready
+    let ready = if recipe.provider.base() == VLLM_PROVIDER {
+        cached_vllm_model(recipe, cache_root, revision).is_some()
     } else {
-        State::Missing
-    }
+        missing_files_at(recipe, cache_root, revision).is_empty()
+    };
+    if ready { State::Ready } else { State::Missing }
 }
 
 /// [`state`] on a provider that may need its pinned artifact: `pin_fetched` is `None` on a
@@ -146,6 +181,273 @@ pub fn download_refs_at(
         .collect()
 }
 
+fn indexed_shards(path: &Path) -> Result<Vec<String>, String> {
+    let read = || -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_reader(std::io::BufReader::new(
+            std::fs::File::open(path)?,
+        ))?)
+    };
+    let index = read().map_err(|e| format!("invalid {INDEX_FILE}: {e}"))?;
+    let weights = index["weight_map"]
+        .as_object()
+        .filter(|weights| !weights.is_empty())
+        .ok_or_else(|| format!("missing or empty weight_map in {INDEX_FILE}"))?;
+    let mut shards = BTreeSet::new();
+    for value in weights.values() {
+        let name = value
+            .as_str()
+            .filter(|name| {
+                name.ends_with(".safetensors") && !name.contains(['/', '\\', '\0', ':', '?', '#'])
+            })
+            .ok_or_else(|| {
+                format!(
+                    "invalid shard name {value} in {INDEX_FILE}; expected a root .safetensors file"
+                )
+            })?;
+        shards.insert(name.to_owned());
+    }
+    Ok(shards.into_iter().collect())
+}
+
+fn snapshot_files_in(dir: &Path) -> Result<Vec<String>, String> {
+    let mut names: Vec<_> = REQUIRED.iter().map(|name| (*name).to_owned()).collect();
+    let index = dir.join(INDEX_FILE);
+    if index.is_file() {
+        names.push(INDEX_FILE.to_owned());
+        names.extend(indexed_shards(&index)?);
+    } else {
+        names.push(WEIGHTS.to_owned());
+    }
+    names.extend(
+        OPTIONAL
+            .iter()
+            .filter(|name| dir.join(name).is_file())
+            .map(|name| (*name).to_owned()),
+    );
+    Ok(names)
+}
+
+fn cached_vllm_model(recipe: &Recipe, root: &Path, revision: Option<&str>) -> Option<PathBuf> {
+    let artifact = &recipe.model.model;
+    let dir = cached_hf_snapshot_dir(root, artifact.repo(), revision.unwrap_or("main"))?;
+    match artifact {
+        ModelArtifact::File(file) => {
+            let path = dir.join(&file.path);
+            path.is_file().then_some(path)
+        }
+        ModelArtifact::Snapshot(_) => snapshot_files_in(&dir)
+            .ok()?
+            .iter()
+            .all(|file| dir.join(file).is_file())
+            .then_some(dir),
+    }
+}
+
+/// Bind vLLM recipe options to the cached model without following the path's final symlink
+/// (its .gguf extension matters). Explicit nulls clear inherited Hub settings in the host merge.
+pub fn bind_vllm_cached_model(
+    recipe: &Recipe,
+    root: &Path,
+    options: &mut Map<String, Value>,
+) -> Option<()> {
+    let path = cached_vllm_model(recipe, root, recipe.model.revision.as_deref())?;
+    let path = std::path::absolute(path).ok()?;
+    options.insert("model".into(), Value::String(path.to_str()?.to_owned()));
+    for key in ["revision", "hf_revision", "hf_file", "hf_cache_dir"] {
+        options.insert(key.into(), Value::Null);
+    }
+    Some(())
+}
+
+/// One pinned vLLM download, resolved before any weight transfer. Only `finish` publishes it.
+pub struct VllmDownload {
+    repo: String,
+    revision: String,
+    commit: String,
+    needed: Vec<String>,
+    index_bytes: u64,
+    pub missing: Vec<HfFileRef>,
+    pub bytes: u64,
+}
+
+impl VllmDownload {
+    /// Keep the bytes fetched during index discovery in subsequent progress reports.
+    pub fn transfer_progress(&self, report: ProgressCallback) -> ProgressCallback {
+        let prefix = self.index_bytes;
+        Box::new(move |mut p| {
+            p.bytes_downloaded = p.bytes_downloaded.saturating_add(prefix);
+            p.bytes_total = p.bytes_total.map(|total| total.saturating_add(prefix));
+            if p.percent.is_some() {
+                p.percent = p
+                    .bytes_total
+                    .filter(|&total| total != 0)
+                    .map(|total| 100. * (p.bytes_downloaded.min(total) as f32 / total as f32));
+            }
+            report(p);
+        })
+    }
+
+    /// Publish only once the entire planned set is present in the immutable snapshot.
+    pub fn finish(self, root: &Path) -> Result<(), String> {
+        let dir = cached_hf_snapshot_dir(root, &self.repo, &self.commit);
+        for file in &self.needed {
+            if !dir.as_ref().is_some_and(|dir| dir.join(file).is_file()) {
+                return Err(format!(
+                    "missing {file} in {} at {}",
+                    self.repo, self.commit
+                ));
+            }
+        }
+        publish_hf_ref(root, &self.repo, &self.revision, &self.commit).map_err(|e| e.to_string())
+    }
+}
+
+/// Resolve the exact model revision and discover missing files and their transfer size. Fetch
+/// the index, if needed, by commit first. Dropping this future does not publish a ref.
+pub async fn discover_vllm_download(
+    recipe: &Recipe,
+    root: &Path,
+    progress: ProgressCallback,
+) -> Result<Option<VllmDownload>, String> {
+    if state(recipe, root) == State::Ready {
+        return Ok(None);
+    }
+    let revision = recipe.model.revision.as_deref().unwrap_or("main");
+    let (commit, listing) = hf_revision_files(recipe.model.model.repo(), revision)
+        .await
+        .map_err(|e| e.to_string())?;
+    discover_at(
+        recipe,
+        root,
+        commit,
+        listing,
+        |index| async move {
+            let hint = recipe.model.size_bytes;
+            let progress = Box::new(move |mut p: DownloadProgress| {
+                if matches!(p.status, DownloadStatus::Completed) {
+                    p.status = DownloadStatus::Downloading;
+                }
+                p.bytes_total = hint;
+                p.percent = None;
+                p.eta_seconds = None;
+                progress(p);
+            });
+            download_hf_files(&[index], None, None, progress)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        },
+        |commit, paths| async move {
+            hf_file_sizes(recipe.model.model.repo(), &commit, paths)
+                .await
+                .map_err(|e| e.to_string())
+        },
+    )
+    .await
+    .map(Some)
+}
+
+async fn discover_at<F, Index, G, Size>(
+    recipe: &Recipe,
+    root: &Path,
+    commit: String,
+    listing: BTreeMap<String, Option<u64>>,
+    fetch_index: F,
+    file_size: G,
+) -> Result<VllmDownload, String>
+where
+    F: FnOnce(HfFileRef) -> Index,
+    Index: Future<Output = Result<(), String>>,
+    G: FnOnce(String, Vec<String>) -> Size,
+    Size: Future<Output = Result<BTreeMap<String, u64>, String>>,
+{
+    let artifact = &recipe.model.model;
+    let repo = artifact.repo();
+    let listed = |file: &str| {
+        listing
+            .get(file)
+            .ok_or_else(|| format!("missing {file} in {repo} at {commit}"))
+    };
+    let reference = |file: &str| HfFileRef::new(repo, file).with_revision(&commit);
+    let cached = |file: &str| cached_hf_file_at(root, repo, file, Some(&commit));
+    let mut index_bytes = 0;
+    let needed = match artifact {
+        ModelArtifact::File(file) => vec![file.path.clone()],
+        ModelArtifact::Snapshot(_) => {
+            for name in REQUIRED {
+                listed(name)?;
+            }
+            let mut names: Vec<_> = REQUIRED.iter().map(|name| (*name).to_owned()).collect();
+            if listing.contains_key(INDEX_FILE) {
+                let fetch = cached(INDEX_FILE).is_none();
+                if fetch {
+                    fetch_index(reference(INDEX_FILE)).await?;
+                }
+                let index = cached(INDEX_FILE)
+                    .ok_or_else(|| format!("missing {INDEX_FILE} in {repo} at {commit}"))?;
+                if fetch {
+                    index_bytes = index
+                        .metadata()
+                        .map_err(|e| format!("cannot read {INDEX_FILE}: {e}"))?
+                        .len();
+                }
+                names.push(INDEX_FILE.to_owned());
+                names.extend(indexed_shards(&index)?);
+            } else {
+                names.push(WEIGHTS.to_owned());
+            }
+            names.extend(
+                OPTIONAL
+                    .iter()
+                    .filter(|name| listing.contains_key(**name))
+                    .map(|name| (*name).to_owned()),
+            );
+            names
+        }
+    };
+    // Validate the entire set before doing any weight transfer or probing file sizes.
+    for file in &needed {
+        listed(file)?;
+    }
+    let missing: Vec<_> = needed
+        .iter()
+        .filter(|file| cached(file).is_none())
+        .map(|file| reference(file))
+        .collect();
+    let unsized_files: Vec<_> = missing
+        .iter()
+        .filter(|file| listing[&file.file].is_none())
+        .map(|file| file.file.clone())
+        .collect();
+    let sizes = if unsized_files.is_empty() {
+        BTreeMap::new()
+    } else {
+        file_size(commit.clone(), unsized_files).await?
+    };
+    let mut bytes = 0u64;
+    for file in &missing {
+        let size = listing[&file.file]
+            .or_else(|| sizes.get(&file.file).copied())
+            .ok_or_else(|| format!("missing size for {} in {repo} at {commit}", file.file))?;
+        bytes = bytes
+            .checked_add(size)
+            .ok_or_else(|| format!("download size overflow for {repo}"))?;
+    }
+    Ok(VllmDownload {
+        repo: repo.to_owned(),
+        revision: recipe
+            .model
+            .revision
+            .clone()
+            .unwrap_or_else(|| "main".into()),
+        commit,
+        needed,
+        index_bytes,
+        missing,
+        bytes,
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn cache_file(root: &Path, repo: &str, path: &str) {
     let file = root
@@ -162,6 +464,220 @@ mod tests {
     use crate::document::fixtures::doc;
 
     const REPO: &str = "unsloth/Qwen4-35B-A3B-GGUF";
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const INDEX: &str = r#"{"weight_map":{"a":"part-1.safetensors","b":"part-2.safetensors","c":"part-2.safetensors"}}"#;
+
+    fn vllm_recipe(reference: &str, extra: &str) -> Recipe {
+        Recipe::parse(&format!("format = 1\nid = 'v'\ntitle = 'V'\n[provider]\nfactory = 'vllm_cpp'\n[model]\nref = 'hf:o/r{reference}'\n{extra}")).unwrap()
+    }
+
+    fn snapshot_file(root: &Path, commit: &str, file: &str, text: &str) {
+        let path = root.join("models--o--r/snapshots").join(commit).join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn snapshot_requires_a_single_complete_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let refs = root.join("models--o--r/refs");
+        std::fs::create_dir_all(&refs).unwrap();
+        std::fs::write(refs.join("main"), A).unwrap();
+        let recipe = vllm_recipe("", "");
+        for (file, text) in [
+            ("config.json", "{}"),
+            ("tokenizer.json", "{}"),
+            ("part-1.safetensors", "a"),
+            ("model.safetensors.index.json", INDEX),
+        ] {
+            snapshot_file(root, A, file, text);
+        }
+        snapshot_file(root, B, "part-2.safetensors", "b");
+        assert_eq!(state(&recipe, root), State::Missing);
+        snapshot_file(root, A, "part-2.safetensors", "b");
+        assert_eq!(state(&recipe, root), State::Ready);
+        for bad in [
+            "bad JSON",
+            r#"{"weight_map":{}}"#,
+            r#"{"weight_map":{"a":"../part-2.safetensors"}}"#,
+        ] {
+            snapshot_file(root, A, "model.safetensors.index.json", bad);
+            assert_eq!(state(&recipe, root), State::Missing);
+        }
+        snapshot_file(root, B, "config.json", "{}");
+        snapshot_file(root, B, "tokenizer.json", "{}");
+        snapshot_file(root, B, "model.safetensors", "single");
+        assert_eq!(state(&recipe, root), State::Missing);
+        assert_eq!(state_at(&recipe, root, Some(B)), State::Ready);
+        snapshot_file(root, B, "standalone.gguf", "GGUF");
+        let gguf = vllm_recipe(":standalone.gguf", "");
+        assert_eq!(state(&gguf, root), State::Missing);
+        assert_eq!(state_at(&gguf, root, Some(B)), State::Ready);
+    }
+
+    fn listing(files: &[&str]) -> BTreeMap<String, Option<u64>> {
+        files
+            .iter()
+            .map(|name| (name.to_string(), Some(4)))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn completed_pull_makes_the_requested_revision_ready() {
+        for (requested, extra) in [("main", ""), ("release/test", "revision = 'release/test'")] {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let recipe = vllm_recipe("", extra);
+            let present = [
+                "config.json",
+                "tokenizer.json",
+                INDEX_FILE,
+                "part-1.safetensors",
+                "part-2.safetensors",
+                "tokenizer_config.json",
+                "generation_config.json",
+                "chat_template.jinja",
+                "README.md",
+            ];
+            let make_plan = || {
+                discover_at(
+                    &recipe,
+                    root,
+                    B.to_string(),
+                    listing(&present),
+                    |file| async move {
+                        assert_eq!(file.file, INDEX_FILE);
+                        assert_eq!(file.revision.as_deref(), Some(B));
+                        snapshot_file(root, B, INDEX_FILE, INDEX);
+                        Ok(())
+                    },
+                    |_, _| async { panic!("the listing already included sizes") },
+                )
+            };
+            let plan = make_plan().await.unwrap();
+            assert_eq!(plan.bytes, 28);
+            assert_eq!(
+                plan.missing
+                    .iter()
+                    .map(|f| f.file.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "config.json",
+                    "tokenizer.json",
+                    "part-1.safetensors",
+                    "part-2.safetensors",
+                    "tokenizer_config.json",
+                    "generation_config.json",
+                    "chat_template.jinja"
+                ]
+            );
+            assert!(
+                plan.missing
+                    .iter()
+                    .all(|f| f.revision.as_deref() == Some(B))
+            );
+            let ref_path = root.join("models--o--r/refs").join(requested);
+            assert!(!ref_path.exists());
+            assert_eq!(state(&recipe, root), State::Missing);
+            for name in ["config.json", "tokenizer.json", WEIGHTS] {
+                snapshot_file(root, A, name, "old");
+            }
+            publish_hf_ref(root, "o/r", requested, A).unwrap();
+            assert!(
+                plan.finish(root)
+                    .unwrap_err()
+                    .contains("missing config.json")
+            );
+            assert_eq!(std::fs::read_to_string(&ref_path).unwrap(), A);
+            let plan = make_plan().await.unwrap();
+            for file in &plan.missing {
+                snapshot_file(root, B, &file.file, "data");
+            }
+            drop(plan); // cancelled after transfer, before publication
+            assert_eq!(std::fs::read_to_string(&ref_path).unwrap(), A);
+            let done = make_plan().await.unwrap();
+            assert!(done.missing.is_empty());
+            done.finish(root).unwrap();
+            assert_eq!(std::fs::read_to_string(&ref_path).unwrap(), B);
+            let reopened = vllm_recipe("", extra);
+            assert_eq!(state(&reopened, root), State::Ready);
+            // The production warm path exits before consulting even the listing.
+            assert!(
+                discover_vllm_download(&reopened, root, Box::new(|_| panic!("warm download")))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_discovery_does_not_publish_a_ref_or_fetch_weights() {
+        let recipe = vllm_recipe("", "");
+        for (index, error) in [
+            (None, "missing model.safetensors"),
+            (Some("bad"), "invalid model.safetensors.index.json"),
+            (Some(INDEX), "missing part-2.safetensors"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let mut list = listing(&["config.json", "tokenizer.json", "part-1.safetensors"]);
+            if index.is_some() {
+                list.insert(INDEX_FILE.to_string(), Some(4));
+            }
+            let result = discover_at(
+                &recipe,
+                root,
+                A.to_string(),
+                list,
+                |file| async move {
+                    assert_eq!(file.file, INDEX_FILE);
+                    snapshot_file(root, A, INDEX_FILE, index.unwrap());
+                    Ok(())
+                },
+                |_, _| async { panic!("invalid listing cannot probe sizes") },
+            )
+            .await;
+            assert!(result.err().unwrap().contains(error));
+            assert!(!root.join("models--o--r/refs/main").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn pinned_single_weights_and_gguf_need_only_their_own_files() {
+        for (reference, files) in [
+            ("", vec!["config.json", "tokenizer.json", WEIGHTS]),
+            (":small.gguf", vec!["small.gguf"]),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let recipe = vllm_recipe(reference, &format!("revision = '{A}'"));
+            let list = files.iter().map(|f| (f.to_string(), None)).collect();
+            let plan = discover_at(
+                &recipe,
+                root,
+                A.to_string(),
+                list,
+                |_| async { panic!("no index in either model form") },
+                |commit, paths| async move {
+                    assert_eq!(commit, A);
+                    Ok(paths.into_iter().map(|file| (file, 5)).collect())
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(plan.missing.len(), files.len());
+            assert_eq!(plan.bytes, files.len() as u64 * 5);
+            for name in files {
+                snapshot_file(root, A, name, "bytes");
+            }
+            plan.finish(root).unwrap();
+            assert_eq!(state(&recipe, root), State::Ready);
+            assert!(!root.join("models--o--r/refs").exists());
+        }
+    }
 
     fn recipe(model_extra: &str, model_ref: &str) -> Recipe {
         let text = doc("").replace("Qwen4-35B-A3B-UD-Q4_K_XL.gguf", model_ref);

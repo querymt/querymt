@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use querymt::LLMParams;
 use querymt_recipes::catalog::CatalogManager;
-use querymt_recipes::document::{Recipe, Variant};
+use querymt_recipes::document::{Recipe, VLLM_PROVIDER, Variant};
 use querymt_recipes::files;
 use querymt_recipes::machine::{Fit, MachineFacts, fit};
 use querymt_recipes::provider::{
@@ -488,12 +488,13 @@ impl RecipeService {
             model_file: recipe
                 .model
                 .model
-                .path
-                .rsplit('/')
-                .next()
-                .unwrap_or(&recipe.model.model.path)
-                .to_string(),
-            model_repo: recipe.model.model.repo.clone(),
+                .file()
+                .map_or_else(
+                    || recipe.model.model.repo(),
+                    |file| file.path.rsplit('/').next().unwrap_or(&file.path),
+                )
+                .to_owned(),
+            model_repo: recipe.model.model.repo().to_owned(),
             variant: variant.map(|v| RecipeVariantRef {
                 id: v.id.clone(),
                 name: v.name.clone(),
@@ -508,7 +509,11 @@ impl RecipeService {
         let mut out = Vec::new();
         for found in snapshot.set.entries() {
             let recipe = found.recipe;
-            let metadata = querymt_provider_common::parse_gguf_metadata(&recipe.model.model.path);
+            let metadata = recipe
+                .model
+                .model
+                .file()
+                .map(|file| querymt_provider_common::parse_gguf_metadata(&file.path));
             for target in self.targets_of(recipe, providers) {
                 let provider = target.fact.name.as_str();
                 let entry = |variant: Option<&Variant>| {
@@ -525,8 +530,8 @@ impl RecipeService {
                             &recipe.id,
                             variant.map(|v| v.id.as_str()),
                         ),
-                        family: Some(metadata.family.clone()),
-                        quant: Some(metadata.quant.clone()),
+                        family: metadata.as_ref().map(|m| m.family.clone()),
+                        quant: metadata.as_ref().map(|m| m.quant.clone()),
                         recipe: Some(self.summary(&found, variant, &target)),
                         ..ModelEntry::default()
                     }
@@ -550,7 +555,13 @@ impl RecipeService {
         let mut out = Vec::new();
         for found in snapshot.set.entries() {
             let recipe = found.recipe;
-            let metadata = querymt_provider_common::parse_gguf_metadata(&recipe.model.model.path);
+            if recipe.provider.base() == VLLM_PROVIDER {
+                continue;
+            }
+            let Some(file) = recipe.model.model.file() else {
+                continue;
+            };
+            let metadata = querymt_provider_common::parse_gguf_metadata(&file.path);
             for target in self.targets_of(recipe, providers) {
                 if target.fact.host_added
                     && (!target.fact.loaded || !target.pin.as_ref().is_some_and(|pin| pin.trusted))
@@ -647,12 +658,15 @@ impl RecipeService {
         id: &str,
         variant: Option<&str>,
     ) -> Result<ResolvedRecipe, SelectError> {
-        let mut resolved = self.resolve_in(snapshot, fact, id, variant)?;
         let recipe = snapshot
             .set
             .find(id)
             .map_err(|_| SelectError::Unknown(id.to_string()))?
             .recipe;
+        if recipe.provider.base() == VLLM_PROVIDER {
+            return Err(SelectError::Unknown(id.to_string()));
+        }
+        let mut resolved = self.resolve_in(snapshot, fact, id, variant)?;
         self.name_cached_files(recipe, fact, &mut resolved.options)
             .ok_or_else(|| SelectError::NotDownloaded {
                 id: id.to_string(),
@@ -685,7 +699,7 @@ impl RecipeService {
             path(&cached(&file.repo, std::slice::from_ref(&file.path))?.files[0])
         };
         let model = &recipe.model;
-        let weights = cached(&model.model.repo, &files::model_parts(recipe))?;
+        let weights = cached(model.model.repo(), &files::model_parts(recipe))?;
         options.insert("model".into(), path(weights.files.first()?)?);
         if !model.shards.is_empty() {
             let shards = model.shards.iter().map(file).collect::<Option<_>>()?;
@@ -729,13 +743,11 @@ impl RecipeService {
         let recipe = found.recipe;
         // The options this provider gets: without `revision` on a build that has no such
         // option (see `provider_options`).
-        let options =
-            provider_options(recipe, variant, fact.schema.as_ref(), &fact.name).map_err(|e| {
-                SelectError::UnknownVariant {
-                    id: id.to_string(),
-                    message: e.to_string(),
-                    variants: recipe.variants.iter().map(|v| v.id.clone()).collect(),
-                }
+        let mut options = provider_options(recipe, variant, fact.schema.as_ref(), &fact.name)
+            .map_err(|e| SelectError::UnknownVariant {
+                id: id.to_string(),
+                message: e.to_string(),
+                variants: recipe.variants.iter().map(|v| v.id.clone()).collect(),
             })?;
         let mismatch = || SelectError::ProviderMismatch {
             recipe: id.to_string(),
@@ -771,7 +783,10 @@ impl RecipeService {
                 reason,
             });
         }
-        if self.state_on(recipe, Some(fact)) != "ready" {
+        if self.state_on(recipe, Some(fact)) != "ready"
+            || (recipe.provider.base() == VLLM_PROVIDER
+                && files::bind_vllm_cached_model(recipe, &self.cache_root, &mut options).is_none())
+        {
             return Err(SelectError::NotDownloaded {
                 id: id.to_string(),
                 missing_bytes: self.missing_bytes_on(recipe, Some(fact)),
@@ -840,6 +855,22 @@ pub(crate) mod test_support {
     }
 
     pub(crate) const REPO: &str = "unsloth/Qwen4-35B-A3B-GGUF";
+    pub(crate) const VLLM_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    pub(crate) fn save_vllm(f: &Fixture, id: &str, file: Option<&str>) -> PathBuf {
+        let selector = file.map_or(String::new(), |file| format!(":{file}"));
+        let text = format!(
+            "format = 1\nid = '{id}'\ntitle = 'V'\n[provider]\nfactory = 'vllm_cpp'\n[model]\nref = 'hf:o/r{selector}'\nrevision = '{VLLM_SHA}'\n[config]\nmax_model_len = 4096\ntemperature = 0.6\n[[variant]]\nid = 'fast'\nname = 'Fast'\n[variant.config]\ntemperature = 0.2"
+        );
+        f.service
+            .store()
+            .save(&Recipe::parse(&text).unwrap(), false)
+            .unwrap();
+        f.service.reload();
+        let path = f.cache.path().join("models--o--r/snapshots").join(VLLM_SHA);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
 
     /// A recipe document for `id` on `file` of [`REPO`], with `extra` after `[model]`.
     pub(crate) fn document(id: &str, file: &str, extra: &str) -> String {
@@ -1454,15 +1485,17 @@ pub(crate) mod select_tests {
         }
 
         pub(crate) async fn with_profile(profile: LLMParams) -> Self {
+            Self::with_storage(profile, ":memory:".into()).await
+        }
+
+        async fn with_storage(profile: LLMParams, path: PathBuf) -> Self {
             let captured = Arc::new(Mutex::new(Vec::new()));
             let registry = PluginRegistry::empty();
             registry.register_static(Arc::new(Recording {
                 captured: captured.clone(),
             }));
             let storage = Arc::new(
-                querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect(
-                    ":memory:".into(),
-                )
+                querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect_without_maintenance_task(path)
                 .await
                 .unwrap(),
             );
@@ -1742,6 +1775,137 @@ pub(crate) mod select_tests {
         let merged: Value = serde_json::from_str(&pruned).unwrap();
         assert_eq!(merged["n_threads"], json!(8));
         assert_eq!(merged["n_ctx"], json!(131072));
+    }
+
+    #[tokio::test]
+    async fn local_variant_uses_cached_weights() {
+        const KEYS: &[&str] = &["revision", "hf_revision", "hf_file", "hf_cache_dir"];
+        let db = tempfile::tempdir().unwrap();
+        for (id, file) in [("snapshot", None), ("gguf", Some("small.gguf"))] {
+            let path = db.path().join(format!("{id}.db"));
+            let profile = LLMParams::new()
+                .provider("local")
+                .model("hf:o/old")
+                .system("Be brief.");
+            let f = Fx::with_storage(profile.clone(), path.clone()).await;
+            let plugin = Arc::new(Typed::new(
+                "vllm_cpp",
+                r#"{"properties":{"model":{},"temperature":{},"max_model_len":{},"revision":{},"hf_revision":{},"hf_file":{},"hf_cache_dir":{},"system":{},"device":{}}}"#,
+            ));
+            f.config
+                .provider
+                .plugin_registry()
+                .register_static_as("local", plugin.clone());
+            let snapshot = save_vllm(&f.fixture, id, file);
+            let model = if let Some(file) = file {
+                // The cache normally links the named GGUF to a blob with no extension.
+                let blob = snapshot.join("blob");
+                std::fs::write(&blob, b"GGUF fixture").unwrap();
+                let weights = snapshot.join(file);
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&blob, &weights).unwrap();
+                #[cfg(not(unix))]
+                std::fs::copy(&blob, &weights).unwrap();
+                weights
+            } else {
+                for name in ["config.json", "tokenizer.json", "model.safetensors"] {
+                    std::fs::write(snapshot.join(name), "fixture").unwrap();
+                }
+                snapshot
+            };
+            let model_id = format!("local/recipe:{id}@fast");
+            f.select(&model_id, None).await.unwrap();
+            let stored = f.bound().await.effective_model;
+            assert_eq!(f.reported(&stored), Some(model_id.as_str()));
+            let config_id = stored.llm_config_id;
+            let session_id = f.session_id.clone();
+            let service = f.fixture.service.clone();
+            // Keep the cache alive, not the database or the session runtime.
+            let fixture = f.fixture.cache.path().to_owned();
+            assert!(model.starts_with(&fixture));
+            let cache_guard = f.fixture;
+            f.actor.stop_gracefully().await.unwrap();
+            f.actor.wait_for_shutdown().await;
+            drop(f.actor);
+            drop(f.runtime);
+            drop(f.config);
+
+            let storage = Arc::new(querymt_agent_kernel::session::sqlite_storage::SqliteStorage::connect_without_maintenance_task(path).await.unwrap());
+            let registry = PluginRegistry::empty();
+            registry.register_static_as("local", plugin.clone());
+            let config =
+                AgentConfigBuilder::new(Arc::new(registry), storage.clone(), profile).build();
+            crate::ext_recipes::RecipeState::of(&config.provider)
+                .set(service, &config.provider.plugin_registry());
+            let row = config
+                .provider
+                .history_store()
+                .get_llm_config(config_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let raw = row.params.expect("persisted recipe parameters");
+            let restored: LLMParams = serde_json::from_value(raw.clone()).unwrap();
+            let custom = restored.custom.expect("flattened options");
+            for key in KEYS {
+                assert_eq!(raw.get(key), Some(&Value::Null));
+                assert_eq!(custom.get(*key), Some(&Value::Null));
+            }
+            assert_eq!(row.model, model.to_string_lossy());
+            let binding = ProviderBinding {
+                logical_name: "local".into(),
+                factory: plugin.clone(),
+                implementation_id: None,
+                static_config: json!({"revision":"bad/revision","hf_revision":"bad/hf-revision","hf_file":"bad.gguf","hf_cache_dir":"bad-cache","device":"cpu"}),
+            };
+            let merged = querymt_agent_kernel::session::provider_config::runtime_config_for_tests(
+                &binding,
+                config.provider.initial_config(),
+                &row.model,
+                Some(&raw),
+                &session_id,
+            )
+            .await
+            .unwrap();
+            let _ = binding.factory.from_config(&merged);
+            let received = plugin.captured.lock().unwrap();
+            let received = received.last().unwrap();
+            assert_eq!(received["model"], json!(model));
+            assert_eq!(received["temperature"].as_f64().unwrap() as f32, 0.2);
+            assert_eq!(received["max_model_len"], 4096);
+            assert_eq!(received["device"], "cpu");
+            assert_eq!(received["system"], json!(["Be brief."]));
+            for key in KEYS {
+                assert_eq!(received.get(key), Some(&Value::Null));
+            }
+            drop(cache_guard);
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_snapshot_cannot_replace_a_session_model() {
+        let f = Fx::new().await;
+        let plugin = Arc::new(Typed::new("vllm_cpp", OPEN_SCHEMA));
+        f.config
+            .provider
+            .plugin_registry()
+            .register_static_as("local", plugin.clone());
+        let snapshot = save_vllm(&f.fixture, "v", None);
+        for (file, bytes) in [
+            ("config.json", "{}"),
+            ("tokenizer.json", "{}"),
+            (
+                "model.safetensors.index.json",
+                r#"{"weight_map":{"a":"part.safetensors"}}"#,
+            ),
+        ] {
+            std::fs::write(snapshot.join(file), bytes).unwrap();
+        }
+        let before = f.bound().await.effective_model;
+        let error = rejection(f.select("local/recipe:v@fast", None).await.unwrap_err());
+        assert_eq!(error["error"], "recipe_not_downloaded");
+        assert_eq!(f.bound().await.effective_model, before);
+        assert!(plugin.captured.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

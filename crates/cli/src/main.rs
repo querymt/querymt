@@ -732,7 +732,7 @@ async fn run(
     }
 
     // Build provider + LLMBuilder
-    let recipe_plan = plan_recipe(&args, &registry).await?;
+    let mut recipe_plan = plan_recipe(&args, &registry).await?;
     let (prov_name, opt_model) = match &recipe_plan.provider {
         Some(provider) => (provider.clone(), None),
         None => resolve_provider_and_model(&args, None, None).await?,
@@ -744,6 +744,7 @@ async fn run(
     if let Some(action) = &recipe_plan.action {
         run_recipe_action(action, &registry).await?;
     }
+    recipe_plan.bind_cached_model(&querymt_provider_common::hf_cache_root())?;
 
     let mut builder = registry.builder(prov_name.clone());
     // `--recipe` names the model itself; a matched recipe keeps the model the user named.

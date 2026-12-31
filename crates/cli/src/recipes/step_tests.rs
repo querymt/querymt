@@ -18,6 +18,7 @@ fn action_of(fx: &Fx, ask: bool, model_extra: &str) -> Action {
     let recipe = Recipe::parse(&recipe_doc("qwen4-q4", model_extra)).unwrap();
     Action {
         download: download_refs(&recipe, &fx.env.cache_root),
+        discover: false,
         recipe,
         origin: Origin::Url("example.com".into()),
         save: true,
@@ -208,6 +209,7 @@ fn pinned_action(trust_digest: Option<&str>, terminal: bool, ask: bool) -> Actio
         save: false,
         replace: false,
         download: Vec::new(),
+        discover: false,
         ask,
         show_summary: false,
         provider: Some("llama_cpp+club3090-3f2a9c1e77b0".into()),

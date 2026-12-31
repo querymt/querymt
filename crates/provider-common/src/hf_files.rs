@@ -64,6 +64,143 @@ fn snapshot_dir(root: &Path, repo: &str, revision: &str) -> Option<PathBuf> {
     Some(repo_dir(root, repo).join("snapshots").join(commit))
 }
 
+/// The directory of the exact cached revision, never falling back to another snapshot.
+pub fn cached_hf_snapshot_dir(root: &Path, repo: &str, revision: &str) -> Option<PathBuf> {
+    snapshot_dir(root, repo, revision).filter(|dir| dir.is_dir())
+}
+
+/// Resolve a model revision to one commit and get its file listing without changing cache refs.
+pub async fn hf_revision_files(
+    repo: &str,
+    revision: &str,
+) -> Result<(String, std::collections::BTreeMap<String, Option<u64>>), ModelRefError> {
+    crate::validate_hf_revision(revision)?;
+    if crate::hf_hub_offline() {
+        return Err(ModelRefError::Download(crate::offline_error(
+            "the repository listing",
+        )));
+    }
+    let error = |e: hf_hub::HFError| ModelRefError::Download(e.to_string());
+    let client = hf_hub::HFClient::builder()
+        .retry_max_attempts(0)
+        .build()
+        .map_err(error)?;
+    let info = crate::model_repository(&client, repo)
+        .info()
+        .revision(revision)
+        .send()
+        .await
+        .map_err(error)?;
+    let sha = info
+        .sha
+        .filter(|commit| {
+            crate::is_commit_hash(commit)
+                && (!crate::is_commit_hash(revision) || commit.eq_ignore_ascii_case(revision))
+        })
+        .ok_or_else(|| {
+            ModelRefError::Download(format!(
+                "Hugging Face did not report the commit for {repo} at {revision}"
+            ))
+        })?;
+    let files = info
+        .siblings
+        .unwrap_or_default()
+        .into_iter()
+        .map(|file| (file.rfilename, file.size))
+        .collect();
+    Ok((sha, files))
+}
+
+/// Find transfer sizes for missing files at an immutable commit.
+pub async fn hf_file_sizes(
+    repo: &str,
+    commit: &str,
+    paths: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, u64>, ModelRefError> {
+    if crate::hf_hub_offline() {
+        return Err(ModelRefError::Download(crate::offline_error(
+            "the file sizes",
+        )));
+    }
+    let error = |e: hf_hub::HFError| ModelRefError::Download(e.to_string());
+    let client = hf_hub::HFClient::builder()
+        .retry_max_attempts(0)
+        .build()
+        .map_err(error)?;
+    // Resolve URLs can redirect to a CDN that doesn't return Hub metadata. Ask the
+    // repository for sizes at the pinned commit instead.
+    let entries = crate::model_repository(&client, repo)
+        .get_paths_info()
+        .paths(paths)
+        .revision(commit)
+        .send()
+        .await
+        .map_err(error)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            hf_hub::repository::RepoTreeEntry::File { path, size, .. } => Some((path, size)),
+            _ => None,
+        })
+        .collect())
+}
+
+/// Atomically record a verified snapshot's branch/tag. Commit pins need no ref.
+pub fn publish_hf_ref(
+    root: &Path,
+    repo: &str,
+    revision: &str,
+    commit: &str,
+) -> Result<(), ModelRefError> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    crate::validate_hf_revision(revision)?;
+    if !crate::is_commit_hash(commit)
+        || (crate::is_commit_hash(revision) && !revision.eq_ignore_ascii_case(commit))
+    {
+        return Err(ModelRefError::Invalid(format!(
+            "invalid commit {commit:?} for {repo} at {revision}"
+        )));
+    }
+    if crate::is_commit_hash(revision) {
+        return Ok(());
+    }
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let dir = repo_dir(root, repo);
+    let target = dir.join("refs").join(revision);
+    // Stage outside `refs` so the temporary file cannot be mistaken for another branch.
+    let temp = dir.join(format!(
+        ".qmt-ref-{}-{}",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let publish = || -> std::io::Result<()> {
+        std::fs::create_dir_all(
+            dir.join("refs")
+                .join(Path::new(revision).parent().unwrap_or(Path::new(""))),
+        )?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        let result = file
+            .write_all(commit.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        let result = result.and_then(|()| std::fs::rename(&temp, &target));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        result
+    };
+    publish().map_err(|e| {
+        ModelRefError::Download(format!(
+            "cannot publish Hugging Face ref {repo} at {revision}: {e}"
+        ))
+    })
+}
+
 fn repo_dir(root: &Path, repo: &str) -> PathBuf {
     root.join(format!("models--{}", repo.replace('/', "--")))
 }
