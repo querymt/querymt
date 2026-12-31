@@ -19,10 +19,7 @@ use crate::middleware::{
     ToolCall as MiddlewareToolCall, ToolFunction, ToolResult, TurnStack, apply_usage_to_stats,
     calculate_context_tokens,
 };
-use crate::session::context_budget::{
-    PromptBasis, PromptSize, ceiling as budget_ceiling, fit_output, fit_window, output_reserve,
-    planned_window,
-};
+use crate::session::context_budget::{PromptBasis, PromptSize, RequestBudget};
 use anyhow::Context as _;
 use futures_util::Stream;
 use futures_util::StreamExt;
@@ -43,6 +40,7 @@ use querymt_agent_core::events::{
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_core::projection::{FollowKind, request_follows};
 use querymt_agent_services::accounting::AccountingError;
+use querymt_agent_services::session::context_budget::fit_output;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -431,33 +429,25 @@ impl RequestFit {
         context_window: u32,
         estimated_tokens: usize,
     ) -> Self {
-        let policy = config.context_policy();
         let published_window = (context_window != u32::MAX).then_some(u64::from(context_window));
-        // A limit set by hand is the window; else the model's own. Both are
-        // real, and the output cap is fitted to them. A limit of 0 is no
-        // limit, as the context middleware reads it. Else the middleware's
-        // fallback for a model that publishes none: a guess, planned with
-        // but never fitted to.
-        let fit_window = fit_window(published_window, policy.as_ref());
-        let window = planned_window(published_window, policy.as_ref());
-        // The compaction threshold applies only when the run can compact:
-        // otherwise a request is stopped only when no reply fits at all.
+        let budget = RequestBudget::new(
+            published_window,
+            config.context_policy().as_ref(),
+            turn.request_overrides,
+            &env.model.profile,
+        );
+        let RequestBudget {
+            window,
+            fit_window,
+            reserve,
+            ..
+        } = budget;
+        // Restricted turns can only be stopped when no reply fits.
         let can_compact = config.execution_policy.compaction.auto && !env.policy().restricted;
-        let compact_at_percent = policy
-            .and_then(|policy| policy.compact_at_percent)
-            .filter(|_| can_compact);
+        let ceiling = budget.ceiling(can_compact).unwrap_or(u64::MAX);
         let margin = env.runtime.token_calibration.lock().margin();
         let size = PromptSize::new(turn.prompt_basis, estimated_tokens);
         let prompt_tokens = size.tokens(margin);
-        let profile = &env.model.profile;
-        let reserve = output_reserve(turn.request_overrides, profile);
-        // What the provider sets aside and `fitted_options` cannot lower has
-        // to fit beside the prompt as it is.
-        let fits_output = fit_window.is_some() && profile.capabilities.options.max_tokens;
-        let fixed_reserve = if fits_output { 0 } else { reserve };
-        let ceiling = window.map_or(u64::MAX, |window| {
-            budget_ceiling(window, compact_at_percent, reserve, fixed_reserve)
-        });
         debug!(
             "Request size: counted={} estimated={} margin={:.2} prompt={} reserve={} ceiling={} window={:?}",
             size.measured, size.estimated, margin, prompt_tokens, reserve, ceiling, window
@@ -502,9 +492,6 @@ impl RequestFit {
         profile: &crate::middleware::ModelProfile,
     ) -> querymt::chat::GenerationOptions {
         let mut options = overrides;
-        if !profile.capabilities.options.max_tokens {
-            return options;
-        }
         let Some(window) = self.fit_window else {
             return options;
         };
@@ -5206,11 +5193,7 @@ mod tests {
                     .tokens(crate::session::context_budget::MARGIN_MIN);
             assert_eq!(
                 request.options.max_tokens,
-                Some(crate::session::context_budget::fit_output(
-                    u64::from(window),
-                    u32::MAX,
-                    prompt
-                ))
+                Some(fit_output(u64::from(window), u32::MAX, prompt))
             );
             assert_eq!(
                 request.options.reasoning_effort,
@@ -5342,7 +5325,7 @@ mod tests {
         /// when no request override is set.
         #[tokio::test]
         async fn known_output_cap_is_lowered_to_the_room_left() {
-            use crate::session::context_budget::{MARGIN_MIN, PromptSize, fit_output};
+            use crate::session::context_budget::{MARGIN_MIN, PromptSize};
             let (probe, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
             let (exec, mut turn) = probe.turn().await;
             let Step::Continue(Stage::CallModel(sent)) = prepare_in(&probe, &exec, &mut turn).await
@@ -5482,7 +5465,7 @@ mod tests {
         /// past the compaction percentage is still sent while a reply fits.
         #[tokio::test]
         async fn request_is_sent_when_the_run_cannot_compact() {
-            use crate::session::context_budget::{OUTPUT_MIN, usable_window};
+            use querymt_agent_services::session::context_budget::{OUTPUT_MIN, usable_window};
             let (mut fixture, _factory) = fixture_with_compaction_policy(200_000, 85).await;
             Arc::make_mut(&mut fixture.config)
                 .execution_policy
@@ -7675,17 +7658,23 @@ mod tests {
             }
 
             pub(super) fn install_for(provider_id: &str, pricing: ModelPricing) -> Self {
+                Self::install_model(
+                    provider_id,
+                    ModelInfo {
+                        id: "mock-model".into(),
+                        name: "mock-model".into(),
+                        pricing,
+                        ..Default::default()
+                    },
+                )
+            }
+
+            fn install_model(provider_id: &str, model: ModelInfo) -> Self {
                 let dir = tempfile::TempDir::new().unwrap();
-                let model = ModelInfo {
-                    id: "mock-model".into(),
-                    name: "mock-model".into(),
-                    pricing,
-                    ..Default::default()
-                };
                 let provider = ProviderInfo {
                     id: provider_id.into(),
                     name: provider_id.into(),
-                    models: [("mock-model".to_string(), model)].into(),
+                    models: [(model.id.clone(), model)].into(),
                     ..Default::default()
                 };
                 let registry = ProvidersRegistry {
@@ -7717,6 +7706,54 @@ mod tests {
                     }
                 }
             }
+        }
+
+        #[tokio::test]
+        async fn catalog_window_is_announced_with_the_compaction_point() {
+            use crate::acp::protocol::SetSessionModelRequest;
+            use crate::send_agent::SendAgent;
+            use crate::test_utils::prompt_usage_rig::{
+                Step, durable_events, prompt, session_reporting,
+            };
+            use querymt_agent_core::events::CompactAtRecord;
+
+            let _guard = CACHE_ENV_LOCK.lock().await;
+            let _catalog = InjectedPricing::install_model(
+                "mock",
+                ModelInfo {
+                    id: "catalog-window-model".into(),
+                    name: "catalog-window-model".into(),
+                    limits: querymt::providers::ModelLimits {
+                        context: Some(200_000),
+                        output: None,
+                    },
+                    ..Default::default()
+                },
+            );
+            let (fixture, session, _) =
+                session_reporting(None, 0, |_| Step::Answer(Some((1000, 200)))).await;
+            fixture
+                .handle
+                .set_session_model(SetSessionModelRequest::new(
+                    session.clone(),
+                    "mock/catalog-window-model",
+                ))
+                .await
+                .expect("switch to catalog model");
+            prompt(&fixture, &session, "hello").await.expect("prompt");
+            assert!(
+                durable_events(&fixture, &session)
+                    .await
+                    .iter()
+                    .any(|event| matches!(
+                        event.kind,
+                        AgentEventKind::ProviderChanged {
+                            context_limit: Some(200_000),
+                            compact_at: Some(CompactAtRecord::At { tokens }),
+                            ..
+                        } if (1..200_000).contains(&tokens)
+                    ))
+            );
         }
 
         fn usage_response(usage: Usage) -> ChatOutput {

@@ -10,6 +10,7 @@ pub use querymt_agent_core::session::{
     store,
 };
 
+pub mod context_budget;
 pub mod history_window;
 pub mod pruning;
 pub mod remote_sync;

@@ -93,9 +93,10 @@ actor classifies a failed run by matching on it (`provider_failure_from_executio
 `KernelContext::context_window(&env.model.profile, ..)`: the window the built provider reports in
 its capabilities, else the model catalog's limit (`ModelProfile::context_window`,
 `middleware/state.rs`). The `context` hook receives that window. The request that is about to go
-out is sized by `RequestFit::assess` (`transitions.rs`) with the pure functions of
-`session/context_budget.rs`, not from the usage the previous reply reported, because that leaves out
-the tool results appended since:
+out is sized by `RequestFit::assess` (`transitions.rs`), not from the usage the previous reply
+reported, because that leaves out the tool results appended since. The kernel's `RequestBudget`
+resolves the policy and reserve; the pure ceiling and output-fit arithmetic lives in
+`querymt-agent-services` (`session/context_budget.rs`):
 
 - **Prompt**: `PromptSize` is the provider's own count of the run's last request
   (`Turn::prompt_basis`: input plus cache reads and writes, set after each counted reply, `None` before the
@@ -113,10 +114,11 @@ the tool results appended since:
   the model is real; the middleware's fallback window (0 is none) is planned with but the output is never fitted
   to it.
 
-The same `ceiling`, with default generation options and without a restricted-turn filter, is the
-session's effective auto-compact point for clients. `compact_at_tokens` records it on
-`ProviderChanged` as tagged `compact_at` (absent = unknown, `disabled` = auto off, `at` = tokens)
-when the window and model profile are authoritative. ACP sends `_meta.querymt.compactAtTokens`
+The announcement resolves the window through the same provider-or-catalog lookup and constructs
+`RequestBudget` with default generation options, so a one-off request override does not change the
+reported session point. `compact_at_tokens` records it on `ProviderChanged` as tagged `compact_at`
+(absent = unknown, `disabled` = auto off, `at` = tokens). A positive point requires the window and
+resolved profile; an explicit auto-off does not. ACP sends `_meta.querymt.compactAtTokens`
 (positive integer, JSON `null`, or omitted) on `usage_update` and the model-change
 `session_info_update`. A restricted turn is not published as off.
 

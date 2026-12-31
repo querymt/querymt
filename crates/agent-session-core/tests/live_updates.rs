@@ -283,6 +283,11 @@ fn model_change_clears_a_stale_compact_at_point() {
             "compactAtTokens": 148000 } }
     }))]);
     assert_eq!(core.header().compact_at, CompactAtTokens::At(148_000));
+
+    core.apply(&[live(
+        json!({ "sessionUpdate": "session_info_update", "title": "Renamed" }),
+    )]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::At(148_000));
 }
 
 fn config_option(id: &str, current: &str) -> Value {

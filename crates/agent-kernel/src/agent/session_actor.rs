@@ -20,6 +20,7 @@ use crate::agent::undo::{RedoResult, UndoError, UndoResult};
 use crate::agent::utils::{format_prompt_user_text_only, genai, render_prompt_for_display};
 use crate::error::AgentError;
 use crate::extension::hook_stages::HookNotice;
+use crate::session::context_budget::compact_at_tokens;
 use crate::session::provider::ResolvedModel;
 use crate::session::run_lease::{RunLease, RunLeaseRoot};
 use querymt_agent_core::events::{AgentEventKind, RunOutcome};
@@ -130,7 +131,7 @@ pub(crate) fn selection_event(
         provider_node_id: binding.provider_node_id.clone(),
         model_id: crate::extension::reported_model_id(ports.model_selection(), binding)
             .map(str::to_owned),
-        compact_at: crate::session::context_budget::compact_at_record(
+        compact_at: compact_at_tokens(
             config.execution_policy.compaction.auto,
             context_limit,
             config.context_policy().as_ref(),
@@ -175,18 +176,10 @@ pub(crate) async fn announce_reported_window(
         debug!("Session {session_id}: model switched while the run resolved its model");
         return;
     }
-    // The provider's window if it publishes one; else the catalog. Either is
-    // enough to name the compact-at point with this profile's reserves.
-    let Some(window) = profile
-        .capabilities
-        .context_window
-        .map(std::num::NonZeroU64::get)
-        .or_else(|| catalog_window(&binding))
-        .filter(|&window| window > 0)
-    else {
+    let Some(window) = profile.context_window(&binding.provider, &binding.model) else {
         return;
     };
-    let event = selection_event(config, &binding, Some(window), Some(profile));
+    let event = selection_event(config, &binding, Some(window.get()), Some(profile));
     // Queued before the run's next event; the writer logs a failed write.
     let stream = config.event_sink.session_stream(session_id);
     drop(stream.emit_selection(event, SelectionRepeat::SameEvent));

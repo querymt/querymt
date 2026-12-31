@@ -21,11 +21,11 @@
 //! (or a worktree successor seeded with it) knows to look in the stored
 //! transcript.
 
-use crate::session::context_budget::{self, summary_room, usable_window};
 #[cfg(test)]
 use querymt::chat::GenerationOptions;
 use querymt::chat::{ChatRole, ToolResultPart};
 use querymt_agent_core::model::{AgentMessage, MessagePart, PromptContentError};
+use querymt_agent_services::session::context_budget::{self, summary_room, usable_window};
 use std::collections::HashSet;
 
 /// The reply a summary is sized for. Summaries are asked to be concise, so

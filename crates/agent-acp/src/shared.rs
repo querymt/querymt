@@ -10006,15 +10006,25 @@ mod session_update_tests {
         assert_eq!(value["_meta"]["querymt"]["compactAtTokens"], 150_000);
 
         let mut translator = AcpLiveEventTranslator::new();
-        translator.translate_updates(&provider_changed_at(
+        let model_change = translator.translate_updates(&provider_changed_at(
             1,
             Some(200_000),
             Some(CompactAtRecord::Disabled),
         ));
+        let model_change = serde_json::to_value(&model_change[0]).unwrap();
+        assert_eq!(model_change["sessionUpdate"], "session_info_update");
+        assert_eq!(model_change["_meta"]["querymt"]["contextInvalidated"], true);
+        assert_eq!(
+            model_change["_meta"]["querymt"].get("compactAtTokens"),
+            Some(&serde_json::Value::Null)
+        );
         translator.translate_updates(&request_with_tokens(2));
         let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(3))[0])
             .unwrap();
-        assert!(value["_meta"]["querymt"]["compactAtTokens"].is_null());
+        assert_eq!(
+            value["_meta"]["querymt"].get("compactAtTokens"),
+            Some(&serde_json::Value::Null)
+        );
 
         let mut translator = AcpLiveEventTranslator::new();
         translator.translate_updates(&provider_changed(1, Some(200_000)));
@@ -10038,7 +10048,14 @@ mod session_update_tests {
             .unwrap();
         assert_eq!(value["_meta"]["querymt"]["compactAtTokens"], 150_000);
 
-        translator.translate_updates(&provider_changed(4, Some(100_000)));
+        let model_change = translator.translate_updates(&provider_changed(4, Some(100_000)));
+        let model_change = serde_json::to_value(&model_change[0]).unwrap();
+        assert_eq!(model_change["_meta"]["querymt"]["contextInvalidated"], true);
+        assert!(
+            model_change["_meta"]["querymt"]
+                .get("compactAtTokens")
+                .is_none()
+        );
         translator.translate_updates(&request_with_tokens(5));
         let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(6))[0])
             .unwrap();
