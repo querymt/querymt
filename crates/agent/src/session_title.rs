@@ -254,7 +254,10 @@ impl Titles {
         {
             return Ok(());
         }
-        let text = text::of_turn(&self.store.get_history(session_id).await?, prompt);
+        let history = self.store.get_history(session_id).await?;
+        let undone = self.undone(session_id).await?;
+        let text = text::of_turn(&text::visible(history, undone.as_deref()), prompt);
+        // An undone turn leaves the attempt to the next one.
         if text.is_empty() {
             return Ok(());
         }
@@ -264,6 +267,13 @@ impl Titles {
         let title = self.request(&runtime, session_id, &text).await?;
         self.save(&runtime, session_id, revision, title).await?;
         Ok(())
+    }
+
+    /// The message from which the last successful undo hides the history.
+    async fn undone(&self, session_id: &str) -> Result<Option<String>, TitleError> {
+        let frames = self.store.list_revert_states(session_id).await?;
+        let undone = frames.into_iter().rev().find(|frame| !frame.restore_failed);
+        Ok(undone.map(|frame| frame.message_id))
     }
 
     /// Whether no turn with text was completed before the one of `prompt`. The
@@ -312,14 +322,7 @@ impl Titles {
             .ok_or(TitleError::NotFound)?;
         let runtime = self.owner(session_id).await?;
         let history = self.store.get_history(session_id).await?;
-        let undone = self
-            .store
-            .list_revert_states(session_id)
-            .await?
-            .into_iter()
-            .rev()
-            .find(|frame| !frame.restore_failed)
-            .map(|frame| frame.message_id);
+        let undone = self.undone(session_id).await?;
         let text = text::recent(history, undone.as_deref());
         if text.is_empty() {
             return Err(TitleError::NoText);

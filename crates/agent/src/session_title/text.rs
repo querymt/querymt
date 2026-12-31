@@ -20,13 +20,19 @@ pub(super) fn of_turn(history: &[AgentMessage], prompt: &str) -> Text {
     select(turn.into_iter().copied())
 }
 
-/// Text of the most recent turns of the full `history`, before message `undone`
-/// and after the last compaction.
-pub(super) fn recent(mut history: Vec<AgentMessage>, undone: Option<&str>) -> Text {
+/// The part of `history` before message `undone`.
+pub(super) fn visible(mut history: Vec<AgentMessage>, undone: Option<&str>) -> Vec<AgentMessage> {
     // An undone prompt that is gone was removed with all that followed it.
     if let Some(at) = undone.and_then(|id| history.iter().position(|m| m.id == id)) {
         history.truncate(at);
     }
+    history
+}
+
+/// Text of the most recent turns of the full `history`, before message `undone`
+/// and after the last compaction.
+pub(super) fn recent(history: Vec<AgentMessage>, undone: Option<&str>) -> Text {
+    let history = visible(history, undone);
     // Read before the cut: what a message is depends on the prompts before it.
     let prompts = prompts(&history);
     let history = filter_to_effective_history(history);

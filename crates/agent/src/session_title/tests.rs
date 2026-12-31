@@ -16,7 +16,7 @@ use querymt::plugin::{Fut, LLMProviderFactory};
 use querymt::{LLMProvider, Usage};
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_core::protocol::ContentBlock;
-use querymt_agent_core::session::domain::ForkOrigin;
+use querymt_agent_core::session::domain::{ForkOrigin, RevertState};
 use querymt_agent_core::session::store::RemoteSessionBookmark;
 use querymt_agent_services::accounting::AttemptPurpose;
 use std::collections::VecDeque;
@@ -911,6 +911,51 @@ async fn steering_does_not_replace_the_opening_prompt() {
         assert!(sent[0].text.contains("Opening question"));
         assert!(!sent[0].text.contains("Steered"));
         assert!(!sent[0].text.contains("Next"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_undone_first_turn_leaves_the_attempt_to_the_next_one() {
+    hosted(CONFIG, async |rig| {
+        let session = rig.session("one").await;
+        let held = rig.chat.gate.write().await;
+        // Stored while the turn still runs, so it is there when text is selected.
+        let undo = async {
+            while rig.chat.requests().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let history = rig.store.get_history(&session.id).await.unwrap();
+            let prompt = history.iter().find(|m| m.role == ChatRole::User).unwrap();
+            let undone = RevertState {
+                public_id: "undo".into(),
+                session_id: session.id.clone(),
+                message_id: prompt.id.clone(),
+                snapshot_id: "snapshot".into(),
+                backend_id: "git".into(),
+                workspace_root: None,
+                restore_failed: false,
+                created_at: time::OffsetDateTime::now_utc(),
+            };
+            let stored = rig.store.push_revert_state(&session.id, undone).await;
+            stored.unwrap();
+            drop(held);
+        };
+        let (answer, ()) = tokio::join!(session.prompt("Undone question"), undo);
+        answer.unwrap();
+        // The paused clock moves on only when no task or database call is left.
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::resume();
+        assert!(rig.titles.requests().is_empty());
+        assert!(rig.title(&session).await.automatic);
+
+        session.prompt("Next question").await.unwrap();
+        rig.titled(&session, "Default title").await;
+        let sent = rig.titles.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].text.contains("Next question"));
+        assert!(!sent[0].text.contains("Undone question"));
     })
     .await;
 }
