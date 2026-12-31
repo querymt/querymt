@@ -320,7 +320,7 @@ async fn real_prefill_cancellation_permits_another_turn() {
     let provider = factory.from_config(&config(&json!({}))).expect("open");
     let window = provider.capabilities().context_window.unwrap().get();
     let words = if std::env::var("QMT_VLLM_CPP_DEVICE").is_ok_and(|d| d != "cpu") {
-        12000
+        32000
     } else {
         2048
     };
