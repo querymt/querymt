@@ -119,6 +119,7 @@ pub(crate) fn selection_event(
     config: &KernelContext,
     binding: &SessionModelBinding,
     context_limit: Option<u64>,
+    profile: Option<&crate::middleware::ModelProfile>,
 ) -> AgentEventKind {
     let ports = config.turn_ports.load();
     AgentEventKind::ProviderChanged {
@@ -129,6 +130,12 @@ pub(crate) fn selection_event(
         provider_node_id: binding.provider_node_id.clone(),
         model_id: crate::extension::reported_model_id(ports.model_selection(), binding)
             .map(str::to_owned),
+        compact_at: crate::session::context_budget::compact_at_record(
+            config.execution_policy.compaction.auto,
+            context_limit,
+            config.context_policy().as_ref(),
+            profile,
+        ),
     }
 }
 
@@ -143,10 +150,7 @@ pub(crate) async fn announce_reported_window(
     session_handle: &crate::session::provider::SessionHandle,
     profile: &crate::middleware::ModelProfile,
 ) {
-    let (Some(llm_config), Some(window)) = (
-        session_handle.llm_config(),
-        profile.capabilities.context_window,
-    ) else {
+    let Some(llm_config) = session_handle.llm_config() else {
         return;
     };
     let store = config.provider.history_store();
@@ -171,7 +175,18 @@ pub(crate) async fn announce_reported_window(
         debug!("Session {session_id}: model switched while the run resolved its model");
         return;
     }
-    let event = selection_event(config, &binding, Some(window.get()));
+    // The provider's window if it publishes one; else the catalog. Either is
+    // enough to name the compact-at point with this profile's reserves.
+    let Some(window) = profile
+        .capabilities
+        .context_window
+        .map(std::num::NonZeroU64::get)
+        .or_else(|| catalog_window(&binding))
+        .filter(|&window| window > 0)
+    else {
+        return;
+    };
+    let event = selection_event(config, &binding, Some(window), Some(profile));
     // Queued before the run's next event; the writer logs a failed write.
     let stream = config.event_sink.session_stream(session_id);
     drop(stream.emit_selection(event, SelectionRepeat::SameEvent));
@@ -1331,7 +1346,7 @@ impl SessionActor {
                 .recorded_window(&previous.effective_model, &current.effective_model)
                 .await
                 .or_else(|| catalog_window(&current.effective_model));
-            let event = selection_event(&self.config, &current.effective_model, window);
+            let event = selection_event(&self.config, &current.effective_model, window, None);
             self.config.emit_event(&self.session_id, event);
         }
         // One authoritative post-commit configuration snapshot whenever any

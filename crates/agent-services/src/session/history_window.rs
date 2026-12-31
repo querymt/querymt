@@ -1052,6 +1052,7 @@ mod tests {
                 context_limit: Some(1000),
                 provider_node_id: None,
                 model_id: None,
+                compact_at: None,
             },
         )
         .await;
@@ -1108,6 +1109,7 @@ mod tests {
                 context_limit: Some(1000),
                 provider_node_id: None,
                 model_id: None,
+                compact_at: None,
             },
         )
         .await;
@@ -1255,6 +1257,7 @@ mod tests {
             context_limit: Some(limit),
             provider_node_id: None,
             model_id: None,
+            compact_at: None,
         };
         let position = |pass: SummaryPass| pass.summary.provider.expect("a model").position;
         append(&s, select(1, 1000)).await;

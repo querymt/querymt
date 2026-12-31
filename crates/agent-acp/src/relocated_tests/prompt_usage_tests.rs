@@ -84,3 +84,100 @@ async fn second_run_with_the_same_window_stores_no_repeat() {
         "a repeated event did not drop the measurement: {usage:?}"
     );
 }
+
+/// The kernel's real ceiling (session reserve, not a client 85%) reaches
+/// session-core through ACP replay — no compact-at injected into the UI.
+#[tokio::test]
+async fn compact_at_reaches_session_core_from_a_mock_provider_prompt() {
+    use querymt_agent_core::events::{AgentEventKind, CompactAtRecord};
+    use querymt_agent_session_core::SessionCore;
+    use querymt_agent_session_core::input::SessionInput;
+    use querymt_agent_session_core::view::CompactAtTokens;
+
+    let window = 200_000;
+    let reserve = 64_000;
+    // Mock capabilities do not honour per-request max_tokens, so the
+    // reservation cannot be fitted: 148,000 tokens (74%), not 85% of 200k.
+    let expected = 148_000;
+    assert_ne!(expected, window * 85 / 100);
+
+    let (fixture, session, _provider) =
+        session_reporting_reserved(Some(window), Some(reserve), 0, |_| {
+            Step::Answer(Some((1000, 200)))
+        })
+        .await;
+
+    let before = durable_events(&fixture, &session).await;
+    let before_at: Vec<_> = before
+        .iter()
+        .filter_map(|event| match &event.kind {
+            AgentEventKind::ProviderChanged { compact_at, .. } => Some(*compact_at),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        before_at.iter().all(|at| at.is_none()),
+        "first selection has no profile, so no known point: {before_at:?}"
+    );
+
+    prompt(&fixture, &session, "hello").await.expect("prompt");
+    let events = durable_events(&fixture, &session).await;
+    let announced = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEventKind::ProviderChanged {
+                compact_at: Some(CompactAtRecord::At { tokens }),
+                context_limit: Some(limit),
+                ..
+            } if *limit == window => Some(*tokens),
+            _ => None,
+        })
+        .expect("announce recorded a known compact-at");
+    assert_eq!(announced, expected, "session reserve, not a guessed 85%");
+
+    let notifications =
+        crate::shared::replay_agent_events_to_session_notifications(&session, events);
+    let usage_meta: Vec<_> = notifications
+        .iter()
+        .filter_map(|notification| {
+            let value = serde_json::to_value(&notification.update).ok()?;
+            if value.get("sessionUpdate").and_then(|v| v.as_str()) != Some("usage_update") {
+                return None;
+            }
+            value
+                .get("_meta")
+                .and_then(|meta| meta.get("querymt"))
+                .and_then(|q| q.get("compactAtTokens"))
+                .cloned()
+        })
+        .collect();
+    assert!(
+        usage_meta.iter().any(|v| v.as_u64() == Some(expected)),
+        "usage_update carries the kernel point: {usage_meta:?}"
+    );
+    assert!(
+        usage_meta
+            .iter()
+            .all(|v| v.as_u64() != Some(window * 85 / 100)),
+        "never the guessed 85%: {usage_meta:?}"
+    );
+
+    let inputs: Vec<SessionInput> = notifications
+        .iter()
+        .map(|notification| SessionInput::AcpNotification {
+            notification: serde_json::json!({
+                "sessionId": session,
+                "update": notification.update,
+            }),
+            replayed: true,
+            at_ms: 0,
+        })
+        .collect();
+    let mut core = SessionCore::new(&session);
+    core.apply(&inputs);
+    assert_eq!(core.header().compact_at, CompactAtTokens::At(expected));
+    assert_eq!(core.header().context.as_ref().map(|c| c.size), Some(window));
+    let mut reloaded = SessionCore::new(&session);
+    reloaded.apply(&inputs);
+    assert_eq!(reloaded.header().compact_at, core.header().compact_at);
+}

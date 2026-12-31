@@ -1929,6 +1929,7 @@ mod tests {
             context_limit: Some(8),
             provider_node_id: None,
             model_id: None,
+            compact_at: None,
         };
         stream.emit(stored(0));
         drop(stream.emit_selection(selection(), SelectionRepeat::SameEvent));

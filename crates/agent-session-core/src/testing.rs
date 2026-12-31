@@ -197,6 +197,7 @@ fn provider_changed(config_id: i64, model: &str, context_limit: u64) -> AgentEve
         context_limit: Some(context_limit),
         provider_node_id: None,
         model_id: None,
+        compact_at: None,
     }
 }
 

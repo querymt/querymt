@@ -1503,7 +1503,7 @@ impl SessionMaterializer {
             }
         };
         if let Some(binding) = binding {
-            let event = selection_event(&self.config, &binding, catalog_window(&binding));
+            let event = selection_event(&self.config, &binding, catalog_window(&binding), None);
             self.config
                 .event_sink
                 .session_stream(&prepared.session_id)
@@ -2470,6 +2470,7 @@ mod worktree_binding_tests {
                 context_limit: None,
                 provider_node_id: None,
                 model_id: None,
+                compact_at: None,
             },
         )
         .await;

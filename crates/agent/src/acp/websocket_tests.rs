@@ -320,6 +320,7 @@ async fn websocket_event_forwarder_preserves_multi_update_order() {
             context_limit: Some(1_000),
             provider_node_id: None,
             model_id: None,
+            compact_at: None,
         },
     ));
     fixture.config.event_sink.fanout().publish(publish(

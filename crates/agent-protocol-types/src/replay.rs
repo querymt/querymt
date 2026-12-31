@@ -105,6 +105,73 @@ pub const CONTEXT_INVALIDATED_META_KEY: &str = "contextInvalidated";
 /// optional `contextLimit`.
 pub const MODEL_META_KEY: &str = "model";
 
+/// `_meta.querymt` key for the session's effective auto-compact point in
+/// tokens, next to the context budget (`usage_update.size` / `contextLimit`).
+///
+/// Wire: a positive integer when known, JSON `null` when auto-compact is off,
+/// omitted when unknown (an older agent, or a point that is not authoritative
+/// for this session, model and window). Nested `Option` is not used: serde
+/// would conflate omitted and `null`.
+pub const COMPACT_AT_TOKENS_META_KEY: &str = "compactAtTokens";
+
+/// The session's effective auto-compact threshold, as a client should show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompactAtTokens {
+    /// The field was omitted: an older peer, or no authoritative point.
+    #[default]
+    Unknown,
+    /// Auto-compact is switched off. `/compact` still works.
+    Disabled,
+    /// Compact at this many tokens of the current window.
+    At(u64),
+}
+
+impl CompactAtTokens {
+    /// Parse the ACP `_meta.querymt.compactAtTokens` value.
+    #[must_use]
+    pub fn from_wire(value: Option<&serde_json::Value>) -> Self {
+        match value {
+            None => Self::Unknown,
+            Some(serde_json::Value::Null) => Self::Disabled,
+            Some(v) => v
+                .as_u64()
+                .filter(|&n| n > 0)
+                .map(Self::At)
+                .unwrap_or(Self::Unknown),
+        }
+    }
+
+    /// The JSON value to put under [`COMPACT_AT_TOKENS_META_KEY`], or `None`
+    /// to omit the key.
+    #[must_use]
+    pub fn to_wire(self) -> Option<serde_json::Value> {
+        match self {
+            Self::Unknown => None,
+            Self::Disabled => Some(serde_json::Value::Null),
+            Self::At(n) => Some(serde_json::Value::from(n)),
+        }
+    }
+
+    /// The token point when known.
+    #[must_use]
+    pub fn tokens(self) -> Option<u64> {
+        match self {
+            Self::At(n) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+impl From<crate::events::CompactAtRecord> for CompactAtTokens {
+    fn from(record: crate::events::CompactAtRecord) -> Self {
+        match record {
+            crate::events::CompactAtRecord::Disabled => Self::Disabled,
+            crate::events::CompactAtRecord::At { tokens } if tokens > 0 => Self::At(tokens),
+            crate::events::CompactAtRecord::At { .. } => Self::Unknown,
+        }
+    }
+}
+
 /// `_meta.querymt` key on compaction updates holding the context size around
 /// the compaction: `tokensBefore` and, once known, `tokensAfter`.
 pub const COMPACTION_META_KEY: &str = "compaction";
@@ -1270,6 +1337,43 @@ mod tests {
             SessionUpdate::CursorUpdate(update) => update,
             other => panic!("expected a cursor update, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn compact_at_tokens_three_wire_shapes() {
+        use serde_json::json;
+        assert_eq!(CompactAtTokens::from_wire(None), CompactAtTokens::Unknown);
+        assert_eq!(
+            CompactAtTokens::from_wire(Some(&json!(null))),
+            CompactAtTokens::Disabled
+        );
+        assert_eq!(
+            CompactAtTokens::from_wire(Some(&json!(850_000))),
+            CompactAtTokens::At(850_000)
+        );
+        assert_eq!(
+            CompactAtTokens::from_wire(Some(&json!(0))),
+            CompactAtTokens::Unknown
+        );
+        assert_eq!(
+            CompactAtTokens::from_wire(Some(&json!("850000"))),
+            CompactAtTokens::Unknown
+        );
+        assert_eq!(CompactAtTokens::Unknown.to_wire(), None);
+        assert_eq!(CompactAtTokens::Disabled.to_wire(), Some(json!(null)));
+        assert_eq!(CompactAtTokens::At(150_000).to_wire(), Some(json!(150_000)));
+        // Old agent: no key. Old app: extra key ignored by unknown-field-tolerant clients.
+        let old_agent = json!({ "querymt": { "usage": { "version": 1 } } });
+        assert_eq!(
+            CompactAtTokens::from_wire(old_agent["querymt"].get(COMPACT_AT_TOKENS_META_KEY)),
+            CompactAtTokens::Unknown
+        );
+        let mut querymt = serde_json::Map::new();
+        querymt.insert(COMPACT_AT_TOKENS_META_KEY.to_string(), json!(null));
+        assert_eq!(
+            CompactAtTokens::from_wire(querymt.get(COMPACT_AT_TOKENS_META_KEY)),
+            CompactAtTokens::Disabled
+        );
     }
 
     #[test]

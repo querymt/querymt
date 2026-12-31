@@ -1881,7 +1881,8 @@ pub(crate) fn scope_ext_response_cursor_updates(
 // session switched to.
 pub use querymt_agent_core::replay::{
     ACCOUNTING_META_KEY as QUERYMT_ACCOUNTING_META_KEY,
-    CONTEXT_INVALIDATED_META_KEY as QUERYMT_CONTEXT_INVALIDATED_META_KEY,
+    COMPACT_AT_TOKENS_META_KEY as QUERYMT_COMPACT_AT_TOKENS_META_KEY,
+    CONTEXT_INVALIDATED_META_KEY as QUERYMT_CONTEXT_INVALIDATED_META_KEY, CompactAtTokens,
     MODEL_META_KEY as QUERYMT_MODEL_META_KEY,
 };
 
@@ -1893,6 +1894,7 @@ fn model_changed_update(
     model: &str,
     node: Option<&str>,
     context_limit: Option<u64>,
+    compact_at: CompactAtTokens,
 ) -> SessionUpdate {
     let mut selected = serde_json::Map::new();
     selected.insert("provider".to_owned(), provider.into());
@@ -1903,12 +1905,19 @@ fn model_changed_update(
     if let Some(limit) = context_limit {
         selected.insert("contextLimit".to_owned(), limit.into());
     }
+    let mut querymt = serde_json::Map::from_iter([
+        (
+            QUERYMT_CONTEXT_INVALIDATED_META_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        ),
+        (QUERYMT_MODEL_META_KEY.to_string(), selected.into()),
+    ]);
+    if let Some(value) = compact_at.to_wire() {
+        querymt.insert(QUERYMT_COMPACT_AT_TOKENS_META_KEY.to_string(), value);
+    }
     let meta = serde_json::Map::from_iter([(
         QUERYMT_META_NAMESPACE.to_string(),
-        serde_json::json!({
-            QUERYMT_CONTEXT_INVALIDATED_META_KEY: true,
-            QUERYMT_MODEL_META_KEY: selected,
-        }),
+        serde_json::Value::Object(querymt),
     )]);
     SessionUpdate::SessionInfoUpdate(SessionInfoUpdate::new().meta(meta))
 }
@@ -1954,6 +1963,8 @@ struct SessionUsageProjection {
     provider_seq: Option<i64>,
     /// The model `provider_seq` selected; see [`ModelIdentity`].
     model: Option<ModelIdentity>,
+    /// Effective auto-compact point for the current selection.
+    compact_at: CompactAtTokens,
     history_loaded: bool,
     /// Main requests that happened before a windowed load's first event.
     prior_requests: u64,
@@ -2089,18 +2100,23 @@ impl SessionUsageProjection {
                 provider,
                 model,
                 context_limit,
+                compact_at,
                 ..
             } => {
                 if self.provider_seq.is_none_or(|previous| seq > previous) {
                     self.context_limit = *context_limit;
+                    let switched = self.selects_other_model(kind);
                     // Only another model makes the last measurement stale.
-                    if self.selects_other_model(kind) {
+                    if switched {
                         self.model = Some(ModelIdentity {
                             provider: provider.clone(),
                             model: model.clone(),
                             context_limit: *context_limit,
                         });
                         self.provider_seq = Some(seq);
+                        self.compact_at = compact_at.map(CompactAtTokens::from).unwrap_or_default();
+                    } else if let Some(record) = compact_at {
+                        self.compact_at = CompactAtTokens::from(*record);
                     }
                 }
                 false
@@ -2172,6 +2188,9 @@ impl SessionUsageProjection {
             && let Ok(value) = serde_json::to_value(snapshot)
         {
             querymt.insert(QUERYMT_ACCOUNTING_META_KEY.to_string(), value);
+        }
+        if let Some(value) = self.compact_at.to_wire() {
+            querymt.insert(QUERYMT_COMPACT_AT_TOKENS_META_KEY.to_string(), value);
         }
         (!querymt.is_empty()).then(|| {
             serde_json::Map::from_iter([(
@@ -3190,6 +3209,7 @@ impl AcpLiveEventTranslator {
                         model,
                         provider_node_id.as_deref(),
                         *context_limit,
+                        usage.compact_at,
                     ));
                 }
                 if let Some(options) = config.snapshot() {
@@ -8857,6 +8877,7 @@ mod session_update_tests {
                 context_limit: limit,
                 provider_node_id: None,
                 model_id: None,
+                compact_at: None,
             },
         )
     }
@@ -9495,6 +9516,7 @@ mod session_update_tests {
                 context_limit: None,
                 provider_node_id: Some("provider-node".into()),
                 model_id: None,
+                compact_at: None,
             },
         );
         let mut translator = AcpLiveEventTranslator::new();
@@ -9947,6 +9969,100 @@ mod session_update_tests {
         let compacted = serde_json::to_value(projection.usage_update(100).unwrap()).unwrap();
         assert_eq!(compacted["used"], 100);
         assert_eq!(compacted["_meta"]["querymt"]["usage"], *usage);
+    }
+
+    fn provider_changed_at(
+        seq: i64,
+        limit: Option<u64>,
+        compact_at: Option<querymt_agent_core::events::CompactAtRecord>,
+    ) -> EventEnvelope {
+        envelope(
+            seq,
+            AgentEventKind::ProviderChanged {
+                provider: "local".to_string(),
+                model: "m".to_string(),
+                config_id: 1,
+                context_limit: limit,
+                provider_node_id: None,
+                model_id: None,
+                compact_at,
+            },
+        )
+    }
+
+    #[test]
+    fn usage_update_carries_compact_at_tokens_from_the_selection() {
+        use querymt_agent_core::events::CompactAtRecord;
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.translate_updates(&provider_changed_at(
+            1,
+            Some(200_000),
+            Some(CompactAtRecord::At { tokens: 150_000 }),
+        ));
+        translator.translate_updates(&request_with_tokens(2));
+        let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(3))[0])
+            .unwrap();
+        assert_eq!(value["size"], 200_000);
+        assert_eq!(value["_meta"]["querymt"]["compactAtTokens"], 150_000);
+
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.translate_updates(&provider_changed_at(
+            1,
+            Some(200_000),
+            Some(CompactAtRecord::Disabled),
+        ));
+        translator.translate_updates(&request_with_tokens(2));
+        let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(3))[0])
+            .unwrap();
+        assert!(value["_meta"]["querymt"]["compactAtTokens"].is_null());
+
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.translate_updates(&provider_changed(1, Some(200_000)));
+        translator.translate_updates(&request_with_tokens(2));
+        let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(3))[0])
+            .unwrap();
+        assert!(value["_meta"]["querymt"].get("compactAtTokens").is_none());
+    }
+
+    #[test]
+    fn a_new_window_without_compact_at_does_not_keep_a_stale_mark() {
+        use querymt_agent_core::events::CompactAtRecord;
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.translate_updates(&provider_changed_at(
+            1,
+            Some(200_000),
+            Some(CompactAtRecord::At { tokens: 150_000 }),
+        ));
+        translator.translate_updates(&request_with_tokens(2));
+        let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(3))[0])
+            .unwrap();
+        assert_eq!(value["_meta"]["querymt"]["compactAtTokens"], 150_000);
+
+        translator.translate_updates(&provider_changed(4, Some(100_000)));
+        translator.translate_updates(&request_with_tokens(5));
+        let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(6))[0])
+            .unwrap();
+        assert!(
+            value["_meta"]["querymt"].get("compactAtTokens").is_none(),
+            "missing compact_at on a new window is unknown, not the old point: {value}"
+        );
+        assert_eq!(value["size"], 100_000);
+    }
+
+    #[test]
+    fn same_model_same_window_without_compact_at_keeps_the_known_point() {
+        use querymt_agent_core::events::CompactAtRecord;
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.translate_updates(&provider_changed_at(
+            1,
+            Some(200_000),
+            Some(CompactAtRecord::At { tokens: 150_000 }),
+        ));
+        translator.translate_updates(&provider_changed(2, Some(200_000)));
+        translator.translate_updates(&request_with_tokens(3));
+        let value = serde_json::to_value(&translator.translate_updates(&request_with_tokens(4))[0])
+            .unwrap();
+        assert_eq!(value["_meta"]["querymt"]["compactAtTokens"], 150_000);
     }
 
     #[test]
@@ -11518,6 +11634,7 @@ mod session_update_tests {
                     context_limit: Some(100),
                     provider_node_id: None,
                     model_id: None,
+                    compact_at: None,
                 },
             ),
             agent_event(

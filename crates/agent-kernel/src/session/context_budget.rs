@@ -19,8 +19,10 @@
 //! cap to the room that is left. Everything here is a pure function of its
 //! arguments.
 
-use crate::middleware::ModelProfile;
+use crate::middleware::{ContextPolicy, ModelProfile};
 use querymt::chat::GenerationOptions;
+use querymt_agent_protocol_types::events::CompactAtRecord;
+use querymt_agent_protocol_types::replay::CompactAtTokens;
 
 /// The least room kept free of the window for the reply. The window is
 /// divided by this only when it is large enough to give it up
@@ -175,6 +177,75 @@ pub(crate) fn output_headroom(window: u64, reserve: u32) -> u64 {
 /// our estimate. Prompt and reply are both fitted into this.
 pub(crate) fn usable_window(window: u64) -> u64 {
     window - window * WINDOW_HEADROOM_PERCENT / 100
+}
+
+/// The window a request is fitted to: a limit set by hand, else the model's
+/// published window. A zero window is no window.
+pub(crate) fn fit_window(published: Option<u64>, policy: Option<&ContextPolicy>) -> Option<u64> {
+    policy
+        .and_then(|policy| policy.manual_window)
+        .map(|window| window as u64)
+        .filter(|&window| window > 0)
+        .or(published.filter(|&window| window > 0))
+}
+
+/// The window compaction is planned against: [`fit_window`], else the
+/// middleware fallback for a model that publishes none.
+pub(crate) fn planned_window(
+    published: Option<u64>,
+    policy: Option<&ContextPolicy>,
+) -> Option<u64> {
+    fit_window(published, policy).or_else(|| {
+        policy
+            .map(|policy| policy.fallback_window as u64)
+            .filter(|&window| window > 0)
+    })
+}
+
+/// The session-level auto-compact point for clients.
+///
+/// Auto off is [`CompactAtTokens::Disabled`] even without a window: a
+/// restricted turn is not this. A known point is emitted only when the
+/// window and model profile are authoritative, using [`ceiling`] with
+/// default generation options (no per-request overrides).
+pub(crate) fn compact_at_tokens(
+    auto: bool,
+    published_window: Option<u64>,
+    policy: Option<&ContextPolicy>,
+    profile: Option<&ModelProfile>,
+) -> CompactAtTokens {
+    if !auto {
+        return CompactAtTokens::Disabled;
+    }
+    let Some(profile) = profile else {
+        return CompactAtTokens::Unknown;
+    };
+    let Some(window) = planned_window(published_window, policy) else {
+        return CompactAtTokens::Unknown;
+    };
+    let reserve = output_reserve(GenerationOptions::default(), profile);
+    let fits_output =
+        fit_window(published_window, policy).is_some() && profile.capabilities.options.max_tokens;
+    let fixed_reserve = if fits_output { 0 } else { reserve };
+    let percent = policy.and_then(|policy| policy.compact_at_percent);
+    match ceiling(window, percent, reserve, fixed_reserve) {
+        0 => CompactAtTokens::Unknown,
+        tokens => CompactAtTokens::At(tokens),
+    }
+}
+
+/// Journal form of [`compact_at_tokens`]: `None` is unknown (omit the field).
+pub(crate) fn compact_at_record(
+    auto: bool,
+    published_window: Option<u64>,
+    policy: Option<&ContextPolicy>,
+    profile: Option<&ModelProfile>,
+) -> Option<CompactAtRecord> {
+    match compact_at_tokens(auto, published_window, policy, profile) {
+        CompactAtTokens::Unknown => None,
+        CompactAtTokens::Disabled => Some(CompactAtRecord::Disabled),
+        CompactAtTokens::At(tokens) => Some(CompactAtRecord::At { tokens }),
+    }
 }
 
 /// The prompt size at which a request is compacted before it is sent.
@@ -475,5 +546,159 @@ mod tests {
                 "{prompt} should be past the ceiling of a {window} window"
             );
         }
+    }
+
+    fn policy(percent: Option<u32>, fallback: usize, manual: Option<usize>) -> ContextPolicy {
+        ContextPolicy {
+            compact_at_percent: percent,
+            fallback_window: fallback,
+            manual_window: manual,
+        }
+    }
+
+    fn profile(max_tokens: bool, cap: u32) -> ModelProfile {
+        let support = if max_tokens {
+            querymt::chat::GenerationOptionSupport::ALL
+        } else {
+            querymt::chat::GenerationOptionSupport::NONE
+        };
+        ModelProfile {
+            caps: Some(querymt_agent_services::model_heuristics::OutputCaps {
+                initial: cap,
+                ceiling: cap,
+            }),
+            capabilities: querymt::chat::ChatCapabilities::NONE.with_options(support),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn compact_at_is_75_percent_when_the_reservation_is_fitted() {
+        // 200k window, 85%, 64k reserve, fitted output: 150,000 = 75%.
+        assert_eq!(ceiling(200_000, Some(85), 64_000, 0), 150_000);
+        let point = compact_at_tokens(
+            true,
+            Some(200_000),
+            Some(&policy(Some(85), 200_000, None)),
+            Some(&profile(true, 64_000)),
+        );
+        assert_eq!(point, CompactAtTokens::At(150_000));
+    }
+
+    #[test]
+    fn compact_at_is_74_percent_when_the_reservation_cannot_be_fitted() {
+        // Same numbers, unfitted reserve: 148,000 = 74%.
+        assert_eq!(ceiling(200_000, Some(85), 64_000, 64_000), 148_000);
+        let point = compact_at_tokens(
+            true,
+            Some(200_000),
+            Some(&policy(Some(85), 200_000, None)),
+            Some(&profile(false, 64_000)),
+        );
+        assert_eq!(point, CompactAtTokens::At(148_000));
+    }
+
+    #[test]
+    fn compact_at_million_window_keeps_the_percentage() {
+        assert_eq!(ceiling(1_000_000, Some(85), 64_000, 0), 850_000);
+        let point = compact_at_tokens(
+            true,
+            Some(1_000_000),
+            Some(&policy(Some(85), 1_000_000, None)),
+            Some(&profile(true, 64_000)),
+        );
+        assert_eq!(point, CompactAtTokens::At(850_000));
+    }
+
+    #[test]
+    fn compact_at_is_disabled_when_auto_is_off() {
+        assert_eq!(
+            compact_at_tokens(
+                false,
+                Some(200_000),
+                Some(&policy(Some(85), 200_000, None)),
+                None
+            ),
+            CompactAtTokens::Disabled
+        );
+        assert_eq!(
+            compact_at_record(false, None, None, None),
+            Some(CompactAtRecord::Disabled)
+        );
+    }
+
+    #[test]
+    fn compact_at_is_unknown_without_a_window_or_profile() {
+        assert_eq!(
+            compact_at_tokens(true, None, None, Some(&profile(true, 64_000))),
+            CompactAtTokens::Unknown
+        );
+        assert_eq!(
+            compact_at_tokens(true, Some(0), None, Some(&profile(true, 64_000))),
+            CompactAtTokens::Unknown
+        );
+        assert_eq!(
+            compact_at_tokens(
+                true,
+                Some(200_000),
+                Some(&policy(Some(85), 200_000, None)),
+                None
+            ),
+            CompactAtTokens::Unknown
+        );
+        assert_eq!(compact_at_record(true, Some(200_000), None, None), None);
+    }
+
+    #[test]
+    fn a_smaller_reserve_raises_the_point() {
+        assert_eq!(ceiling(200_000, Some(85), 16_000, 0), 170_000);
+        let point = compact_at_tokens(
+            true,
+            Some(200_000),
+            Some(&policy(Some(85), 200_000, None)),
+            Some(&profile(true, 16_000)),
+        );
+        assert_eq!(point, CompactAtTokens::At(170_000));
+    }
+
+    #[test]
+    fn published_point_matches_a_normal_turn_and_ignores_request_overrides() {
+        let policy = policy(Some(85), 200_000, None);
+        let profile = profile(true, 64_000);
+        // A normal turn: no per-request max_tokens, same reserve as the session cap.
+        let session_reserve = output_reserve(GenerationOptions::default(), &profile);
+        assert_eq!(
+            session_reserve,
+            output_reserve(querymt::chat::GenerationOptions::NONE, &profile)
+        );
+        assert_eq!(session_reserve, 64_000);
+        let published = compact_at_tokens(true, Some(200_000), Some(&policy), Some(&profile));
+        assert_eq!(
+            published,
+            CompactAtTokens::At(ceiling(200_000, Some(85), session_reserve, 0,))
+        );
+        assert_eq!(published, CompactAtTokens::At(150_000));
+        assert_ne!(published.tokens(), Some(200_000 * 85 / 100));
+        // A one-off max_tokens would change RequestFit's reserve, not the marker.
+        let request = querymt::chat::GenerationOptions::NONE.with_max_tokens(16_000);
+        assert_eq!(output_reserve(request, &profile), 16_000);
+        assert_eq!(
+            compact_at_tokens(true, Some(200_000), Some(&policy), Some(&profile)),
+            CompactAtTokens::At(150_000)
+        );
+    }
+
+    #[test]
+    fn a_restricted_turn_does_not_publish_disabled() {
+        let policy = policy(Some(85), 200_000, None);
+        let profile = profile(true, 64_000);
+        assert_eq!(
+            compact_at_tokens(true, Some(200_000), Some(&policy), Some(&profile)),
+            CompactAtTokens::At(150_000)
+        );
+        assert_eq!(
+            compact_at_tokens(false, Some(200_000), Some(&policy), Some(&profile)),
+            CompactAtTokens::Disabled
+        );
     }
 }

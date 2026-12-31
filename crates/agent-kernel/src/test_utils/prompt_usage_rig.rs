@@ -36,6 +36,8 @@ pub struct MockProvider {
     pub hung: Arc<Notify>,
     /// The context window the provider reports, when it reports one.
     pub window: Option<std::num::NonZeroU64>,
+    /// Session `max_tokens` written into the LLM config (output reserve).
+    pub reserve: Option<u32>,
 }
 
 #[async_trait]
@@ -119,11 +121,22 @@ pub async fn session_reporting(
     continues: usize,
     script: impl Fn(usize) -> Step + Send + Sync + 'static,
 ) -> (UndoTestFixture, String, MockProvider) {
+    session_reporting_reserved(window, None, continues, script).await
+}
+
+/// Like [`session_reporting`], with an explicit session output reserve.
+pub async fn session_reporting_reserved(
+    window: Option<u64>,
+    reserve: Option<u32>,
+    continues: usize,
+    script: impl Fn(usize) -> Step + Send + Sync + 'static,
+) -> (UndoTestFixture, String, MockProvider) {
     let provider = MockProvider {
         script: Arc::new(script),
         requests: Arc::new(AtomicUsize::new(0)),
         hung: Arc::new(Notify::new()),
         window: window.and_then(std::num::NonZeroU64::new),
+        reserve,
     };
     // The end of every run is continued `continues` times; later runs finish
     // at once (the script is exhausted into `Finish`).
@@ -146,12 +159,14 @@ pub async fn session_reporting(
         .await
         .expect("session")
         .public_id;
+    let mut params = querymt::LLMParams::new()
+        .provider("mock")
+        .model("mock-model");
+    if let Some(reserve) = provider.reserve {
+        params = params.max_tokens(reserve);
+    }
     let llm_config = store
-        .create_or_get_llm_config(
-            &querymt::LLMParams::new()
-                .provider("mock")
-                .model("mock-model"),
-        )
+        .create_or_get_llm_config(&params)
         .await
         .expect("llm config");
     store

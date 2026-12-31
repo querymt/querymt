@@ -20,7 +20,8 @@ use crate::middleware::{
     calculate_context_tokens,
 };
 use crate::session::context_budget::{
-    PromptBasis, PromptSize, ceiling as budget_ceiling, fit_output, output_reserve,
+    PromptBasis, PromptSize, ceiling as budget_ceiling, fit_output, fit_window, output_reserve,
+    planned_window,
 };
 use anyhow::Context as _;
 use futures_util::Stream;
@@ -434,19 +435,11 @@ impl RequestFit {
         let published_window = (context_window != u32::MAX).then_some(u64::from(context_window));
         // A limit set by hand is the window; else the model's own. Both are
         // real, and the output cap is fitted to them. A limit of 0 is no
-        // limit, as the context middleware reads it.
-        let fit_window = policy
-            .and_then(|policy| policy.manual_window)
-            .map(|window| window as u64)
-            .filter(|&window| window > 0)
-            .or(published_window);
-        // Else the middleware's fallback for a model that publishes none: a
-        // guess, planned with but never fitted to.
-        let window = fit_window.or_else(|| {
-            policy
-                .map(|policy| policy.fallback_window as u64)
-                .filter(|&window| window > 0)
-        });
+        // limit, as the context middleware reads it. Else the middleware's
+        // fallback for a model that publishes none: a guess, planned with
+        // but never fitted to.
+        let fit_window = fit_window(published_window, policy.as_ref());
+        let window = planned_window(published_window, policy.as_ref());
         // The compaction threshold applies only when the run can compact:
         // otherwise a request is stopped only when no reply fits at all.
         let can_compact = config.execution_policy.compaction.auto && !env.policy().restricted;
