@@ -57,6 +57,47 @@ or has a non-table `services` value, `qmtcode` logs the problem and continues
 serving with all global services disabled. Unknown service names are logged
 and ignored. Other top-level tables do not configure services.
 
+### Session titles
+
+The `session_title` service writes titles for sessions. One model serves the
+sessions of all profiles; a profile cannot set its own.
+
+!!! warning "What is sent to the title model"
+
+    Turning this on sends the beginning of **every** eligible session to the
+    title model, also from profiles that you keep on local models on purpose.
+    **Regenerate title** sends recent visible text of that session. Choose a
+    local title model if this text must not leave your machine.
+
+Add this to `~/.qmt/config.toml` (or the directory described above) and restart
+`qmtcode`:
+
+```toml
+[services.session_title]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+# Optional: low, medium, high or max. Omit it for the model's default.
+# reasoning_effort = "low"
+```
+
+`provider` is a provider that `qmtcode` can already use, with its usual key or
+login. The chat model or a mesh peer is never used instead.
+
+A new session gets one attempt, in the background, after its first turn that
+completes. Existing, delegated, forked and scheduled sessions get none, and a
+failed attempt is not repeated. A request contains at most 4,096 characters of
+your prompts and the final answers. It contains no attachments, tool data or
+reasoning. A prompt made by a slash command counts with its expanded text. The
+cost is recorded for the session, apart from its chat turns.
+
+A title that you set yourself always wins. **Regenerate title** then keeps yours
+and saves the new one below it; **Reset to default** shows it.
+
+To turn the service off, remove the section or add `enable = false`, and restart.
+Titles that exist are kept. An invalid section, such as one with a missing `model`
+or the key `enabled`, turns off only this service and is logged. If a request
+fails or takes more than 15 seconds, the title stays as it was.
+
 ## Loading Configuration
 
 ### From File

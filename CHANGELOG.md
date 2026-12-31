@@ -10,6 +10,14 @@
 - **BREAKING (ACP discovery):** hosted ACP stdio and WebSocket connections now
   list `querymt/services/list` and `querymt/services/call` in capabilities, even
   when the process has no service registrations. Unhosted agents are unchanged.
+- **Session titles from a model of your choice.** `[services.session_title]` in
+  `config.toml` names one provider and model that titles the sessions of all
+  profiles: once after the first completed turn of a new session, and again with
+  **Regenerate title** in the **Edit title** row of QueryMT Desktop. Off by
+  default. Turning it on sends the beginning of every eligible session to that
+  model, also from profiles that use local models. Titles you set yourself always
+  win. **BREAKING (accounting):** title requests are recorded with the new purpose
+  `session_title`; consumers of accounting records must accept it.
 - **`/worktree gc` shows a report card in QueryMT Desktop.** The reply is a headline
   with the number of worktrees per outcome (and a `dry run` mark), one collapsible
   section per outcome (removed, checkout missing, refs expired) and one per reason
