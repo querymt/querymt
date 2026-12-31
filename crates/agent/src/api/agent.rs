@@ -194,6 +194,7 @@ pub struct AgentBuilder {
     require_skills_for_skill_tool: bool,
     /// Optional pre-built infrastructure (plugin registry + storage).
     infra: Option<AgentInfra>,
+    global_services: Option<crate::global_services::ServiceRegistry>,
     #[cfg(feature = "remote")]
     mesh: Option<Mesh>,
     #[cfg(feature = "remote")]
@@ -259,6 +260,7 @@ impl AgentBuilder {
             require_skills_for_skill_tool: false,
             delegate_error: None,
             infra: None,
+            global_services: None,
             #[cfg(feature = "remote")]
             mesh: None,
             #[cfg(feature = "remote")]
@@ -564,6 +566,14 @@ impl AgentBuilder {
     /// SQLite at the default db path).
     pub fn infra(mut self, infra: AgentInfra) -> Self {
         self.infra = Some(infra);
+        self
+    }
+
+    pub(crate) fn with_global_services(
+        mut self,
+        registry: Option<crate::global_services::ServiceRegistry>,
+    ) -> Self {
+        self.global_services = registry;
         self
     }
 
@@ -1244,13 +1254,16 @@ impl AgentBuilder {
         // extension, ahead of everything the root lists (deviations.md
         // DEV-185): it goes in `leading`, which `build_root` lists ahead of
         // the delegation extension (DEV-187).
-        let leading = vec![
+        let mut leading = vec![
             crate::delivery::Delivery::factory(),
             crate::profile_methods::Profiles::factory(),
             crate::tool_images::ToolImages::factory(),
             crate::plugins::Plugins::factory(),
             querymt_agent_acp::extension::factory(),
         ];
+        if let Some(registry) = self.global_services {
+            leading.push(crate::global_services::ServicesExtension::factory(registry));
+        }
         // The mesh's part of delegation: the routing of delegates that run on
         // a peer (built only when delegation is on). The members join the
         // mesh through the mesh's member installer, when the root joins it.

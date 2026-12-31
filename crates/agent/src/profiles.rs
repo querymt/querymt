@@ -749,6 +749,7 @@ pub fn ensure_unique_profile_ids(profiles: &[ProfileMetadata]) -> Result<()> {
 pub struct ProfileRuntimeManager<C = Arc<dyn ProfileCatalog>> {
     catalog: C,
     shared_infra: AgentInfra,
+    global_services: Option<crate::global_services::ServiceRegistry>,
     // NOTE: This is a server-wide default profile shared by all UI connections.
     // Per-connection profile selection would need to live in ConnectionState and be threaded into
     // profile resolution for new sessions; existing session bindings should remain authoritative.
@@ -807,6 +808,7 @@ where
         Self {
             catalog,
             shared_infra,
+            global_services: None,
             active_profile_id: Mutex::new(active_profile_id),
             runtimes: Mutex::new(HashMap::new()),
             building_runtimes: Mutex::new(HashMap::new()),
@@ -907,6 +909,14 @@ where
         self.runtime_for_profile(&profile_id).await
     }
 
+    pub(crate) fn with_global_services(
+        mut self,
+        registry: crate::global_services::ServiceRegistry,
+    ) -> Self {
+        self.global_services = Some(registry);
+        self
+    }
+
     pub async fn runtime_for_profile(&self, profile_id: &str) -> Result<Arc<ProfileRuntime>> {
         loop {
             if self.shutdown.load(Ordering::Acquire) {
@@ -941,6 +951,7 @@ where
                             self.shared_infra.clone(),
                             self.dotagents_workspace.clone(),
                             self.shared_oauth_servers.clone(),
+                            self.global_services.clone(),
                         )
                         .await?,
                     );
@@ -1543,6 +1554,7 @@ impl ProfileRuntimeManager<Arc<dyn ProfileCatalog>> {
         Self {
             catalog,
             shared_infra,
+            global_services: None,
             shared_oauth_servers,
             active_profile_id: Mutex::new(profile_id.clone()),
             runtimes: Mutex::new(HashMap::from([(profile_id.clone(), Arc::new(runtime))])),
@@ -1566,6 +1578,7 @@ async fn build_profile_runtime(
     mut shared_infra: AgentInfra,
     dotagents_workspace: Option<PathBuf>,
     shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
+    global_services: Option<crate::global_services::ServiceRegistry>,
 ) -> Result<ProfileRuntime> {
     let metadata = document.metadata;
     let provider_lock = if document.provider_mode == ProfileProviderMode::Legacy {
@@ -1589,6 +1602,7 @@ async fn build_profile_runtime(
         .with_profile_id(metadata.id.clone())
         .with_profile_provider_check(document.provider_mode)
         .with_shared_oauth_servers(shared_oauth_servers)
+        .with_global_services(global_services)
         .infra(shared_infra)
         .build()
         .await?;
