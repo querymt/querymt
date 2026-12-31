@@ -16,6 +16,39 @@ fn last<'a>(plan: &'a RunPlan, key: &str) -> Option<&'a Value> {
 }
 
 #[tokio::test]
+async fn invalid_saved_vllm_recipe_reports_the_option_error_by_id() {
+    let fx = Fx::new();
+    let store = &fx.env.store;
+    std::fs::create_dir_all(store.dir()).unwrap();
+    for (id, factory, reference) in [
+        ("bad-vllm", "vllm_cpp+test", "hf:o/r"),
+        ("bad-llama", "llama_cpp", "hf:o/r:m.gguf"),
+    ] {
+        std::fs::write(
+            store.path_of(id),
+            format!("format = 1\nid = '{id}'\ntitle = 'Test'\n[provider]\nfactory = '{factory}'\n[model]\nref = '{reference}'\n[config]\nn_ctx = -1\n"),
+        ).unwrap();
+    }
+    let mut input = input();
+    input.recipe = Some("bad-vllm".into());
+    assert_eq!(
+        plan_run(&input, &fx.env, &fx.providers)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "`config.n_ctx`: use `max_model_len` for vllm_cpp"
+    );
+    input.recipe = Some("bad-llama".into());
+    assert_eq!(
+        plan_run(&input, &fx.env, &fx.providers)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "no recipe with the id `bad-llama` is saved or in a catalog"
+    );
+}
+
+#[tokio::test]
 async fn named_provider_runs_a_ready_variant() {
     let mut fx = Fx::new();
     let commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
