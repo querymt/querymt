@@ -16,8 +16,9 @@
   **Regenerate title** in the **Edit title** row of QueryMT Desktop. Off by
   default. Turning it on sends the beginning of every eligible session to that
   model, also from profiles that use local models. Titles you set yourself always
-  win. **BREAKING (accounting):** title requests are recorded with the new purpose
-  `session_title`; consumers of accounting records must accept it.
+  win. Accounting records of title requests have `purpose: "compaction"` and the new
+  optional field `service: "session_title"`, so earlier versions can still read
+  the session; they count the cost as compaction.
 - **`/worktree gc` shows a report card in QueryMT Desktop.** The reply is a headline
   with the number of worktrees per outcome (and a `dry run` mark), one collapsible
   section per outcome (removed, checkout missing, refs expired) and one per reason

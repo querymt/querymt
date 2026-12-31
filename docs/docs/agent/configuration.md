@@ -83,12 +83,14 @@ model = "claude-haiku-4-5"
 `provider` is a provider that `qmtcode` can already use, with its usual key or
 login. The chat model or a mesh peer is never used instead.
 
-A new session gets one attempt, in the background, after its first turn that
-completes. Existing, delegated, forked and scheduled sessions get none, and a
-failed attempt is not repeated. A request contains at most 4,096 characters of
-your prompts and the final answers. It contains no attachments, tool data or
-reasoning. A prompt made by a slash command counts with its expanded text. The
-cost is recorded for the session, apart from its chat turns.
+A new session gets one attempt, in the background, after its first turn with
+text that completes. Delegated, forked and scheduled sessions get none. Neither
+do conversations from before you turned the service on, even if you continue
+them; use **Regenerate title** there. A failed attempt is not repeated. A
+request contains at most 4,096 characters of your prompts and the final answers.
+It contains no attachments, tool data or reasoning. A prompt made by a slash
+command counts with its expanded text. The cost is recorded for the session,
+apart from its chat turns.
 
 A title that you set yourself always wins. **Regenerate title** then keeps yours
 and saves the new one below it; **Reset to default** shows it.

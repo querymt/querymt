@@ -8,6 +8,7 @@
 | ACP method `querymt/session/regenerateTitle` | Service operation `regenerate` | No second endpoint |
 | Regenerating clears a manual name | The name stays; the new title is kept below it and the user is told | Manual titles always win |
 | Usage charged to the turn that ended | A maintenance cycle of the same session | The turn is over, and its price limit should not count a title |
+| New `purpose` value `session_title` on the wire | `compaction` with `service: "session_title"` | Earlier versions fail on an unknown purpose and could not open the session |
 | Four concurrent jobs, one per session | No limit | A session has one automatic attempt; the revision settles concurrent requests |
 | Bounded SQL that decodes message JSON | The normal history reader | Message content can be stored in blobs now |
 | Per-request output limits of 96 or 2,048 tokens | One limit of 2,048 set on the provider | One rule; the title length is checked anyway |

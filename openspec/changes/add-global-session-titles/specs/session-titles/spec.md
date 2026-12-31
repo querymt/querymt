@@ -15,7 +15,7 @@
 - **THEN** turns complete as before and no other model is asked for a title
 
 ### Requirement: A new session gets one automatic attempt
-The first interactive turn that completes successfully in a new unnamed root session created on this node SHALL start one title request in the background. The request SHALL NOT delay the reply or later prompts. The attempt SHALL NOT be repeated after a failure, a later turn or a restart. Delegated, forked, scheduled and previously stored sessions SHALL NOT get one.
+The first completed interactive turn with text in a new unnamed root session created on this node SHALL start one background title request from its opening prompt and answer. It SHALL NOT delay the reply or later prompts, or be repeated after a failure, later turn or restart. Delegated, forked and scheduled sessions, and those with such a turn from before the service was on, SHALL NOT get one.
 
 #### Scenario: Chat continues while a title is pending
 - **WHEN** the title model is slow and the user sends another prompt
@@ -25,17 +25,31 @@ The first interactive turn that completes successfully in a new unnamed root ses
 - **WHEN** the title request fails and the session is used again, also after a restart
 - **THEN** the initial prompt stays the title and no second automatic request is made
 
+#### Scenario: Turning the service on does not send old conversations
+- **GIVEN** a session had a completed turn while the service was missing, disabled or invalid
+- **WHEN** the service is turned on and the session continues
+- **THEN** no title is requested until the user regenerates it
+
+#### Scenario: Steering in the first turn
+- **WHEN** the user steers the first turn while it runs
+- **THEN** one request is made, with the opening prompt and without the steering text
+
 #### Scenario: Turns that do not count
 - **WHEN** a turn fails, is cancelled, is stopped by a limit or was started by a schedule
-- **THEN** no title is requested for it
+- **THEN** no title is requested for it, and the next completed turn can still get the attempt
 
 ### Requirement: Only bounded visible text is sent
-A request SHALL hold at most 4,096 Unicode characters of user prompts and final answers, and no tools. Attachments, tool data, reasoning, system prompts, hook context, injected messages and undone turns MUST NOT be sent. It SHALL end after 15 seconds.
+A request SHALL hold at most 4,096 Unicode characters of user prompts and final answers, and no tools. Attachments, tool data, reasoning, system prompts, hook context, injected messages and undone turns MUST NOT be sent. The request, with building the provider and waiting for usage, SHALL end within 15 seconds.
 
 #### Scenario: Hidden content stays out
 - **GIVEN** a session with reasoning, images, tool calls, hook context and an undone turn
 - **WHEN** its title is regenerated
 - **THEN** the request holds only recent visible prompt and answer text
+
+#### Scenario: Injected text after a compaction
+- **GIVEN** a session was compacted and then only the report of a delegation was added
+- **WHEN** its title is regenerated
+- **THEN** the operation is rejected and no request is made
 
 ### Requirement: Manual titles always win
 The shown title SHALL be the manual name, else the generated title, else the initial prompt, in lists, search, load and live updates. A generated title SHALL be stored only if neither title changed since its request began. Resetting the name SHALL reveal the generated title without a model request.
@@ -60,11 +74,15 @@ The service SHALL offer the public operation `regenerate` with input `sessionId`
 - **THEN** the operation is rejected and no request is made
 
 ### Requirement: Title spend belongs to the session
-Every title request SHALL be recorded for its session with purpose `session_title`, including requests whose answer is unusable. It SHALL NOT count as a chat step or as context use.
+Every title request SHALL be recorded for its session as an attempt of the service `session_title`, including requests whose answer is unusable. Usage reported before a failure or after the end of the answer SHALL be included. It SHALL NOT count as a chat step or as context use. Earlier versions SHALL be able to read these records with correct session totals.
+
+#### Scenario: An earlier version opens a titled session
+- **WHEN** a version without title support loads, continues or relays a session with title spend
+- **THEN** it works, and it counts the title as auxiliary spend outside the chat turns
 
 #### Scenario: Unusable answers are recorded
 - **WHEN** the model reports usage for an answer that is no valid title
-- **THEN** the session's `session_title` spend includes it and its chat spend is unchanged
+- **THEN** the session's title spend includes it and its chat spend is unchanged
 
 ### Requirement: Desktop offers regeneration in the title row
 The **Edit title** row of the sidebar, Sessions list and session header menus SHALL have a trailing **Regenerate title** button. It SHALL close the menu and act without a dialog. It SHALL be disabled while a title change is pending or the agent has no ready title service. The old title SHALL stay visible with a pending mark until the result is shown. A failure or a kept manual title SHALL be reported in a notification.
