@@ -4055,16 +4055,62 @@
 </div>
 <h3 id="vllm_cpp">vllm_cpp</h3>
 <p>Wraps <a href="https://github.com/localai-org/vllm.cpp">vllm.cpp</a> through the <a href="https://github.com/querymt/vllm-cpp-rs"><code>vllm-cpp</code></a> bindings: a vLLM-style scheduler (continuous batching, prefix caching) that loads safetensors snapshots and GGUF files. The provider supports text chat, streaming, tool calls, cancellation, token usage and a reported context window. Text completion, embeddings, transcription, speech and image, audio or file input are not supported.</p>
-<p>There is no published image yet: build the plugin from a checkout and register the library.</p>
+<p>There is no published image yet: build the plugin from a checkout and register the library. No native runtime variables are needed.</p>
+<p><strong>Example:</strong></p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-47-1">1</a></span>
 <span class="normal"><a href="#__codelineno-47-2">2</a></span>
 <span class="normal"><a href="#__codelineno-47-3">3</a></span>
-<span class="normal"><a href="#__codelineno-47-4">4</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1"></a><span class="c1"># CPU (the build without a backend feature)</span>
-<a id="__codelineno-47-2" name="__codelineno-47-2"></a>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>qmt-vllm-cpp<span class="w"> </span>--features<span class="w"> </span>native
-<a id="__codelineno-47-3" name="__codelineno-47-3"></a><span class="c1"># NVIDIA (needs the CUDA toolkit; one SM per build)</span>
-<a id="__codelineno-47-4" name="__codelineno-47-4"></a><span class="nv">VLLM_CPP_CUDA_ARCHITECTURES</span><span class="o">=</span><span class="m">86</span><span class="w"> </span>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>qmt-vllm-cpp<span class="w"> </span>--features<span class="w"> </span>native,cuda
+<span class="normal"><a href="#__codelineno-47-4">4</a></span>
+<span class="normal"><a href="#__codelineno-47-5">5</a></span>
+<span class="normal"><a href="#__codelineno-47-6">6</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-47-2" name="__codelineno-47-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"vllm_cpp"</span>
+<a id="__codelineno-47-3" name="__codelineno-47-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/libqmt_vllm_cpp.so"</span>
+<a id="__codelineno-47-4" name="__codelineno-47-4"></a>
+<a id="__codelineno-47-5" name="__codelineno-47-5"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-47-6" name="__codelineno-47-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Qwen/Qwen3-0.6B"</span>
 </code></pre></div></td></tr></table></div>
-<p>The library is <code>target/release/libqmt_vllm_cpp.so</code> (<code>.dylib</code> on macOS).</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-48-1">1</a></span>
+<span class="normal"><a href="#__codelineno-48-2">2</a></span>
+<span class="normal"><a href="#__codelineno-48-3">3</a></span>
+<span class="normal"><a href="#__codelineno-48-4">4</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1"></a><span class="c1"># CPU (the build without a backend feature)</span>
+<a id="__codelineno-48-2" name="__codelineno-48-2"></a>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>qmt-vllm-cpp<span class="w"> </span>--features<span class="w"> </span>native
+<a id="__codelineno-48-3" name="__codelineno-48-3"></a><span class="c1"># NVIDIA (needs the CUDA toolkit; one SM per build)</span>
+<a id="__codelineno-48-4" name="__codelineno-48-4"></a><span class="nv">VLLM_CPP_CUDA_ARCHITECTURES</span><span class="o">=</span><span class="m">86</span><span class="w"> </span>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>qmt-vllm-cpp<span class="w"> </span>--features<span class="w"> </span>native,cuda
+</code></pre></div></td></tr></table></div>
+<p>The library is <code>target/release/libqmt_vllm_cpp.so</code> (<code>.dylib</code> on macOS). Register it in your <code>providers.toml</code> as shown above. The plugin build does not produce <code>qmt</code>; use an installed QueryMT CLI or build it separately with <code>cargo build --release -p querymt-cli --bin qmt</code> and use <code>target/release/qmt</code>.</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-49-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1"></a>qmt<span class="w"> </span>--provider<span class="w"> </span>vllm_cpp<span class="w"> </span><span class="s1">'What is 17 plus 25?'</span>
+</code></pre></div></td></tr></table></div>
+<p><strong>Local model recipes:</strong> Pull a format 1 recipe to cache it, then use it from the CLI or a local agent session without contacting the Hub. vLLM recipes are not offered to peers. This recipe pins a safetensors snapshot:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-50-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-50-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-50-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-50-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-50-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-50-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-50-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-50-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-50-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-50-10">10</a></span>
+<span class="normal"><a href="#__codelineno-50-11">11</a></span>
+<span class="normal"><a href="#__codelineno-50-12">12</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1"></a><span class="n">format</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
+<a id="__codelineno-50-2" name="__codelineno-50-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qwen3-06b-vllm"</span>
+<a id="__codelineno-50-3" name="__codelineno-50-3"></a><span class="n">title</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Qwen3 0.6B"</span>
+<a id="__codelineno-50-4" name="__codelineno-50-4"></a><span class="k">[provider]</span>
+<a id="__codelineno-50-5" name="__codelineno-50-5"></a><span class="n">factory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"vllm_cpp"</span>
+<a id="__codelineno-50-6" name="__codelineno-50-6"></a><span class="k">[model]</span>
+<a id="__codelineno-50-7" name="__codelineno-50-7"></a><span class="n">ref</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"hf:Qwen/Qwen3-0.6B"</span>
+<a id="__codelineno-50-8" name="__codelineno-50-8"></a><span class="n">revision</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"c1899de289a04d12100db370d81485cdf75e47ca"</span>
+<a id="__codelineno-50-9" name="__codelineno-50-9"></a><span class="k">[config]</span>
+<a id="__codelineno-50-10" name="__codelineno-50-10"></a><span class="n">max_model_len</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
+<a id="__codelineno-50-11" name="__codelineno-50-11"></a><span class="n">max_tokens</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">512</span>
+<a id="__codelineno-50-12" name="__codelineno-50-12"></a><span class="n">enable_thinking</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+</code></pre></div></td></tr></table></div>
+<p>Save the example as <code>qwen3-06b-vllm.toml</code>, then pull by path and run by id:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-51-1">1</a></span>
+<span class="normal"><a href="#__codelineno-51-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1"></a>qmt<span class="w"> </span>recipes<span class="w"> </span>pull<span class="w"> </span>./qwen3-06b-vllm.toml
+<a id="__codelineno-51-2" name="__codelineno-51-2"></a>qmt<span class="w"> </span>--recipe<span class="w"> </span>qwen3-06b-vllm<span class="w"> </span><span class="s1">'What is 17 plus 25?'</span>
+</code></pre></div></td></tr></table></div>
+<p>For one standalone GGUF, use <code>ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.gguf"</code> in <code>[model]</code> and omit the snapshot's revision (or pin the GGUF repository's revision instead). Do not use a split GGUF or a projector file.</p>
 <p><strong>Build features and devices:</strong></p>
 <table>
 <thead>
@@ -4088,22 +4134,24 @@
 <tr>
 <td><code>vulkan</code></td>
 <td>Vulkan</td>
-<td>Forwarded to the bindings; not built or tested here; needs the Vulkan SDK</td>
+<td>Qwen3-0.6B exercised on an AMD integrated GPU. Requires Vulkan SDK, an eligible Vulkan 1.1 compute device and 16-bit storage</td>
 </tr>
 <tr>
 <td><code>metal</code></td>
 <td>Apple Metal</td>
-<td>Forwarded; not built or tested here</td>
+<td>Qwen3-0.6B exercised on Apple silicon. This native pin accepts <code>OPTForCausalLM</code> and <code>Qwen3ForCausalLM</code> only</td>
 </tr>
 <tr>
 <td><code>rocm</code></td>
 <td>AMD ROCm</td>
-<td>Forwarded; not built or tested here; needs <code>VLLM_CPP_HIP_ARCHITECTURES</code></td>
+<td>Qwen3-0.6B exercised on gfx1152. Requires a usable HIP runtime and matching <code>VLLM_CPP_HIP_ARCHITECTURES</code></td>
 </tr>
 </tbody>
 </table>
 <p>Never build this crate with <code>--all-features</code>: the bindings refuse some combinations and each backend needs its SDK. <code>mlx</code>, <code>cuda-cutlass</code> and <code>triton-aot</code> are not offered (MLX corrupts output from the second request on; CUTLASS batches can differ from serial runs).</p>
-<p><code>device = "auto"</code> (the default) lets native choose among the backends the plugin was built with; it is the only way to reach Vulkan, Metal and ROCm, and it can fall back to the CPU without notice. The load log line names the backends compiled in and the requested device, not the device that was granted. <code>device = "cpu"</code> requires the CPU; <code>device = "cuda"</code> requires CUDA without fallback and is refused at open by a plugin built without the <code>cuda</code> feature, before any download.</p>
+<p><code>device = "auto"</code> (the default) is required for Vulkan, Metal and ROCm. An unavailable accelerator, unsupported architecture or failed queue creation can select CPU. The provider logs which device was requested, which backends were built, and the predicted selection when known. A prediction or a correct reply alone does not establish accelerator execution. <code>device = "cpu"</code> requires CPU. <code>device = "cuda"</code> requires a CUDA build for the device architecture and a working device; it refuses fallback.</p>
+<p>On Jetson Orin, build with NVIDIA's Jetson CUDA 12.6 packages and <code>VLLM_CPP_CUDA_ARCHITECTURES=87</code> (compute capability 8.7). The CUDA packages for ARM servers fail on Jetson at the first request.</p>
+<p>This Vulkan backend has no sampling kernels: at nonzero temperature each token is sent to the CPU for sampling. On one RTX 3090, the same short reply took 1.5 s at temperature 0 versus 57 s at 0.6. Prefer CUDA on NVIDIA cards, or configure <code>temperature = 0</code> if greedy decoding suits the task. The provider never changes the configured temperature.</p>
 <p><strong>Configuration options:</strong></p>
 <table>
 <thead>
@@ -4120,15 +4168,15 @@
 <td><code>model</code></td>
 <td>string</td>
 <td>required</td>
-<td>existing path, or <code>owner/repo</code></td>
-<td>A model directory or <code>.gguf</code> file, or a Hugging Face repository. An existing path always wins and is loaded without Hugging Face access</td>
+<td>existing path, <code>owner/repo</code>, <code>hf:owner/repo</code>, <code>hf:owner/repo:file.gguf</code></td>
+<td>An existing path takes precedence and needs no Hub access</td>
 </tr>
 <tr>
 <td><code>hf_file</code></td>
 <td>string</td>
 <td>unset</td>
 <td>non-empty</td>
-<td>The GGUF file to take from a repository; unset selects the safetensors snapshot</td>
+<td>Select a GGUF file instead of the safetensors snapshot; it must agree with any filename in <code>model</code></td>
 </tr>
 <tr>
 <td><code>revision</code></td>
@@ -4156,7 +4204,7 @@
 <td>bool</td>
 <td><code>false</code></td>
 <td></td>
-<td>Resolve a repository from the cache only; a cache miss is an error naming <code>offline</code></td>
+<td>Skip the Hub entirely; a cache miss is an error naming <code>offline</code></td>
 </tr>
 <tr>
 <td><code>device</code></td>
@@ -4166,11 +4214,25 @@
 <td>See above</td>
 </tr>
 <tr>
+<td><code>n_threads</code></td>
+<td>integer</td>
+<td>native default</td>
+<td>1 to 512</td>
+<td>Shared CPU thread setting</td>
+</tr>
+<tr>
 <td><code>max_model_len</code></td>
 <td>integer</td>
-<td>required</td>
+<td>fitted</td>
 <td>1 to 2147483647</td>
 <td>Context limit in tokens; reported to the agent as the context window</td>
+</tr>
+<tr>
+<td><code>n_ctx</code></td>
+<td>refused</td>
+<td>unset</td>
+<td>not accepted</td>
+<td>Use <code>max_model_len</code>; this spelling is retained only to report the error</td>
 </tr>
 <tr>
 <td><code>max_num_seqs</code></td>
@@ -4243,6 +4305,55 @@
 <td>Nucleus sampling</td>
 </tr>
 <tr>
+<td><code>top_k</code></td>
+<td>integer</td>
+<td>native default</td>
+<td>0 to 2147483647</td>
+<td>Number of candidates; zero disables</td>
+</tr>
+<tr>
+<td><code>min_p</code></td>
+<td>number</td>
+<td>native default</td>
+<td>0 to 1</td>
+<td>Minimum relative probability</td>
+</tr>
+<tr>
+<td><code>seed</code></td>
+<td>integer</td>
+<td>native default</td>
+<td>0 to 4294967295</td>
+<td>Sampling seed</td>
+</tr>
+<tr>
+<td><code>repeat_penalty</code></td>
+<td>number</td>
+<td>native default</td>
+<td>finite, positive</td>
+<td>Sent as <code>repetition_penalty</code></td>
+</tr>
+<tr>
+<td><code>presence_penalty</code></td>
+<td>number</td>
+<td>native default</td>
+<td>-2 to 2</td>
+<td>Penalize previously seen tokens</td>
+</tr>
+<tr>
+<td><code>frequency_penalty</code></td>
+<td>number</td>
+<td>native default</td>
+<td>-2 to 2</td>
+<td>Penalize tokens by frequency</td>
+</tr>
+<tr>
+<td><code>enable_thinking</code></td>
+<td>bool</td>
+<td>unset</td>
+<td>true or false</td>
+<td>Shorthand for <code>chat_template_kwargs.enable_thinking</code>; conflicting values are an error</td>
+</tr>
+<tr>
 <td><code>chat_template_kwargs</code></td>
 <td>table</td>
 <td>unset</td>
@@ -4251,12 +4362,77 @@
 </tr>
 </tbody>
 </table>
+<p>The online revision check allows two seconds if the requested snapshot or GGUF is fully cached, or 60 seconds otherwise. If the Hub is unreachable, the provider warns and uses the complete cached revision. Hub HTTP errors do not fall back.</p>
+<p><strong>Coming from llama.cpp:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th><code>llama_cpp</code></th>
+<th><code>vllm_cpp</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Checkpoint</td>
+<td><code>model</code> (GGUF)</td>
+<td><code>model</code> (GGUF or safetensors snapshot)</td>
+</tr>
+<tr>
+<td>Hub revision</td>
+<td><code>revision</code></td>
+<td><code>revision</code></td>
+</tr>
+<tr>
+<td>CPU threads</td>
+<td><code>n_threads</code></td>
+<td><code>n_threads</code> (shared by the native CPU pools)</td>
+</tr>
+<tr>
+<td>Context window</td>
+<td><code>n_ctx</code></td>
+<td><code>max_model_len</code></td>
+</tr>
+<tr>
+<td>Prompt reuse</td>
+<td><code>cache_prompt</code></td>
+<td><code>prefix_caching</code> (reuse cached prefixes)</td>
+</tr>
+<tr>
+<td>System prompts</td>
+<td><code>system</code></td>
+<td><code>system</code></td>
+</tr>
+<tr>
+<td>Reply token limit</td>
+<td><code>max_tokens</code></td>
+<td><code>max_tokens</code></td>
+</tr>
+<tr>
+<td>Temperature</td>
+<td><code>temperature</code></td>
+<td><code>temperature</code></td>
+</tr>
+<tr>
+<td>Sampling controls</td>
+<td><code>top_p</code>, <code>top_k</code>, <code>min_p</code>, <code>seed</code>, <code>repeat_penalty</code></td>
+<td>Same keys; defaults and ranges can differ</td>
+</tr>
+<tr>
+<td>Thinking toggle</td>
+<td><code>enable_thinking</code></td>
+<td><code>enable_thinking</code></td>
+</tr>
+</tbody>
+</table>
+<p>Do not copy <code>devices</code>, <code>n_gpu_layers</code>, or KV cache types into the <code>vllm_cpp</code> configuration.</p>
 <p><code>gpu_memory_utilization</code> is not a key: native accepts the value and sizes nothing with it. Like every provider, the QueryMT host removes keys the schema does not name before the provider sees them, so a misspelled key in <code>[providers.config]</code> is dropped, not reported. A program that opens the provider directly gets an error naming the key.</p>
-<p><strong>Context size and the KV pool.</strong> <code>max_model_len</code> is required. Unset, native fits the limit down to its default pool of 256 blocks (about 8,160 tokens) and reports that only on stderr, which an agent exceeds on its first prompt. When neither <code>num_blocks</code> nor <code>kv_cache_memory_bytes</code> is set, the provider sizes the pool itself: <code>num_blocks = max_num_seqs × ceil(max_model_len / 32) + 1</code> (32 is native's block size; the extra block is native's null block). <code>max_model_len = 8192</code> with one sequence gives 257 blocks. The pool is allocated at load and grows with <code>max_model_len × max_num_seqs</code>; for Qwen3-0.6B, <code>16384</code> took 2.8 GB of RAM on the CPU. A model with several KV cache groups needs more blocks than derived: native then refuses the load and you set <code>num_blocks</code>. Setting both pool keys is an error. Native also accepts a <code>max_model_len</code> above the checkpoint's trained maximum; choose a value the model supports. Every load prints a native warning that <code>--gpu-memory-utilization 0.92</code> did not size the KV cache; it is harmless, and its advice does not apply.</p>
+<p><strong>Context size and the KV pool.</strong> Omit <code>max_model_len</code> to try the trained context capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. The provider checks weight and KV estimates plus a 1 GiB reserve against free RAM or the selected GPU's free memory (shared RAM is counted once). These are estimates, not reservations. When free device memory is unknown (including Vulkan), the provider checks weights plus reserve against system RAM and uses 8,192 tokens or the trained length if shorter. It warns that the device fit is unverified and <code>max_model_len</code> can be raised. If the checkpoint or system RAM cannot be estimated, set an explicit value such as <code>max_model_len = 4096</code>; this bypasses fitting and does not guarantee a fit. Automatic fitting supports ordinary full- and sliding-attention snapshots and supported standalone GGUF checkpoints with known tensor residency and KV geometry. The estimate uses the native KV storage width (BF16 by default). This engine partly expands compressed GGUF weights in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone. Recurrent or unknown layouts require an explicit size. An explicit size can exceed the trained length, but may degrade results.</p>
+<p>Unless either pool override is set, <code>num_blocks = max_num_seqs × ceil(max_model_len / 32) + 1</code> (including native's null block). <code>8192</code> with one sequence gives 257 blocks. A model with multiple cache groups may need more blocks; increase <code>num_blocks</code> if the load error names the KV capacity. Do not combine <code>num_blocks</code> and <code>kv_cache_memory_bytes</code>. The native warning about <code>gpu_memory_utilization</code> does not mean the provider used that setting.</p>
 <p>A prompt that reaches the context limit is refused by native and reported as <code>context_window_exceeded</code>, so the agent's compaction can act.</p>
-<p><strong>Tool calls.</strong> Native detects the tool parser from the chat template. For Hermes-format models (Qwen3 and others that use <code>&lt;tool_call&gt;…&lt;/tool_call&gt;</code>) set <code>tool_parser = "kolibri1"</code>: with the detected <code>hermes</code>/<code>qwen3</code> parser, native constrains <code>tool_choice: auto</code> with a grammar that does not let the model stop after a call, so the model repeats it until the output cap and every tool reply ends as <code>length</code>. <code>kolibri1</code> is native's alias of the same Hermes parser without that constraint. Parser names are checked by native at the first chat request, not at load: a wrong name loads and then fails every chat with native's message.</p>
+<p><strong>Tool calls.</strong> No parser setting is needed for Qwen3. If native detects Hermes and the raw template includes the literal <code>&lt;tool_call&gt;</code> marker, the provider selects <code>kolibri1</code>, which parses Hermes calls without the auto-call constraint that can cause repeated calls. Otherwise native selects the parser. An explicit <code>tool_parser</code> wins, including <code>hermes</code> and <code>qwen3</code>, which can repeat calls. A wrong name may fail only at first chat.</p>
 <p>Native reports <code>tool_calls</code> whenever it streamed a call, also when the output cap cut the reply. The provider therefore ends a reply as <code>length</code> when any call's arguments are not a complete JSON object; calls with complete arguments are still completed, the cut one is not.</p>
-<p><strong>Cancellation.</strong> For long prompts, start the host with <code>VT_SERVER_SSE_PING_S=1</code>. The first native keep-alive before output opens the stream with response metadata so the agent can cancel before the first token. Without keep-alives the host can wait until the first token. This does not interrupt model loading or waiting for a free slot. Dropping the stream never joins the worker: it requests a stop at the next native callback. Native computation can continue after that callback returns and delay the next request.</p>
+<p><strong>Cancellation.</strong> Native sends keep-alives once a second during prefill by default. The first native keep-alive before output opens the stream with response metadata so the agent can cancel before the first token. Without keep-alives the host can wait until the first token. This does not interrupt model loading or waiting for a free slot. Dropping the stream never joins the worker: it requests a stop at the next native callback. Native computation can continue after that callback returns and delay the next request.</p>
 <p><strong>Environment variables</strong> (read by native; set them in the host's environment, the provider never does):</p>
 <table>
 <thead>
@@ -4268,160 +4444,25 @@
 <tbody>
 <tr>
 <td><code>VT_SERVER_MAX_NEW_TOKENS</code></td>
-<td>Native caps every reply at 4096 new tokens and lowers a larger <code>max_tokens</code> without notice. The agent's retry after a <code>length</code> reply is capped again. Set it to <code>0</code> for agent use; the provider logs a warning at load while the cap is on</td>
+<td>Optional native reply cap, separate from the configured or per-request <code>max_tokens</code>. No extra cap by default; a positive cap is logged at load</td>
 </tr>
 <tr>
 <td><code>VT_SERVER_SSE_PING_S</code></td>
-<td>Keep-alive events during prompt processing (see "Cancellation")</td>
+<td>Prefill keep-alive interval in seconds; default 1, set 0 to disable</td>
 </tr>
 <tr>
 <td><code>VLLM_CPP_CPU_THREADS</code></td>
-<td>Threads of native's CPU backend; unset uses every core (<code>OMP_NUM_THREADS</code> has no effect)</td>
+<td>Optional CPU thread override if no <code>n_threads</code> has been selected</td>
 </tr>
 </tbody>
 </table>
+<p>The first explicit <code>n_threads</code> wins over the thread variable if neither CPU pool has read its setting. Omission does not lock a choice. Later conflicting requests keep the active setting and warn, including on an engine cache hit.</p>
 <p>Native writes its own diagnostics to stderr, and logs every chat request there at INFO with the rendered prompt: treat captured stderr as containing prompts.</p>
-<p><strong>Example:</strong></p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-48-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-48-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-48-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-48-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-48-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-48-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-48-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-48-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-48-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-48-10">10</a></span>
-<span class="normal"><a href="#__codelineno-48-11">11</a></span>
-<span class="normal"><a href="#__codelineno-48-12">12</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-48-2" name="__codelineno-48-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"vllm_cpp"</span>
-<a id="__codelineno-48-3" name="__codelineno-48-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/libqmt_vllm_cpp.so"</span>
-<a id="__codelineno-48-4" name="__codelineno-48-4"></a>
-<a id="__codelineno-48-5" name="__codelineno-48-5"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-48-6" name="__codelineno-48-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Qwen/Qwen3-0.6B"</span>
-<a id="__codelineno-48-7" name="__codelineno-48-7"></a><span class="n">revision</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"c1899de289a04d12100db370d81485cdf75e47ca"</span>
-<a id="__codelineno-48-8" name="__codelineno-48-8"></a><span class="n">device</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cpu"</span>
-<a id="__codelineno-48-9" name="__codelineno-48-9"></a><span class="n">max_model_len</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
-<a id="__codelineno-48-10" name="__codelineno-48-10"></a><span class="n">max_num_seqs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
-<a id="__codelineno-48-11" name="__codelineno-48-11"></a><span class="n">tool_parser</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"kolibri1"</span>
-<a id="__codelineno-48-12" name="__codelineno-48-12"></a><span class="n">chat_template_kwargs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">enable_thinking</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="kc">false</span><span class="w"> </span><span class="p">}</span>
-</code></pre></div></td></tr></table></div>
 <hr />
 <h2 id="complete-configuration-recipes">Complete configuration recipes</h2>
 <p>Drop one of these into <code>~/.qmt/providers.toml</code> and adjust paths as needed.</p>
 <h3 id="cloud-apis-only">Cloud APIs only</h3>
 <p>No config needed — <code>repo.query.mt</code> handles this automatically on first run. If you want explicit control:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-49-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-49-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-49-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-49-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-49-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-49-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-49-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-49-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-49-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-49-10">10</a></span>
-<span class="normal"><a href="#__codelineno-49-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-49-2" name="__codelineno-49-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"openai"</span>
-<a id="__codelineno-49-3" name="__codelineno-49-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:stable"</span>
-<a id="__codelineno-49-4" name="__codelineno-49-4"></a>
-<a id="__codelineno-49-5" name="__codelineno-49-5"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-49-6" name="__codelineno-49-6"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
-<a id="__codelineno-49-7" name="__codelineno-49-7"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/anthropic:stable"</span>
-<a id="__codelineno-49-8" name="__codelineno-49-8"></a>
-<a id="__codelineno-49-9" name="__codelineno-49-9"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-49-10" name="__codelineno-49-10"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"google"</span>
-<a id="__codelineno-49-11" name="__codelineno-49-11"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/google:stable"</span>
-</code></pre></div></td></tr></table></div>
-<h3 id="cloud-local-llama-cpp-on-macos-apple-silicon">Cloud + local llama-cpp on macOS Apple Silicon</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-50-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-50-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-50-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-50-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-50-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-50-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-50-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-50-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-50-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-50-10">10</a></span>
-<span class="normal"><a href="#__codelineno-50-11">11</a></span>
-<span class="normal"><a href="#__codelineno-50-12">12</a></span>
-<span class="normal"><a href="#__codelineno-50-13">13</a></span>
-<span class="normal"><a href="#__codelineno-50-14">14</a></span>
-<span class="normal"><a href="#__codelineno-50-15">15</a></span>
-<span class="normal"><a href="#__codelineno-50-16">16</a></span>
-<span class="normal"><a href="#__codelineno-50-17">17</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-50-2" name="__codelineno-50-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"openai"</span>
-<a id="__codelineno-50-3" name="__codelineno-50-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:stable"</span>
-<a id="__codelineno-50-4" name="__codelineno-50-4"></a>
-<a id="__codelineno-50-5" name="__codelineno-50-5"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-50-6" name="__codelineno-50-6"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
-<a id="__codelineno-50-7" name="__codelineno-50-7"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/anthropic:stable"</span>
-<a id="__codelineno-50-8" name="__codelineno-50-8"></a>
-<a id="__codelineno-50-9" name="__codelineno-50-9"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-50-10" name="__codelineno-50-10"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
-<a id="__codelineno-50-11" name="__codelineno-50-11"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable-metal"</span>
-<a id="__codelineno-50-12" name="__codelineno-50-12"></a>
-<a id="__codelineno-50-13" name="__codelineno-50-13"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-50-14" name="__codelineno-50-14"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
-<a id="__codelineno-50-15" name="__codelineno-50-15"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
-<a id="__codelineno-50-16" name="__codelineno-50-16"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span>
-<a id="__codelineno-50-17" name="__codelineno-50-17"></a><span class="n">flash_attention</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"auto"</span>
-</code></pre></div></td></tr></table></div>
-<h3 id="fully-local-on-linux-with-nvidia-rtx-40-series">Fully local on Linux with NVIDIA RTX 40-series</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-51-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-51-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-51-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-51-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-51-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-51-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-51-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-51-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-51-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-51-10">10</a></span>
-<span class="normal"><a href="#__codelineno-51-11">11</a></span>
-<span class="normal"><a href="#__codelineno-51-12">12</a></span>
-<span class="normal"><a href="#__codelineno-51-13">13</a></span>
-<span class="normal"><a href="#__codelineno-51-14">14</a></span>
-<span class="normal"><a href="#__codelineno-51-15">15</a></span>
-<span class="normal"><a href="#__codelineno-51-16">16</a></span>
-<span class="normal"><a href="#__codelineno-51-17">17</a></span>
-<span class="normal"><a href="#__codelineno-51-18">18</a></span>
-<span class="normal"><a href="#__codelineno-51-19">19</a></span>
-<span class="normal"><a href="#__codelineno-51-20">20</a></span>
-<span class="normal"><a href="#__codelineno-51-21">21</a></span>
-<span class="normal"><a href="#__codelineno-51-22">22</a></span>
-<span class="normal"><a href="#__codelineno-51-23">23</a></span>
-<span class="normal"><a href="#__codelineno-51-24">24</a></span>
-<span class="normal"><a href="#__codelineno-51-25">25</a></span>
-<span class="normal"><a href="#__codelineno-51-26">26</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1"></a><span class="c1"># llama-cpp: single CUDA build, all SM supported at runtime</span>
-<a id="__codelineno-51-2" name="__codelineno-51-2"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-51-3" name="__codelineno-51-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
-<a id="__codelineno-51-4" name="__codelineno-51-4"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable-cuda12.9"</span>
-<a id="__codelineno-51-5" name="__codelineno-51-5"></a>
-<a id="__codelineno-51-6" name="__codelineno-51-6"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-51-7" name="__codelineno-51-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
-<a id="__codelineno-51-8" name="__codelineno-51-8"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
-<a id="__codelineno-51-9" name="__codelineno-51-9"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span>
-<a id="__codelineno-51-10" name="__codelineno-51-10"></a><span class="n">flash_attention</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"enabled"</span>
-<a id="__codelineno-51-11" name="__codelineno-51-11"></a>
-<a id="__codelineno-51-12" name="__codelineno-51-12"></a><span class="c1"># izwi: SM 89 for RTX 4060/4070/4080/4090</span>
-<a id="__codelineno-51-13" name="__codelineno-51-13"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-51-14" name="__codelineno-51-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"izwi"</span>
-<a id="__codelineno-51-15" name="__codelineno-51-15"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm89"</span>
-<a id="__codelineno-51-16" name="__codelineno-51-16"></a>
-<a id="__codelineno-51-17" name="__codelineno-51-17"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-51-18" name="__codelineno-51-18"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
-<a id="__codelineno-51-19" name="__codelineno-51-19"></a>
-<a id="__codelineno-51-20" name="__codelineno-51-20"></a><span class="c1"># mrs: SM 89 for RTX 4060/4070/4080/4090</span>
-<a id="__codelineno-51-21" name="__codelineno-51-21"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-51-22" name="__codelineno-51-22"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mrs"</span>
-<a id="__codelineno-51-23" name="__codelineno-51-23"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm89"</span>
-<a id="__codelineno-51-24" name="__codelineno-51-24"></a>
-<a id="__codelineno-51-25" name="__codelineno-51-25"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-51-26" name="__codelineno-51-26"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
-</code></pre></div></td></tr></table></div>
-<h3 id="fully-local-on-macos-apple-silicon">Fully local on macOS Apple Silicon</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-52-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-52-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-52-3"> 3</a></span>
@@ -4432,41 +4473,19 @@
 <span class="normal"><a href="#__codelineno-52-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-52-9"> 9</a></span>
 <span class="normal"><a href="#__codelineno-52-10">10</a></span>
-<span class="normal"><a href="#__codelineno-52-11">11</a></span>
-<span class="normal"><a href="#__codelineno-52-12">12</a></span>
-<span class="normal"><a href="#__codelineno-52-13">13</a></span>
-<span class="normal"><a href="#__codelineno-52-14">14</a></span>
-<span class="normal"><a href="#__codelineno-52-15">15</a></span>
-<span class="normal"><a href="#__codelineno-52-16">16</a></span>
-<span class="normal"><a href="#__codelineno-52-17">17</a></span>
-<span class="normal"><a href="#__codelineno-52-18">18</a></span>
-<span class="normal"><a href="#__codelineno-52-19">19</a></span>
-<span class="normal"><a href="#__codelineno-52-20">20</a></span>
-<span class="normal"><a href="#__codelineno-52-21">21</a></span>
-<span class="normal"><a href="#__codelineno-52-22">22</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-52-2" name="__codelineno-52-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
-<a id="__codelineno-52-3" name="__codelineno-52-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable-metal"</span>
+<span class="normal"><a href="#__codelineno-52-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-52-2" name="__codelineno-52-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"openai"</span>
+<a id="__codelineno-52-3" name="__codelineno-52-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:stable"</span>
 <a id="__codelineno-52-4" name="__codelineno-52-4"></a>
-<a id="__codelineno-52-5" name="__codelineno-52-5"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-52-6" name="__codelineno-52-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
-<a id="__codelineno-52-7" name="__codelineno-52-7"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
-<a id="__codelineno-52-8" name="__codelineno-52-8"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span>
-<a id="__codelineno-52-9" name="__codelineno-52-9"></a>
-<a id="__codelineno-52-10" name="__codelineno-52-10"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-52-11" name="__codelineno-52-11"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"izwi"</span>
-<a id="__codelineno-52-12" name="__codelineno-52-12"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/izwi:stable-metal"</span>
-<a id="__codelineno-52-13" name="__codelineno-52-13"></a>
-<a id="__codelineno-52-14" name="__codelineno-52-14"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-52-15" name="__codelineno-52-15"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
-<a id="__codelineno-52-16" name="__codelineno-52-16"></a>
-<a id="__codelineno-52-17" name="__codelineno-52-17"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-52-18" name="__codelineno-52-18"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mrs"</span>
-<a id="__codelineno-52-19" name="__codelineno-52-19"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/mrs:stable-metal"</span>
-<a id="__codelineno-52-20" name="__codelineno-52-20"></a>
-<a id="__codelineno-52-21" name="__codelineno-52-21"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-52-22" name="__codelineno-52-22"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
+<a id="__codelineno-52-5" name="__codelineno-52-5"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-52-6" name="__codelineno-52-6"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
+<a id="__codelineno-52-7" name="__codelineno-52-7"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/anthropic:stable"</span>
+<a id="__codelineno-52-8" name="__codelineno-52-8"></a>
+<a id="__codelineno-52-9" name="__codelineno-52-9"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-52-10" name="__codelineno-52-10"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"google"</span>
+<a id="__codelineno-52-11" name="__codelineno-52-11"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/google:stable"</span>
 </code></pre></div></td></tr></table></div>
-<h3 id="fully-local-on-linux-cpu-only">Fully local on Linux (CPU only)</h3>
+<h3 id="cloud-local-llama-cpp-on-macos-apple-silicon">Cloud + local llama-cpp on macOS Apple Silicon</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-53-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-53-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-53-3"> 3</a></span>
@@ -4481,21 +4500,154 @@
 <span class="normal"><a href="#__codelineno-53-12">12</a></span>
 <span class="normal"><a href="#__codelineno-53-13">13</a></span>
 <span class="normal"><a href="#__codelineno-53-14">14</a></span>
-<span class="normal"><a href="#__codelineno-53-15">15</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-53-2" name="__codelineno-53-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
-<a id="__codelineno-53-3" name="__codelineno-53-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable"</span>
+<span class="normal"><a href="#__codelineno-53-15">15</a></span>
+<span class="normal"><a href="#__codelineno-53-16">16</a></span>
+<span class="normal"><a href="#__codelineno-53-17">17</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-53-2" name="__codelineno-53-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"openai"</span>
+<a id="__codelineno-53-3" name="__codelineno-53-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:stable"</span>
 <a id="__codelineno-53-4" name="__codelineno-53-4"></a>
-<a id="__codelineno-53-5" name="__codelineno-53-5"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-53-6" name="__codelineno-53-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
-<a id="__codelineno-53-7" name="__codelineno-53-7"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4096</span>
-<a id="__codelineno-53-8" name="__codelineno-53-8"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span>
-<a id="__codelineno-53-9" name="__codelineno-53-9"></a>
-<a id="__codelineno-53-10" name="__codelineno-53-10"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-53-11" name="__codelineno-53-11"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mrs"</span>
-<a id="__codelineno-53-12" name="__codelineno-53-12"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/mrs:stable"</span>
-<a id="__codelineno-53-13" name="__codelineno-53-13"></a>
-<a id="__codelineno-53-14" name="__codelineno-53-14"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-53-15" name="__codelineno-53-15"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
+<a id="__codelineno-53-5" name="__codelineno-53-5"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-53-6" name="__codelineno-53-6"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
+<a id="__codelineno-53-7" name="__codelineno-53-7"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/anthropic:stable"</span>
+<a id="__codelineno-53-8" name="__codelineno-53-8"></a>
+<a id="__codelineno-53-9" name="__codelineno-53-9"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-53-10" name="__codelineno-53-10"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
+<a id="__codelineno-53-11" name="__codelineno-53-11"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable-metal"</span>
+<a id="__codelineno-53-12" name="__codelineno-53-12"></a>
+<a id="__codelineno-53-13" name="__codelineno-53-13"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-53-14" name="__codelineno-53-14"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
+<a id="__codelineno-53-15" name="__codelineno-53-15"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
+<a id="__codelineno-53-16" name="__codelineno-53-16"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span>
+<a id="__codelineno-53-17" name="__codelineno-53-17"></a><span class="n">flash_attention</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"auto"</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="fully-local-on-linux-with-nvidia-rtx-40-series">Fully local on Linux with NVIDIA RTX 40-series</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-54-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-54-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-54-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-54-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-54-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-54-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-54-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-54-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-54-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-54-10">10</a></span>
+<span class="normal"><a href="#__codelineno-54-11">11</a></span>
+<span class="normal"><a href="#__codelineno-54-12">12</a></span>
+<span class="normal"><a href="#__codelineno-54-13">13</a></span>
+<span class="normal"><a href="#__codelineno-54-14">14</a></span>
+<span class="normal"><a href="#__codelineno-54-15">15</a></span>
+<span class="normal"><a href="#__codelineno-54-16">16</a></span>
+<span class="normal"><a href="#__codelineno-54-17">17</a></span>
+<span class="normal"><a href="#__codelineno-54-18">18</a></span>
+<span class="normal"><a href="#__codelineno-54-19">19</a></span>
+<span class="normal"><a href="#__codelineno-54-20">20</a></span>
+<span class="normal"><a href="#__codelineno-54-21">21</a></span>
+<span class="normal"><a href="#__codelineno-54-22">22</a></span>
+<span class="normal"><a href="#__codelineno-54-23">23</a></span>
+<span class="normal"><a href="#__codelineno-54-24">24</a></span>
+<span class="normal"><a href="#__codelineno-54-25">25</a></span>
+<span class="normal"><a href="#__codelineno-54-26">26</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1"></a><span class="c1"># llama-cpp: single CUDA build, all SM supported at runtime</span>
+<a id="__codelineno-54-2" name="__codelineno-54-2"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-54-3" name="__codelineno-54-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
+<a id="__codelineno-54-4" name="__codelineno-54-4"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable-cuda12.9"</span>
+<a id="__codelineno-54-5" name="__codelineno-54-5"></a>
+<a id="__codelineno-54-6" name="__codelineno-54-6"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-54-7" name="__codelineno-54-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
+<a id="__codelineno-54-8" name="__codelineno-54-8"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
+<a id="__codelineno-54-9" name="__codelineno-54-9"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span>
+<a id="__codelineno-54-10" name="__codelineno-54-10"></a><span class="n">flash_attention</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"enabled"</span>
+<a id="__codelineno-54-11" name="__codelineno-54-11"></a>
+<a id="__codelineno-54-12" name="__codelineno-54-12"></a><span class="c1"># izwi: SM 89 for RTX 4060/4070/4080/4090</span>
+<a id="__codelineno-54-13" name="__codelineno-54-13"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-54-14" name="__codelineno-54-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"izwi"</span>
+<a id="__codelineno-54-15" name="__codelineno-54-15"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm89"</span>
+<a id="__codelineno-54-16" name="__codelineno-54-16"></a>
+<a id="__codelineno-54-17" name="__codelineno-54-17"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-54-18" name="__codelineno-54-18"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
+<a id="__codelineno-54-19" name="__codelineno-54-19"></a>
+<a id="__codelineno-54-20" name="__codelineno-54-20"></a><span class="c1"># mrs: SM 89 for RTX 4060/4070/4080/4090</span>
+<a id="__codelineno-54-21" name="__codelineno-54-21"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-54-22" name="__codelineno-54-22"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mrs"</span>
+<a id="__codelineno-54-23" name="__codelineno-54-23"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm89"</span>
+<a id="__codelineno-54-24" name="__codelineno-54-24"></a>
+<a id="__codelineno-54-25" name="__codelineno-54-25"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-54-26" name="__codelineno-54-26"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="fully-local-on-macos-apple-silicon">Fully local on macOS Apple Silicon</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-55-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-55-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-55-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-55-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-55-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-55-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-55-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-55-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-55-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-55-10">10</a></span>
+<span class="normal"><a href="#__codelineno-55-11">11</a></span>
+<span class="normal"><a href="#__codelineno-55-12">12</a></span>
+<span class="normal"><a href="#__codelineno-55-13">13</a></span>
+<span class="normal"><a href="#__codelineno-55-14">14</a></span>
+<span class="normal"><a href="#__codelineno-55-15">15</a></span>
+<span class="normal"><a href="#__codelineno-55-16">16</a></span>
+<span class="normal"><a href="#__codelineno-55-17">17</a></span>
+<span class="normal"><a href="#__codelineno-55-18">18</a></span>
+<span class="normal"><a href="#__codelineno-55-19">19</a></span>
+<span class="normal"><a href="#__codelineno-55-20">20</a></span>
+<span class="normal"><a href="#__codelineno-55-21">21</a></span>
+<span class="normal"><a href="#__codelineno-55-22">22</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-55-2" name="__codelineno-55-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
+<a id="__codelineno-55-3" name="__codelineno-55-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable-metal"</span>
+<a id="__codelineno-55-4" name="__codelineno-55-4"></a>
+<a id="__codelineno-55-5" name="__codelineno-55-5"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-55-6" name="__codelineno-55-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
+<a id="__codelineno-55-7" name="__codelineno-55-7"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8192</span>
+<a id="__codelineno-55-8" name="__codelineno-55-8"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">99</span>
+<a id="__codelineno-55-9" name="__codelineno-55-9"></a>
+<a id="__codelineno-55-10" name="__codelineno-55-10"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-55-11" name="__codelineno-55-11"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"izwi"</span>
+<a id="__codelineno-55-12" name="__codelineno-55-12"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/izwi:stable-metal"</span>
+<a id="__codelineno-55-13" name="__codelineno-55-13"></a>
+<a id="__codelineno-55-14" name="__codelineno-55-14"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-55-15" name="__codelineno-55-15"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
+<a id="__codelineno-55-16" name="__codelineno-55-16"></a>
+<a id="__codelineno-55-17" name="__codelineno-55-17"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-55-18" name="__codelineno-55-18"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mrs"</span>
+<a id="__codelineno-55-19" name="__codelineno-55-19"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/mrs:stable-metal"</span>
+<a id="__codelineno-55-20" name="__codelineno-55-20"></a>
+<a id="__codelineno-55-21" name="__codelineno-55-21"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-55-22" name="__codelineno-55-22"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="fully-local-on-linux-cpu-only">Fully local on Linux (CPU only)</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-56-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-56-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-56-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-56-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-56-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-56-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-56-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-56-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-56-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-56-10">10</a></span>
+<span class="normal"><a href="#__codelineno-56-11">11</a></span>
+<span class="normal"><a href="#__codelineno-56-12">12</a></span>
+<span class="normal"><a href="#__codelineno-56-13">13</a></span>
+<span class="normal"><a href="#__codelineno-56-14">14</a></span>
+<span class="normal"><a href="#__codelineno-56-15">15</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-56-2" name="__codelineno-56-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama-cpp"</span>
+<a id="__codelineno-56-3" name="__codelineno-56-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/llama-cpp:stable"</span>
+<a id="__codelineno-56-4" name="__codelineno-56-4"></a>
+<a id="__codelineno-56-5" name="__codelineno-56-5"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-56-6" name="__codelineno-56-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model.gguf"</span>
+<a id="__codelineno-56-7" name="__codelineno-56-7"></a><span class="n">n_ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4096</span>
+<a id="__codelineno-56-8" name="__codelineno-56-8"></a><span class="n">n_gpu_layers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span>
+<a id="__codelineno-56-9" name="__codelineno-56-9"></a>
+<a id="__codelineno-56-10" name="__codelineno-56-10"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-56-11" name="__codelineno-56-11"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"mrs"</span>
+<a id="__codelineno-56-12" name="__codelineno-56-12"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/mrs:stable"</span>
+<a id="__codelineno-56-13" name="__codelineno-56-13"></a>
+<a id="__codelineno-56-14" name="__codelineno-56-14"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-56-15" name="__codelineno-56-15"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/model"</span>
 </code></pre></div></td></tr></table></div>
 <hr />
 <h2 id="further-reading">Further reading</h2>
