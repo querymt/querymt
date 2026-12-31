@@ -212,6 +212,111 @@ fn out_of_range_sampling_option_is_rejected() {
     }
 }
 
+async fn both_requests(configs: &[Value]) -> Vec<Value> {
+    let loader = Arc::new(CountingLoader::default());
+    let driver = ScriptedDriver::new(vec![]);
+    let requests = Arc::clone(&driver.requests);
+    loader.drivers.lock().unwrap().push_back(driver);
+    let factory = factory_with(&loader, RELEASE_WAIT);
+    let schema = serde_json::from_str(&factory.config_schema()).unwrap();
+    let messages = hello();
+    let call = ChatCall::new(&messages);
+    for options in configs {
+        let cfg = base(options);
+        assert_eq!(
+            querymt::provider_config::prune_config_by_schema(&cfg, &schema),
+            cfg
+        );
+        let provider = factory.from_config(&cfg.to_string()).unwrap();
+        provider.chat(&call).await.unwrap();
+        let mut stream = provider.chat_stream(&call).await.unwrap();
+        while let Some(chunk) = stream.next().await {
+            chunk.unwrap();
+        }
+    }
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 1);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2 * configs.len());
+    requests
+        .iter()
+        .map(|r| serde_json::from_str(r.strip_prefix("driver:").unwrap()).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn sampling_values_reach_both_chat_forms() {
+    let configs = [
+        json!({}),
+        json!({"top_k":20,"min_p":0.05,"seed":42,"repeat_penalty":1.1,"presence_penalty":-1.0,"frequency_penalty":0.5}),
+        json!({"top_k":0,"min_p":0.0,"seed":0,"repeat_penalty":0.01,"presence_penalty":-2.0,"frequency_penalty":2.0}),
+        json!({"top_k":i32::MAX,"min_p":1.0,"seed":u32::MAX,"repeat_penalty":2.0,"presence_penalty":2.0,"frequency_penalty":-2.0}),
+    ];
+    for (i, request) in both_requests(&configs).await.iter().enumerate() {
+        assert!(request.get("repeat_penalty").is_none());
+        for key in configs[1].as_object().unwrap().keys() {
+            let wire = if key == "repeat_penalty" {
+                "repetition_penalty"
+            } else {
+                key
+            };
+            assert_eq!(request.get(wire), configs[i / 2].get(key), "{wire}");
+        }
+    }
+}
+
+#[test]
+fn invalid_sampling_values_name_the_key() {
+    for (key, values) in [
+        ("top_k", json!([-1, 2147483648u64, 1.5, "1"])),
+        ("seed", json!([-1, 4294967296u64, 1.5, false])),
+        ("min_p", json!([-0.1, 1.1, "0"])),
+        ("repeat_penalty", json!([0, -1, "1"])),
+        ("presence_penalty", json!([-2.1, 2.1, true])),
+        ("frequency_penalty", json!([-2.1, 2.1, []])),
+    ] {
+        for value in values.as_array().unwrap() {
+            let err = open_error(&base(&json!({key: value})));
+            assert!(err.contains(&format!("`{key}`")), "{err}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn thinking_shorthand_preserves_other_arguments() {
+    let args = json!({"nested":{"a":[1]},"enable_thinking":false});
+    let requests = both_requests(&[
+        json!({}),
+        json!({"enable_thinking":false}),
+        json!({"enable_thinking":false,"chat_template_kwargs":{"nested":{"a":[1]}}}),
+        json!({"enable_thinking":false,"chat_template_kwargs":args}),
+    ])
+    .await;
+    for (i, request) in requests.iter().enumerate() {
+        assert!(request.get("enable_thinking").is_none());
+        match i / 2 {
+            0 => assert!(request.get("chat_template_kwargs").is_none()),
+            1 => assert_eq!(
+                request["chat_template_kwargs"],
+                json!({"enable_thinking":false})
+            ),
+            _ => assert_eq!(request["chat_template_kwargs"], args),
+        }
+    }
+}
+
+#[test]
+fn conflicting_thinking_settings_are_rejected() {
+    let err = open_error(&base(&json!({"enable_thinking":"true"})));
+    assert!(err.contains("enable_thinking"));
+    let err = open_error(&base(
+        &json!({"enable_thinking":true,"chat_template_kwargs":{"enable_thinking":false}}),
+    ));
+    assert!(
+        err.contains("enable_thinking") && err.contains("chat_template_kwargs"),
+        "{err}"
+    );
+}
+
 #[test]
 fn reserved_template_argument_is_rejected() {
     for key in ["messages", "tools", "chat_template", "tokenize"] {

@@ -136,6 +136,27 @@ pub struct VllmCppConfig {
     /// Nucleus sampling (greater than 0, at most 1). Unset keeps the native default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f32>,
+    /// Top-k sampling (0 disables, at most 2147483647).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<u32>,
+    /// Minimum relative probability (0 to 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_p: Option<f64>,
+    /// Random seed (0 to 4294967295).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
+    /// Positive, finite multiplicative penalty for repeated tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_penalty: Option<f64>,
+    /// Additive penalty for tokens already seen (-2 to 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    /// Additive penalty per previous occurrence (-2 to 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
+    /// Shorthand for `chat_template_kwargs.enable_thinking`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enable_thinking: Option<bool>,
     /// Extra chat template variables, sent unchanged with every request, for example
     /// `{ enable_thinking = false }`. `messages`, `tools`, `chat_template` and
     /// `tokenize` are refused.
@@ -171,6 +192,12 @@ impl VllmCppConfig {
             }
         })?;
         cfg.validate()?;
+        let mut cfg = cfg;
+        if let Some(thinking) = cfg.enable_thinking {
+            cfg.chat_template_kwargs
+                .get_or_insert_with(Map::new)
+                .insert("enable_thinking".into(), Value::Bool(thinking));
+        }
         Ok(cfg)
     }
 
@@ -254,6 +281,37 @@ impl VllmCppConfig {
             return Err(invalid(format_args!(
                 "`top_p` must be greater than 0 and at most 1, got {p}"
             )));
+        }
+        if self.top_k.is_some_and(|k| k > NATIVE_INT_MAX) {
+            return Err(invalid("`top_k` must be between 0 and 2147483647"));
+        }
+        if self.min_p.is_some_and(|p| !(0.0..=1.0).contains(&p)) {
+            return Err(invalid("`min_p` must be between 0 and 1"));
+        }
+        if self
+            .repeat_penalty
+            .is_some_and(|p| !p.is_finite() || p <= 0.0)
+        {
+            return Err(invalid("`repeat_penalty` must be finite and positive"));
+        }
+        for (key, value) in [
+            ("presence_penalty", self.presence_penalty),
+            ("frequency_penalty", self.frequency_penalty),
+        ] {
+            if value.is_some_and(|p| !(-2.0..=2.0).contains(&p)) {
+                return Err(invalid(format_args!("`{key}` must be between -2 and 2")));
+            }
+        }
+        if let Some(thinking) = self.enable_thinking
+            && let Some(nested) = self
+                .chat_template_kwargs
+                .as_ref()
+                .and_then(|args| args.get("enable_thinking"))
+            && nested.as_bool() != Some(thinking)
+        {
+            return Err(invalid(
+                "`enable_thinking` conflicts with `chat_template_kwargs.enable_thinking`",
+            ));
         }
         if let Some(kwargs) = &self.chat_template_kwargs
             && let Some(key) = RESERVED_TEMPLATE_KEYS

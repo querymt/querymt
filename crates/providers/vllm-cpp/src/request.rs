@@ -55,6 +55,18 @@ pub(crate) fn build_request(
     if let Some(top_p) = cfg.top_p {
         request.insert("top_p".into(), json!(top_p));
     }
+    for (name, value) in [
+        ("top_k", cfg.top_k.map(Value::from)),
+        ("min_p", cfg.min_p.map(Value::from)),
+        ("seed", cfg.seed.map(Value::from)),
+        ("repetition_penalty", cfg.repeat_penalty.map(Value::from)),
+        ("presence_penalty", cfg.presence_penalty.map(Value::from)),
+        ("frequency_penalty", cfg.frequency_penalty.map(Value::from)),
+    ] {
+        if let Some(value) = value {
+            request.insert(name.into(), value);
+        }
+    }
     let mut offered = HashSet::new();
     if let Some(tools) = call.tools.filter(|tools| !tools.is_empty()) {
         let tools_json = tools

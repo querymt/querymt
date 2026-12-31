@@ -1009,6 +1009,13 @@ Never build this crate with `--all-features`: the bindings refuse some combinati
 | `max_tokens` | integer | `4096` | at least 1 | Output-token cap of a reply; a per-request value replaces it |
 | `temperature` | number | native default | 0 to 2 | Sampling temperature |
 | `top_p` | number | native default | greater than 0, at most 1 | Nucleus sampling |
+| `top_k` | integer | native default | 0 to 2147483647 | Number of candidates; zero disables |
+| `min_p` | number | native default | 0 to 1 | Minimum relative probability |
+| `seed` | integer | native default | 0 to 4294967295 | Sampling seed |
+| `repeat_penalty` | number | native default | finite, positive | Sent as `repetition_penalty` |
+| `presence_penalty` | number | native default | -2 to 2 | Penalize previously seen tokens |
+| `frequency_penalty` | number | native default | -2 to 2 | Penalize tokens by frequency |
+| `enable_thinking` | bool | unset | true or false | Shorthand for `chat_template_kwargs.enable_thinking`; conflicting values are an error |
 | `chat_template_kwargs` | table | unset | not `messages`, `tools`, `chat_template`, `tokenize` | Extra chat-template variables sent with every request, for example `{ enable_thinking = false }` |
 
 `gpu_memory_utilization` is not a key: native accepts the value and sizes nothing with it. Like every provider, the QueryMT host removes keys the schema does not name before the provider sees them, so a misspelled key in `[providers.config]` is dropped, not reported. A program that opens the provider directly gets an error naming the key.
