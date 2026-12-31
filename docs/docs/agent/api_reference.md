@@ -721,6 +721,46 @@ pub struct RpcResponse {
 - **A feature that is not part of the build serves no methods.** In a build without the mesh feature, every `querymt/mesh/*` and `querymt/remote/*` method answers method-not-found (`-32601`) and no `querymt/mesh/*` notification is listed. Before, `querymt/mesh/status`, `querymt/mesh/nodes` and the methods that read their parameters answered something else there. A method of a feature that is part of the build but not usable in its current state (for example `querymt/mesh/nodes` while no mesh is running) keeps its answer.
 - **The elicitation recovery methods** (`querymt/elicitation/listPendingSessions`, `querymt/elicitation/attachSession`) are listed and served over a client connection. Called through the Rust API, without a connection, they answer the recovery-denied error that a connection without recovery support gets, not method-not-found.
 
+### Global services (ACP)
+
+Hosted agents advertise `querymt/services/list` and `querymt/services/call`
+in `_querymt/capabilities` on both stdio and WebSocket. The wire methods have
+leading underscores. They do not require a selected profile or an open session.
+An agent without a registry advertises neither method and responds to both with
+method-not-found (`-32601`). A hosted but empty registry still serves both methods.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"_querymt/services/list","params":{}}
+```
+
+The result is `{"services":[]}` for an empty registry. Otherwise `services`
+contains one object per registration: `name`, `status` (`disabled`, `ready`, or
+`error`), and `operations` (public operation names, possibly empty). Listing
+never starts services or exposes settings. `ready` means the service started,
+not that every operation will succeed.
+
+A call requires nonempty `service` and `operation` strings and an `input` JSON
+value (which can be `null`). Operation names and inputs are service-defined.
+For example, the following exchange assumes a registration named `sample` with
+a public `echo` operation; it is not shipped with `qmtcode`.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"_querymt/services/call","params":{"service":"sample","operation":"echo","input":{"nested":[false,null,2]}}}
+{"jsonrpc":"2.0","id":2,"result":{"output":{"nested":[false,null,2]}}}
+```
+
+| Condition | JSON-RPC code | `data.reason` |
+| --- | --- | --- |
+| Malformed call, unknown service, unknown or private operation on a ready service, or rejected input | `-32602` | Not set |
+| Registered service is not ready | `-32603` | `unavailable` |
+| Service could not complete the operation | `-32603` | `failed` |
+
+A service rejection or execution failure gives an actionable client-facing reason
+in the standard `error.message`, not raw internal diagnostics. A failed call does
+not change activation status. A future QueryMT Desktop (`querymt-gpui`) change
+can use capability discovery to offer service operations; no client change is
+required for this foundation.
+
 ### Turn usage on `session/prompt`
 
 The `session/prompt` response carries `usage` with the token counts of the execution cycle that answered the prompt:

@@ -35,7 +35,7 @@
         "crates/agent/src/profile_host.rs": "sha256-v1:26837bcc4afed7a51b99498055a8f327c62585e4113d077a32bf84232879af4d",
         "crates/agent/src/profiles.rs": "sha256-v1:8b00f90e7757d1be28dcec8c767f29bf38a5ac6202efdc6708631a70d7e5b467"
       },
-      "text": "sha256-v1:2d911da6dc98fac5fa42d435d38b645d270151872a96eb17805ee1001b5d9a47"
+      "text": "sha256-v1:3fede8080413c805203fb19b1f6a9d4c642b1ddb91bf83016f0c58c6fb65866f"
     },
     "section:[\"Agent profiles\",\"Profile file format\"]": {
       "dependencies": {

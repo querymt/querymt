@@ -4,6 +4,12 @@
 
 ### Added
 
+- **BREAKING (configuration):** serving `qmtcode` now reads `config.toml` from
+  its configuration directory at startup. Only `[services]` is defined; the
+  file is optional and separate from profile input.
+- **BREAKING (ACP discovery):** hosted ACP stdio and WebSocket connections now
+  list `querymt/services/list` and `querymt/services/call` in capabilities, even
+  when the process has no service registrations. Unhosted agents are unchanged.
 - **`/worktree gc` shows a report card in QueryMT Desktop.** The reply is a headline
   with the number of worktrees per outcome (and a `dry run` mark), one collapsible
   section per outcome (removed, checkout missing, refs expired) and one per reason

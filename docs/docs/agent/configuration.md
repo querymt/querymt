@@ -30,6 +30,33 @@ max_steps = 200
 enabled = true
 ```
 
+## Application configuration for global services
+
+When `qmtcode` starts serving, it reads `config.toml` once from the first
+nonblank directory among `QMT_CONFIG_DIR` and `QMT_HOME`, or from `~/.qmt`
+if neither is set. This is separate from profile files, including an explicit
+profile given on the command line. One-shot commands such as `--list-profiles`
+do not load it. `qmtcode` does not write or watch this file; restart it to apply
+changes. A file already at this path may now take effect.
+
+Only `[services]` is defined here. Each `[services.<name>]` table configures a
+service registered in the application; a file cannot register new services.
+
+| Configuration for a registered service | Result |
+| --- | --- |
+| No section | Disabled |
+| Table with `enable` omitted or `enable = true` | Validate settings and start the service |
+| Table with `enable = false` | Disabled; skip validation and startup |
+| Non-table entry, non-boolean `enable`, or validation or startup error | Log the failure and mark only that service as `error` |
+
+The activation key is `enable`, **not** `enabled`. The registry passes all other
+keys through unchanged, including `enabled` and any nested `enable` keys.
+
+A missing or empty file is normal. If the file cannot be read, is invalid TOML,
+or has a non-table `services` value, `qmtcode` logs the problem and continues
+serving with all global services disabled. Unknown service names are logged
+and ignored. Other top-level tables do not configure services.
+
 ## Loading Configuration
 
 ### From File

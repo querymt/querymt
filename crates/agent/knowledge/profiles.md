@@ -117,8 +117,9 @@ which dispatches a single-agent config to `Agent::builder_from_config_with_dotag
 a quorum with `Agent::lower_quorum_config` (plus `with_dotagents_workspace`). The builder then
 gets `with_profile_id(id)`, the provider check for the profile's mode
 (`with_profile_provider_check`), the manager's shared OAuth MCP servers
-(`with_shared_oauth_servers`) and the manager's shared `AgentInfra` (with the profile-specific
-plugin registry for `overlay` / `locked`). Before any runtime is returned or built, the shared
+(`with_shared_oauth_servers`), the application's non-owning global service registry handle when
+the host supplied one (`with_global_services`) and the manager's shared `AgentInfra` (with the
+profile-specific plugin registry for `overlay` / `locked`). Before any runtime is returned or built, the shared
 OAuth server list is filled once, so a session resumed with another profile's connector can be
 checked against it.
 
