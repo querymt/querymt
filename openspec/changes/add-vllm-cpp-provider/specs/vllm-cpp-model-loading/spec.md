@@ -53,7 +53,7 @@ The provider SHALL accept `offline` (boolean, default `false`). With `offline = 
 #### Scenario: Unreachable Hub uses only a complete requested revision
 - **WHEN** online resolution fails with a connection, DNS, or timeout error
 - **THEN** a complete cached snapshot or GGUF for the requested revision is used with one warning; an incomplete cache preserves the network error
-- **AND** Hub HTTP errors do not fall back
+- **AND** Hub HTTP errors and responses naming the wrong commit do not fall back
 
 #### Scenario: Revision lookup allows a slow first download
 - **WHEN** online resolution checks the requested revision
@@ -79,10 +79,10 @@ The provider SHALL accept `providers.config.device` (string): `auto` by default 
 - **THEN** opening fails with an error naming `device` and the `cuda` feature, and the model is not resolved or downloaded
 
 ### Requirement: Context size follows the checkpoint unless pinned
-`providers.config.max_model_len` SHALL be optional (integer, 1 to 2,147,483,647 tokens). The provider SHALL pin an explicit value unchanged without automatic fitting. An omitted value SHALL use the memory fit below. The pinned value determines the pool calculation and reported window. Invalid explicit sizes and `providers.config.n_ctx` SHALL fail before resolution, naming `max_model_len`.
+`providers.config.max_model_len` SHALL be optional (integer, 1 to 2,147,483,647 tokens). The provider SHALL pin an explicit value unchanged without automatic fitting. An omitted value SHALL use the memory fit below only when the checkpoint can be estimated. The pinned value determines the pool calculation and reported window. Invalid explicit sizes and `providers.config.n_ctx` SHALL fail before resolution, naming `max_model_len`.
 
 #### Scenario: Context follows both checkpoint formats
-- **WHEN** memory suffices and only `model` is set for a safetensors snapshot trained for 40960 tokens and for a GGUF trained for 8192
+- **WHEN** both checkpoints have estimable weights and KV geometry, memory suffices, and only `model` is set for a safetensors snapshot trained for 40960 tokens and a GGUF trained for 8192
 - **THEN** the respective loads and reported windows are 32768 and 8192, with derived pools of 1025 and 257 blocks at one sequence and block size 32
 - **AND** opening either again reuses its loaded engine without another metadata lookup
 
@@ -95,7 +95,7 @@ The provider SHALL accept `providers.config.device` (string): `auto` by default 
 - **THEN** both direct and host-built opens reject `n_ctx` and direct the user to `max_model_len` before any download
 
 ### Requirement: Automatic context fits before allocation
-For an omitted size and a readable device budget, the provider SHALL choose the largest candidate fitting estimated weights, pool and a 1024 MiB reserve. Candidates are the trained limit capped at 32768, then 16384 and 8192 if smaller. If no candidate fits or a safe estimate is unavailable it SHALL refuse before loading and name `max_model_len`. It SHALL NOT retry a failed load.
+For an omitted size, estimable weights and KV geometry, and a readable device budget, the provider SHALL choose the largest candidate fitting estimated weights, pool and a 1024 MiB reserve. Candidates are the trained limit capped at 32768, then 16384 and 8192 if smaller. If no candidate fits or a safe estimate is unavailable it SHALL refuse before loading and name `max_model_len`. It SHALL NOT retry a failed load.
 
 #### Scenario: Resident storage sets the estimate
 - **WHEN** a checkpoint has ordinary full or sliding attention and known weight storage
@@ -112,7 +112,7 @@ For an omitted size and a readable device budget, the provider SHALL choose the 
 
 #### Scenario: Default context exceeds memory
 - **WHEN** the smallest candidate fails the estimate, the host budget is unknown, or the model shape is unknown
-- **THEN** no load starts and the error explains the reason and how to set an explicit size, e.g. `max_model_len = 4096`
+- **THEN** no load starts and the error explains the reason and names `max_model_len`; for an unknown model shape or cache layout it also names `kv_cache_memory_bytes`
 - **AND** if the selected load itself runs out of memory the error retains the native reason and suggests a smaller size where possible
 
 #### Scenario: Multiple cache groups need more blocks

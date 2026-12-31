@@ -15,7 +15,7 @@ const CEILING: u32 = 32768;
 
 pub(crate) fn cannot_fit(reason: impl std::fmt::Display) -> LLMError {
     invalid(format_args!(
-        "cannot fit context automatically: {reason}; try an explicit smaller size, e.g. `max_model_len = 4096` (not guaranteed to fit)"
+        "cannot fit context automatically: {reason}; set an explicit context (e.g. `max_model_len = 4096` if memory is tight). For an unknown model shape or cache layout, also set `kv_cache_memory_bytes`"
     ))
 }
 

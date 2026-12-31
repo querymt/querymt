@@ -276,6 +276,17 @@ impl LoadPlan {
             snapshot_arch
         };
         let predicted = predict_device(cfg.device, architecture)?;
+        let device = predicted
+            .as_deref()
+            .or((cfg.device == Device::Cuda).then_some("cuda"));
+        if let Some(kind) =
+            device.and_then(|device| metadata.as_ref()?.unsupported_quantization(device))
+        {
+            return Err(invalid(format_args!(
+                "GGUF {} contains {kind} weights without a kernel on device cuda; use another quantization or a safetensors checkpoint",
+                path.display()
+            )));
+        }
         if let (Some(metadata), Some(device)) = (metadata.as_ref(), predicted.as_deref())
             && metadata.qwen3_has_nk_output_head(device)
         {

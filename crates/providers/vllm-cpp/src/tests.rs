@@ -688,6 +688,62 @@ fn write_gguf_fixture(
 }
 
 #[test]
+fn gguf_cuda_quantization_preflight_refuses_before_sizing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tiny.gguf");
+    write_gguf_fixture(
+        &path,
+        "unknown",
+        "blk.0.ffn_gate.weight",
+        21,
+        &[256, 1],
+        110,
+    );
+    let mut cfg = VllmCppConfig::from_json(
+        &json!({"model":path, "device":"cpu", "max_model_len":8192}).to_string(),
+    )
+    .unwrap();
+    crate::model::LoadPlan::new(&cfg, &path).expect("the CUDA preflight must not reject CPU");
+    // Force the request on this CPU-only build; an unknown architecture needs no device probe.
+    cfg.device = crate::config::Device::Cuda;
+    for len in [None, Some(8192)] {
+        cfg.max_model_len = len;
+        let error = crate::model::LoadPlan::with_budget(&cfg, &path, |_| {
+            panic!("must refuse before memory sizing")
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        for part in [
+            path.to_str().unwrap(),
+            "IQ3_S",
+            "device cuda",
+            "another quantization",
+            "safetensors",
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+}
+
+#[test]
+fn unknown_gguf_cache_layout_names_both_sizing_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tiny.gguf");
+    write_gguf_fixture(&path, "qwen35", "blk.0.ffn_down.weight", 8, &[32, 1], 34);
+    let cfg = VllmCppConfig::from_json(&json!({"model":path, "device":"cpu"}).to_string()).unwrap();
+    let error = crate::model::LoadPlan::with_budget(&cfg, &path, |_| {
+        panic!("must refuse an unknown cache layout before sizing")
+    })
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(error.contains("GGUF architecture"), "{error}");
+    assert!(error.contains("`max_model_len = 4096`"), "{error}");
+    assert!(error.contains("`kv_cache_memory_bytes`"), "{error}");
+}
+
+#[test]
 fn qwen3_gguf_bad_separate_output_head_is_refused_before_load() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tiny.gguf");

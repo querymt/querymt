@@ -1014,6 +1014,8 @@ qmt --recipe qwen3-06b-vllm 'What is 17 plus 25?'
 
 For one standalone GGUF, use `ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.gguf"` in `[model]` and omit the snapshot's revision (or pin the GGUF repository's revision instead). Do not use a split GGUF or a projector file.
 
+On CUDA, the provider rejects GGUF files containing IQ3_S, IQ1_M, or MXFP4, except in `token_embd.weight` when `output.weight` is separate. The missing kernels were identified from source, not by running CUDA tests. This check can reject a file the loader would have expanded and run; use another quantization or safetensors.
+
 **Build features and devices:**
 
 | Feature | Backend | Status |
@@ -1053,7 +1055,7 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `offline` | bool | `false` | | Skip the Hub entirely; a cache miss is an error naming `offline` |
 | `device` | string | `auto` | `auto`, `cpu`, `cuda` | See above |
 | `n_threads` | integer | native default | 1 to 512 | Shared CPU thread setting |
-| `max_model_len` | integer | fitted | 1 to 2147483647 | Context limit in tokens; reported to the agent as the context window |
+| `max_model_len` | integer | fitted when estimable | 1 to 2147483647 | Context limit in tokens; reported to the agent as the context window |
 | `n_ctx` | refused | unset | not accepted | Use `max_model_len`; this spelling is retained only to report the error |
 | `max_num_seqs` | integer | `1` | 1 to 64 | Generations that run at the same time; further requests wait for a free slot |
 | `num_blocks` | integer | derived | at least 2 | Size of the KV block pool in blocks, passed to native unchanged |
@@ -1074,7 +1076,7 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `enable_thinking` | bool | unset | true or false | Shorthand for `chat_template_kwargs.enable_thinking`; conflicting values are an error |
 | `chat_template_kwargs` | table | unset | not `messages`, `tools`, `chat_template`, `tokenize` | Extra chat-template variables sent with every request, for example `{ enable_thinking = false }` |
 
-The online revision check allows two seconds if the requested snapshot or GGUF is fully cached, or 60 seconds otherwise. If the Hub is unreachable, the provider warns and uses the complete cached revision. Hub HTTP errors do not fall back.
+The bindings use `HF_ENDPOINT` for online lookup. Revision checks allow two seconds if the requested snapshot or GGUF is fully cached, or 60 seconds otherwise; these deadlines do not apply to downloads. If the Hub is unreachable, the provider warns and uses the complete cached revision. HTTP errors and wrong-commit responses do not fall back.
 
 **Coming from llama.cpp:**
 
@@ -1095,7 +1097,11 @@ Do not copy `devices`, `n_gpu_layers`, or KV cache types into the `vllm_cpp` con
 
 `gpu_memory_utilization` is not a key: native accepts the value and sizes nothing with it. Like every provider, the QueryMT host removes keys the schema does not name before the provider sees them, so a misspelled key in `[providers.config]` is dropped, not reported. A program that opens the provider directly gets an error naming the key.
 
-**Context size and the KV pool.** Omit `max_model_len` to try the trained context capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. The provider checks weight and KV estimates plus a 1 GiB reserve against free RAM or the selected GPU's free memory (shared RAM is counted once). These are estimates, not reservations. When free device memory is unknown (including Vulkan), the provider checks weights plus reserve against system RAM and uses 8,192 tokens or the trained length if shorter. It warns that the device fit is unverified and `max_model_len` can be raised. If the checkpoint or system RAM cannot be estimated, set an explicit value such as `max_model_len = 4096`; this bypasses fitting and does not guarantee a fit. Automatic fitting supports ordinary full- and sliding-attention snapshots and supported standalone GGUF checkpoints with known tensor residency and KV geometry. The estimate uses the native KV storage width (BF16 by default). This engine partly expands compressed GGUF weights in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone. Recurrent or unknown layouts require an explicit size. An explicit size can exceed the trained length, but may degrade results.
+**Context size and the KV pool.** `model` alone is enough only when the provider can estimate memory. For GGUF, automatic sizing covers Qwen3 (`qwen3`), Muse Glimmer (`muse-glimmer`), Laguna (`laguna`), Kolibri1 (`kolibri1`), and Flint (`flint`) with supported tensor encodings and known KV geometry. It does not cover Qwen3.5 (`qwen35`), Qwen3.5 MoE (`qwen35moe`), Qwen3-Next (`qwen3next`), or Qwen4 (`qwen4exp`). Safetensors fitting also excludes hybrid/recurrent cache layouts such as Qwen3.5, Qwen3.5 MoE, and Qwen3-Next; the bundled Qwen4 loader does not support safetensors.
+
+When fitting is available, the provider tries the trained length capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. It checks weights, KV storage (BF16 by default), and a 1 GiB reserve against available memory, counting shared RAM once. These are estimates, not reservations. When device memory is unreadable, it checks weights and reserve against system RAM and uses 8,192 tokens or the trained length if shorter, warning that device fit is unverified. GGUF weights can partly expand in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone.
+
+For an unknown cache layout, set both `max_model_len` and `kv_cache_memory_bytes`. For example, MiMo 9B Q8_0 (`qwen35` GGUF) on a 24 GB card uses `max_model_len = 32768` and `kv_cache_memory_bytes = 2415919104`. An explicit context bypasses fitting but does not guarantee a fit; exceeding the trained length can degrade results.
 
 Unless either pool override is set, `num_blocks = max_num_seqs × ceil(max_model_len / 32) + 1` (including native's null block). `8192` with one sequence gives 257 blocks. A model with multiple cache groups may need more blocks; increase `num_blocks` if the load error names the KV capacity. Do not combine `num_blocks` and `kv_cache_memory_bytes`. The native warning about `gpu_memory_utilization` does not mean the provider used that setting.
 

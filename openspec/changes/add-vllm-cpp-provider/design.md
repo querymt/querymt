@@ -5,7 +5,7 @@
 - Use opt-in bundled bindings initialization instead of process environment writes: the host is multithreaded.
 - Disable the implicit native cap and default to one-second keepalives: let agent escalation and prefill cancellation work.
 - Use one shared `n_threads`: the first request before pool use wins; later disagreements warn instead of breaking a session.
-- Fit omitted context once before load: try the trained length capped at 32,768, then smaller 16K and 8K steps. Tools quickly fill 16K but an 8 GB device can run out of memory.
+- Fit omitted context once before load for estimable checkpoints: try the trained length capped at 32,768, then smaller 16K and 8K steps. Tools quickly fill 16K but an 8 GB device can run out of memory.
 - Reserve 1 GiB like llama.cpp and refuse unknown model shapes: a memory failure may kill the host before an error can be returned.
 - Drop an idle cache entry before sizing a replacement to avoid paying for both engines. Keep every live owner working.
 - Reject `n_ctx` by name: host pruning would otherwise silently turn a copied llama.cpp limit into an automatic size.
@@ -57,7 +57,7 @@ Build one backend at a time. `auto` lets native choose and is required for Vulka
 
 An existing path wins. Canonicalize it for identity only: a GGUF symlink's target can lack the extension native needs. Normalize `hf:` forms before lookup and reject conflicting filenames. Preserve both revision spellings through schema pruning, but reject setting both.
 
-Use the bindings for cache-only resolution. Online, resolve one revision and pin all its files to that commit. Bound revision lookup to two seconds with a complete cache, 60 otherwise. Only transport failures permit fallback to the complete requested revision with a warning; never conceal HTTP errors. Keep progress off inside the plugin. Avoid linking provider-common here because of the aarch64 BLAKE3 symbol collision.
+Use one bindings resolver for offline and online lookup. Online, resolve one revision and pin all its files to that commit. Bound revision lookup to two seconds with a complete cache, 60 otherwise. Only transport failures permit fallback to the complete requested revision with a warning; never conceal HTTP errors. Keep progress off inside the plugin. Avoid linking provider-common here because of the aarch64 BLAKE3 symbol collision.
 
 ### D6. Engine ownership
 
@@ -80,7 +80,7 @@ Before preflight release an engine owned only by the slot, even if its replaceme
 
 Native can silently fit an unpinned length to its default pool. Pin both settings so agent admission and compaction use the loaded window. Reject `n_ctx` explicitly through the schema. An explicit `max_model_len` bypasses fitting and may exceed the trained length.
 
-On a miss read trained text length and shape from `config.json` (including `text_config`) or the bindings' GGUF metadata. Use checked arithmetic and choose the first fitting candidate from `min(trained, 32768)`, 16384 and 8192, skipping equal or larger steps. Load once. Missing or ambiguous metadata, unknown host RAM or no fit requires explicit sizing. Preserve native allocation errors and suggest a smaller `max_model_len` when possible.
+On a miss read trained text length and shape from `config.json` (including `text_config`) or the bindings' GGUF metadata. Use checked arithmetic and choose the first fitting candidate from `min(trained, 32768)`, 16384 and 8192, skipping equal or larger steps. Load once. Missing or ambiguous metadata, unknown host RAM or no fit requires explicit sizing. For an unknown model shape or cache layout, name both `max_model_len` and `kv_cache_memory_bytes`. Preserve native allocation errors and suggest a smaller `max_model_len` when possible.
 
 - Pool blocks: `max_num_seqs * ceil(max_model_len / native_block_size) + 1` for the null block. Reject overflow. `num_blocks` and `kv_cache_memory_bytes` are mutually exclusive fixed overrides; check capacity and footprint. Multiple KV groups may need more blocks even at a shorter length: name `num_blocks`, not just context size. `gpu_memory_utilization` does not size this pool.
 - Estimate resident weights from safetensors sizes or the bindings' backend-specific GGUF tensor estimate. Price sliding layers as full attention. Block bytes are block tokens times layers, KV heads, head width, two for K and V, and storage width. Do not guess missing shapes or unsupported layouts.
@@ -164,8 +164,8 @@ Collected for the owner (decision 0147). Nothing here is filed or patched; the p
 | 15 | A `max_model_len` above the checkpoint's maximum is accepted (G3 item 9) | The reported window can exceed what the model was trained for | Documented; the user picks the value |
 | 16 | With `tool_choice: auto` and the `hermes` or `qwen3` parser (the one detected for Qwen3), native applies a lazy structural-tag constraint that does not let the model end after a call (`tool_parsers/structural_tags.cpp`); the model repeats the call until the output cap (G3, task 8.2). A raw completion of the same prompt stops after one call | Every tool reply ends at the cap as `length` (D15 keeps the complete calls); the agent runs none of them and retries | Configuration only, no patch: `tool_parser = "kolibri1"`, native's alias of the Hermes parser outside the structural-tag registry, parses the same syntax without the constraint (one call, `tool_calls`). Documented as the setting for Hermes-format models; the live test `real_tool_round_trip` uses it |
 | 17 | Dense Qwen3 GGUF can keep a separate `output.weight` in `[N, K]` layout; its untied-head matmul expects `[K, N]` | The first inference fails or reads the wrong orientation | Refuse that layout at load using bindings metadata and the selected device; use the safetensors checkpoint instead. Tied heads and transposed heads are not refused |
+| 18 | CUDA quantized matmul lacks kernels for IQ3_S, IQ1_M and MXFP4 (source audit, not a CUDA runtime test) | Retained weights can reach a CPU fallback that cannot read CUDA pointers | Reject these types on CUDA before loading, except a gather-only token table when `output.weight` is separate. A file that would have expanded and run may also be refused |
 
 ## Open release questions
 
-- Before publishing the bindings, move the provider's second online Hub resolver into them. Retain the complete-revision fallback, lookup deadlines and distinction between transport failures and HTTP errors (D5).
 - The owner decides when to publish the bindings and replace the draft Git pin. Upstream issue filing and patches remain outside this change.
