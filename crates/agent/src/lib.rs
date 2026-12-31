@@ -34,6 +34,7 @@
 pub mod acp;
 pub mod api;
 mod delivery;
+pub mod global_services;
 #[cfg(feature = "remote")]
 pub mod mesh_access;
 mod plugins;

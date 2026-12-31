@@ -37,6 +37,24 @@ impl AgentProfiles {
         if let Some(workspace) = workspace {
             manager = manager.with_dotagents_workspace(workspace);
         }
+        Self::from_manager(manager)
+    }
+
+    /// Opt in to the process registry for all runtimes built by these profiles.
+    /// A runtime only borrows access through the handle; the application that
+    /// called [`crate::global_services::ServiceCatalog::run`] owns startup and shutdown.
+    pub fn new_with_global_services(
+        catalog: Arc<dyn ProfileCatalog>,
+        active_profile_id: impl Into<String>,
+        infra: AgentInfra,
+        registry: crate::global_services::ServiceRegistry,
+    ) -> Self {
+        let manager = ProfileRuntimeManager::with_infra_boxed(catalog, active_profile_id, infra)
+            .with_global_services(registry);
+        Self::from_manager(manager)
+    }
+
+    fn from_manager(manager: ProfileRuntimeManager<Arc<dyn ProfileCatalog>>) -> Self {
         let manager = Arc::new(manager);
         let watcher = manager.start_profile_watcher();
         Self { manager, watcher }

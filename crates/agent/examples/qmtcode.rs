@@ -45,6 +45,7 @@
 use clap::{ArgAction, ArgGroup, Parser};
 #[cfg(feature = "remote")]
 use querymt_agent::agent::remote::RemoteMeshExt as _;
+use querymt_agent::global_services::{ServiceCatalog, ServiceRegistry};
 use querymt_agent::prelude::*;
 use querymt_agent::profiles::{
     DEFAULT_EMBEDDED_PROFILE_KEY, LocalProfileCatalog, ProfileCatalog, ProfileConfigKind,
@@ -610,13 +611,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 
-#[cfg_attr(
-    feature = "remote",
-    expect(
-        clippy::excessive_nesting,
-        reason = "baseline debt; split, do not copy"
-    )
-)]
 async fn run(
     hf_download_config: querymt_provider_common::HfDownloadConcurrencyConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -683,7 +677,65 @@ async fn run(
     }
 
     let shared_infra = AgentInfra::shared_with_db_path(cli.db.clone()).await?;
+    let result = ServiceCatalog::default()
+        .run(
+            &shared_infra,
+            SHUTDOWN_TIMEOUT,
+            ServingState::default(),
+            async |services, state| {
+                serve(
+                    &cli,
+                    profile_catalog,
+                    &shared_infra,
+                    services,
+                    state,
+                    is_api,
+                    is_dashboard,
+                )
+                .await
+            },
+            ServingState::shutdown,
+        )
+        .await;
+    querymt_utils::telemetry::flush_telemetry_within(TELEMETRY_FLUSH_TIMEOUT);
+    result
+}
 
+#[derive(Default)]
+struct ServingState {
+    runner: Option<AgentRunner>,
+    #[cfg(feature = "remote")]
+    mesh: Option<querymt_agent::agent::remote::MeshRuntimeHandle>,
+}
+
+impl ServingState {
+    async fn shutdown(self) {
+        if let Some(runner) = self.runner {
+            runner.shutdown().await;
+        }
+        #[cfg(feature = "remote")]
+        if let Some(runtime) = self.mesh {
+            runtime.shutdown().await;
+        }
+    }
+}
+
+#[cfg_attr(
+    feature = "remote",
+    expect(
+        clippy::excessive_nesting,
+        reason = "baseline debt; split, do not copy"
+    )
+)]
+async fn serve(
+    cli: &Cli,
+    profile_catalog: LocalProfileCatalog,
+    shared_infra: &AgentInfra,
+    services: ServiceRegistry,
+    state: &mut ServingState,
+    is_api: bool,
+    is_dashboard: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "remote")]
     let mesh_iroh_gso;
     #[cfg(feature = "remote")]
@@ -694,7 +746,7 @@ async fn run(
     let mesh_access_config;
 
     let runner = {
-        let selected_profile = selected_profile_id(&cli).to_string();
+        let selected_profile = selected_profile_id(cli).to_string();
         if let Some(config_path) = &cli.config_file {
             eprintln!(
                 "Loading agent from: {} (profile '{selected_profile}'; other profiles stay available)",
@@ -718,15 +770,19 @@ async fn run(
             }
         };
         let catalog: Arc<dyn ProfileCatalog> = Arc::new(profile_catalog);
-        let profiles = AgentProfiles::new(catalog, selected_profile, shared_infra.clone());
+        let profiles = AgentProfiles::new_with_global_services(
+            catalog,
+            selected_profile,
+            shared_infra.clone(),
+            services,
+        );
         let runtime = profiles.active_runtime().await?;
         AgentRunner::new(runtime.agent().clone()).with_profiles(profiles)
     };
 
     eprintln!("Agent loaded successfully!\n");
 
-    #[cfg(feature = "remote")]
-    let mut mesh_runtime: Option<querymt_agent::agent::remote::MeshRuntimeHandle> = None;
+    let runner = state.runner.insert(runner);
 
     // ── Phase 6: Mesh Bootstrap ───────────────────────────────────────────────
     //
@@ -766,10 +822,10 @@ async fn run(
             Ok(runtime) => {
                 let mesh = runtime.as_mesh_handle().clone();
                 eprintln!("Joined mesh: peer_id={}", mesh.peer_id());
-                register_mesh_actors(&runner, &mesh).await;
+                register_mesh_actors(runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
                 runner.set_profiles_mesh(mesh).await;
-                mesh_runtime = Some(runtime);
+                state.mesh = Some(runtime);
             }
             Err(e) => {
                 eprintln!("Warning: mesh join failed: {}", e);
@@ -780,7 +836,7 @@ async fn run(
 
     #[cfg(feature = "remote")]
     let effective_mesh = cli.mesh.clone().or_else(|| {
-        if has_mesh_invite || !cli.mesh_peer.is_empty() {
+        if cli.mesh_invite.is_some() || !cli.mesh_peer.is_empty() {
             Some(DEFAULT_MESH_ADDR.to_string())
         } else {
             None
@@ -939,10 +995,10 @@ async fn run(
                     }
                 }
 
-                register_mesh_actors(&runner, &mesh).await;
+                register_mesh_actors(runner, &mesh).await;
                 runner.handle().set_mesh(mesh.clone());
                 runner.set_profiles_mesh(mesh).await;
-                mesh_runtime = Some(runtime);
+                state.mesh = Some(runtime);
             }
             Err(e) => {
                 eprintln!("Warning: mesh bootstrap failed: {}", e);
@@ -951,7 +1007,7 @@ async fn run(
         }
     }
 
-    if is_acp {
+    if cli.acp {
         eprintln!("Starting ACP stdio server...");
         runner.acp("stdio").await?;
     } else if let Some(addr) = cli.acp_ws.as_deref() {
@@ -990,26 +1046,6 @@ async fn run(
         tokio::signal::ctrl_c().await?;
         eprintln!("Received Ctrl+C, shutting down mesh node...");
     }
-
-    // Await mesh transport teardown before exiting the runtime, but not
-    // forever; finalize telemetry last.
-    let teardown = async {
-        runner.shutdown().await;
-        #[cfg(feature = "remote")]
-        if let Some(runtime) = mesh_runtime.take() {
-            runtime.shutdown().await;
-        }
-    };
-    if tokio::time::timeout(SHUTDOWN_TIMEOUT, teardown)
-        .await
-        .is_err()
-    {
-        log::warn!(
-            "Shutdown did not finish within {}s; exiting anyway",
-            SHUTDOWN_TIMEOUT.as_secs()
-        );
-    }
-    querymt_utils::telemetry::flush_telemetry_within(TELEMETRY_FLUSH_TIMEOUT);
 
     Ok(())
 }

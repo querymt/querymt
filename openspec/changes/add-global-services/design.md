@@ -54,7 +54,8 @@ Runtime callers and services use the registry directly. Acquire a callable handl
 
 No settings move. Existing constructors and unhosted capability sets stay unchanged. `querymt-agent` uses its existing TOML and ACP support; no new dependencies or feature flags. The same adapter serves stdio and WebSocket regardless of `remote`, `api` or `dashboard-server`. No database migration or changes to Python, mobile FFI or wasm32-wasip1 plugins. Rollback removes the opt-in composition and leaves the hand-edited file intact.
 
-## Open Questions for Viktor
+## Settled Decisions
 
-1. Should a service be able to subscribe to existing application events? The preference is yes. Which existing boundary would deliver each event once across profile replacement and release subscriptions on stop? This proposal does not add subscriptions or a new event system.
-2. Are registry calls and an unavailable result enough long term? Revisit explicit dependencies or ordered startup only if a service actually needs them. Neither is required here.
+1. **Events:** A subscribing service owns one subscription to the shared process event feed, not one per profile. It keeps the subscription across profile runtime replacement and releases it on stop. Session titles is the first consumer of this pattern; the registry adds no subscriber, new event system, or blanket exactly-once delivery guarantee.
+2. **Startup:** Start services independently, with no startup order or dependency graph. Callers must handle unavailable services. Revisit this only when a concrete dependency exists.
+3. **Crate:** Keep the registry in `querymt-agent` at the application composition boundary. Extract a crate only when real reuse justifies it.
