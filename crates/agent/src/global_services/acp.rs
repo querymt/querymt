@@ -7,11 +7,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub(crate) struct ServicesExtension(ServiceRegistry);
+pub(crate) struct ServicesExtension(Arc<ServiceRegistry>);
 
 impl ServicesExtension {
+    /// Keeps the handle in the runtime's state, where runtime code gets it for
+    /// internal calls. The ACP methods use the same handle for public ones.
     pub(crate) fn factory(registry: ServiceRegistry) -> ExtensionFactory {
-        Box::new(|_| Arc::new(Self(registry)))
+        Box::new(|env| Arc::new(Self(env.state.get_or_init(|| registry))))
     }
 
     async fn list(&self, _: CallCx<'_>, _: ListParams) -> Result<Value, Error> {

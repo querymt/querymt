@@ -234,6 +234,8 @@ struct ServiceInfo {
 }
 
 /// Non-owning process registry handle, safe to retain inside a stored service.
+/// Code in a hosted runtime gets it with `runtime_state().get::<ServiceRegistry>()`;
+/// an unhosted runtime has none.
 #[derive(Clone)]
 pub struct ServiceRegistry(Weak<Mutex<Entries>>);
 

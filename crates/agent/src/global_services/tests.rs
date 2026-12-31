@@ -355,42 +355,51 @@ async fn internal_calls_share_the_registry() {
     .unwrap()
     .start(&infra, table("[target]\n[relay]"))
     .await;
-    let registry = host.handle();
-    assert_eq!(
-        registry
-            .call("target", "private", Value::Null)
-            .await
-            .unwrap(),
-        "internal"
+    let catalog = crate::profiles::LocalProfileCatalog::builder()
+        .include_embedded_default(false)
+        .include_default_user_dir(false)
+        .embedded_config_toml(
+            "hosted",
+            "Hosted",
+            None,
+            "[agent]\nprovider='test'\nmodel='fixture'\n",
+        )
+        .build();
+    let profiles = crate::api::AgentProfiles::new_with_global_services(
+        Arc::new(catalog),
+        "hosted",
+        infra.clone(),
+        host.handle(),
     );
-    assert_eq!(
-        tokio::time::timeout(WAIT, registry.call("relay", "relay", Value::Null))
-            .await
-            .unwrap()
-            .unwrap(),
-        "internal"
-    );
-    let other = ServiceCatalog::new(vec![registration(
-        "target",
-        &[],
-        &Arc::new(Probe::default()),
-    )])
-    .unwrap()
-    .start(&infra, table("[target]\nenable=false"))
-    .await;
-    assert_eq!(
-        other.handle().call("target", "private", Value::Null).await,
-        Err(CallError::Unavailable)
-    );
+    let profile = profiles.active_runtime().await.unwrap();
+
+    // No client connects: the call starts from the built runtime's own state.
+    let runtime = profile.agent().handle();
+    let services = runtime
+        .runtime_state()
+        .get::<ServiceRegistry>()
+        .expect("a hosted runtime reaches the process registry");
+    for (service, operation) in [("target", "private"), ("relay", "relay")] {
+        let call = services.call(service, operation, Value::Null);
+        let output = tokio::time::timeout(WAIT, call).await.unwrap().unwrap();
+        assert_eq!(output, "internal");
+    }
+    assert_eq!(target.starts.load(SeqCst), 1);
     assert_eq!(target.calls.load(SeqCst), 2);
+    assert_eq!(relay.calls.load(SeqCst), 1);
     assert!(
-        registry
+        services
             .list()
             .iter()
             .all(|info| info.operations.is_empty())
     );
-    assert_eq!(Arc::strong_count(&host.0), 1);
+
     finish_stops(host.begin_shutdown()).await;
+    assert_eq!(
+        services.call("target", "private", Value::Null).await,
+        Err(CallError::Unavailable)
+    );
+    profiles.concrete_manager().shutdown().await;
 }
 
 #[tokio::test]
