@@ -1060,7 +1060,7 @@ This Vulkan backend has no sampling kernels: at nonzero temperature each token i
 | `max_num_seqs` | integer | `1` | 1 to 64 | Generations that run at the same time; further requests wait for a free slot |
 | `num_blocks` | integer | derived | at least 2 | Size of the KV block pool in blocks, passed to native unchanged |
 | `kv_cache_memory_bytes` | integer | unset | at least 1 | Memory budget from which native sizes the KV block pool |
-| `prefix_caching` | bool | native default | | Reuse cached prompt prefixes |
+| `prefix_caching` | bool | native default | | Reuse cached prompt prefixes. Native default: on for ordinary models, off for hybrid ones such as Qwen3.5 |
 | `tool_parser` | string | detected | a native parser name | See "Tool calls" below |
 | `reasoning_parser` | string | detected | a native parser name | Native reasoning parser |
 | `system` | string or list | none | | System prompts, joined with a blank line into one system message |
@@ -1102,6 +1102,8 @@ Do not copy `devices`, `n_gpu_layers`, or KV cache types into the `vllm_cpp` con
 When fitting is available, the provider tries the trained length capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. It checks weights, KV storage (BF16 by default), and a 1 GiB reserve against available memory, counting shared RAM once. These are estimates, not reservations. When device memory is unreadable, it checks weights and reserve against system RAM and uses 8,192 tokens or the trained length if shorter, warning that device fit is unverified. GGUF weights can partly expand in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone.
 
 For an unknown cache layout, set both `max_model_len` and `kv_cache_memory_bytes`. For example, MiMo 9B Q8_0 (`qwen35` GGUF) on a 24 GB card uses `max_model_len = 32768` and `kv_cache_memory_bytes = 2415919104`. An explicit context bypasses fitting but does not guarantee a fit; exceeding the trained length can degrade results.
+
+**Chats with hybrid models.** For Qwen3.5 and other hybrid or recurrent models, set `prefix_caching = true`. Native leaves it off for them and then reads the whole conversation again for every request. With MiMo 9B Q8_0 on an RTX 3090, a 14-turn agent session took 263 seconds with it and 2,040 without. New text is still read slowly there, about 28 seconds for 4,300 tokens. The usage counter reports no cached tokens even when they are reused.
 
 Unless either pool override is set, `num_blocks = max_num_seqs × ceil(max_model_len / 32) + 1` (including native's null block). `8192` with one sequence gives 257 blocks. A model with multiple cache groups may need more blocks; increase `num_blocks` if the load error names the KV capacity. Do not combine `num_blocks` and `kv_cache_memory_bytes`. The native warning about `gpu_memory_utilization` does not mean the provider used that setting.
 
