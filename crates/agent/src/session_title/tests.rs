@@ -412,6 +412,127 @@ async fn profiles_share_one_title_model() {
 }
 
 #[tokio::test]
+async fn a_reloaded_profile_keeps_one_title_listener() {
+    // Ends when no task can run, no database call is open and earlier timers,
+    // such as the limit of a title request, have fired.
+    let settle = async || {
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::resume();
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("one.toml");
+    let write_profile = |model: &str| {
+        let profile = format!("[agent]\nprovider = 'chat'\nmodel = '{model}'\n");
+        std::fs::write(&file, profile).unwrap();
+    };
+    write_profile("chat-before");
+    let catalog = LocalProfileCatalog::builder()
+        .include_embedded_default(false)
+        .include_default_user_dir(false)
+        .build()
+        .with_explicit_profile_file("one", &file);
+    let (plugins, _plugins_dir) = crate::test_utils::empty_plugin_registry().unwrap();
+    let (chat, titles) = (Arc::new(Model::default()), Arc::new(Model::default()));
+    plugins.register_static_as("chat", Arc::new(Factory(chat.clone())));
+    plugins.register_static_as("titles", Arc::new(Factory(titles.clone())));
+    let storage = SqliteStorage::connect(dir.path().join("sessions.db"))
+        .await
+        .unwrap();
+    // Held to the end, so listeners only go away by unsubscribing.
+    let fanout = Arc::new(crate::event_fanout::EventFanout::new());
+    let infra = AgentInfra {
+        plugin_registry: Arc::new(plugins),
+        storage: Some(Arc::new(storage.clone())),
+        event_fanout: Some(fanout.clone()),
+        session_mcp_attachment_source: None,
+    };
+    let (rig, old, with_service) = ServiceCatalog::new(vec![registration()])
+        .unwrap()
+        .run_configured(
+            &infra,
+            CONFIG.parse().unwrap(),
+            WAIT,
+            (),
+            async |registry, _| {
+                assert_eq!(fanout.subscriber_count(), 1, "the service, before profiles");
+                let profiles = AgentProfiles::new_with_global_services(
+                    Arc::new(catalog),
+                    "one",
+                    infra.clone(),
+                    registry.clone(),
+                );
+                let rig = Rig {
+                    chat,
+                    titles,
+                    store: Arc::new(storage),
+                    registry,
+                    profiles,
+                    cwd: dir.path().to_path_buf(),
+                };
+                let model = async |session: &Session| {
+                    let config = rig.store.get_session_llm_config(&session.id).await;
+                    config.unwrap().unwrap().model
+                };
+                let old = rig.session("one").await;
+                rig.titles.next(Ok(says("Before the reload")));
+                old.prompt("First question").await.unwrap();
+                rig.titled(&old, "Before the reload").await;
+                assert_eq!(model(&old).await, "chat-before");
+                settle().await;
+                // The service and what the live runtime itself listens with.
+                let with_service = fanout.subscriber_count();
+
+                write_profile("chat-after");
+                let manager = rig.profiles.concrete_manager();
+                manager.reload_profiles().await.unwrap();
+                let new = rig.session("one").await;
+                assert!(!Arc::ptr_eq(&old.runtime, &new.runtime));
+                assert_eq!(model(&new).await, "chat-after");
+                settle().await;
+                assert_eq!(fanout.subscriber_count(), with_service);
+
+                rig.titles.next(Ok(says("After the reload")));
+                new.prompt("Second question").await.unwrap();
+                rig.titled(&new, "After the reload").await;
+                settle().await;
+                let sent = rig.titles.requests();
+                assert_eq!(sent.len(), 2, "one for each session");
+                assert!(sent[1].text.contains("Second question"));
+                assert_eq!(rig.spend(&new, TITLE).await, (u64::from(USAGE), 0));
+                let title = rig.title(&new).await;
+                assert_eq!(title.title.as_deref(), Some("After the reload"));
+                assert!(!title.named && !title.automatic);
+                assert_eq!(fanout.subscriber_count(), with_service);
+                (rig, old, with_service)
+            },
+            async |()| {},
+        )
+        .await;
+
+    // The service has stopped; the profile and its event stream are still live.
+    assert_eq!(fanout.subscriber_count(), with_service - 1);
+    let mut events = fanout.subscribe();
+    let untitled = rig.session("one").await;
+    untitled.prompt("Third question").await.unwrap();
+    settle().await;
+    let completed = std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+        event.session_id() == untitled.id
+            && matches!(event.kind(), AgentEventKind::RunCompleted { outcome, .. } if outcome == "completed")
+    });
+    assert!(completed, "the turn was published");
+    assert_eq!(rig.titles.requests().len(), 2);
+    assert!(rig.title(&untitled).await.automatic);
+    drop(events);
+
+    // Without the runtimes nothing listens, though both are still referenced.
+    rig.profiles.concrete_manager().shutdown().await;
+    settle().await;
+    assert_eq!(fanout.subscriber_count(), 0);
+    drop((old, untitled));
+}
+
+#[tokio::test]
 async fn manual_titles_win_over_a_pending_one() {
     hosted(CONFIG, async |rig| {
         let session = rig.session("one").await;
