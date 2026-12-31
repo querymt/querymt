@@ -175,6 +175,26 @@ pub trait SessionStore: Send + Sync {
         ))
     }
 
+    /// Spend the one automatic title attempt (see [`SessionTitle::automatic`]).
+    /// Returns the revision to generate against, or `None` when there was no
+    /// attempt left or the session has a manual name.
+    async fn claim_automatic_title(&self, _session_id: &str) -> SessionResult<Option<i64>> {
+        Ok(None)
+    }
+
+    /// Store a generated title below any manual name, unless the titles changed
+    /// since `revision`; then nothing is written and the result is `None`.
+    async fn set_generated_title(
+        &self,
+        _session_id: &str,
+        _revision: i64,
+        _title: String,
+    ) -> SessionResult<Option<SessionTitle>> {
+        Err(SessionError::InvalidOperation(
+            "generated titles are not supported by this store".to_string(),
+        ))
+    }
+
     /// Overwrite a session's durable working directory. Used when a session's
     /// execution workspace changes durably — e.g. an isolated fork binding its
     /// own checkout so the session row, workspace association, listing, load,

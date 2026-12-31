@@ -247,7 +247,7 @@ fn insert_intent_snapshot(
     // The title derives from the first intent; keep its search projection current.
     conn.execute(
         r#"INSERT OR REPLACE INTO sessions_fts(rowid, public_id, name, cwd, title)
-           SELECT s.id, s.public_id, COALESCE(s.name, ''), COALESCE(s.cwd, ''),
+           SELECT s.id, s.public_id, COALESCE(s.name, s.generated_title, ''), COALESCE(s.cwd, ''),
                   COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id ASC LIMIT 1), '')
            FROM sessions s WHERE s.id = ?1"#,
         params![snapshot.session_id],
@@ -589,6 +589,23 @@ impl SessionStore for SqliteStorage {
     async fn get_session_title(&self, session_id: &str) -> SessionResult<Option<SessionTitle>> {
         SqliteSessionRepository::new(self.conn.clone())
             .get_session_title(session_id)
+            .await
+    }
+
+    async fn claim_automatic_title(&self, session_id: &str) -> SessionResult<Option<i64>> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .claim_automatic_title(session_id)
+            .await
+    }
+
+    async fn set_generated_title(
+        &self,
+        session_id: &str,
+        revision: i64,
+        title: String,
+    ) -> SessionResult<Option<SessionTitle>> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .set_generated_title(session_id, revision, title)
             .await
     }
 
@@ -3038,7 +3055,7 @@ impl SessionStore for SqliteStorage {
         self.run_blocking_session(move |conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT ids.value, s.public_id, s.name, s.cwd, s.fork_origin,
+                    "SELECT ids.value, s.public_id, COALESCE(s.name, s.generated_title), s.cwd, s.fork_origin,
                         b.session_id, b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin
                  FROM json_each(?1) ids
                  LEFT JOIN sessions s ON s.public_id = ids.value

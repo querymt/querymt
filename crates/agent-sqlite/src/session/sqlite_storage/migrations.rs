@@ -264,7 +264,30 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: "0048_missing_delegation_ends",
         apply: MigrationFn::Atomic(migration_0048_missing_delegation_ends),
     },
+    Migration {
+        version: "0049_generated_session_titles",
+        apply: MigrationFn::Atomic(migration_0049_generated_session_titles),
+    },
 ];
+
+/// Generated titles below the manual name. Sessions stored before this change
+/// count as attempted, so they never start an automatic title request.
+fn migration_0049_generated_session_titles(tx: &Transaction) -> Result<(), rusqlite::Error> {
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'generated_title')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        tx.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN generated_title TEXT;
+             ALTER TABLE sessions ADD COLUMN title_revision INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE sessions ADD COLUMN title_attempted INTEGER NOT NULL DEFAULT 0;
+             UPDATE sessions SET title_attempted = 1;",
+        )?;
+    }
+    tx.execute_batch(schema::GENERATED_TITLE_FTS_DDL)
+}
 
 /// Remove the journal events and per-session state that sessions deleted in the
 /// past left behind (`session-deletion` / "Leftovers of earlier deletions are
