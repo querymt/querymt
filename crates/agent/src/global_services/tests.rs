@@ -436,6 +436,29 @@ async fn a_dependency_is_not_ready() {
     finish_stops(host.begin_shutdown()).await;
 }
 
+struct StopCheck(Arc<Probe>, Arc<Probe>, ServiceRegistry);
+
+#[async_trait]
+impl GlobalService for StopCheck {
+    async fn call(&self, _: &str, _: Value) -> Result<Value, OperationError> {
+        Ok(Value::Null)
+    }
+
+    fn stop(&self) -> BoxFuture<'static, anyhow::Result<()>> {
+        // Admission closes before stop; the sibling is signaled before cleanup polls.
+        assert!(matches!(
+            self.2.resolve("good", "echo", false),
+            Err(CallError::Unavailable)
+        ));
+        self.0.stops.fetch_add(1, SeqCst);
+        let other = self.1.clone();
+        Box::pin(async move {
+            assert_eq!(other.stops.load(SeqCst), 1);
+            anyhow::bail!("stop callback failed")
+        })
+    }
+}
+
 #[tokio::test]
 async fn process_teardown() {
     let (_dir, infra) = infra().await;
@@ -447,27 +470,6 @@ async fn process_teardown() {
         let stops_good = good.clone();
         let first = fail.clone();
         let failing = ServiceRegistration::new("a_failing", vec![], async move |cx| {
-            // Verify admission was closed even before stop callbacks run, and the
-            // second service has been signaled before the first cleanup is polled.
-            struct StopCheck(Arc<Probe>, Arc<Probe>, ServiceRegistry);
-            #[async_trait]
-            impl GlobalService for StopCheck {
-                async fn call(&self, _: &str, _: Value) -> Result<Value, OperationError> {
-                    Ok(Value::Null)
-                }
-                fn stop(&self) -> BoxFuture<'static, anyhow::Result<()>> {
-                    assert!(matches!(
-                        self.2.resolve("good", "echo", false),
-                        Err(CallError::Unavailable)
-                    ));
-                    self.0.stops.fetch_add(1, SeqCst);
-                    let other = self.1.clone();
-                    Box::pin(async move {
-                        assert_eq!(other.stops.load(SeqCst), 1);
-                        anyhow::bail!("stop callback failed")
-                    })
-                }
-            }
             Ok(Arc::new(StopCheck(first, stops_good, cx.services)) as Arc<dyn GlobalService>)
         });
         let registry = ServiceCatalog::new(vec![

@@ -20,7 +20,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 enum Client {
     Stdio {
-        child: Child,
+        child: Box<Child>,
         input: ChildStdin,
         output: Lines<BufReader<ChildStdout>>,
     },
@@ -59,7 +59,7 @@ impl Client {
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap()).lines();
         let mut client = Self::Stdio {
-            child,
+            child: Box::new(child),
             input,
             output,
         };
@@ -115,11 +115,12 @@ impl Client {
                 Self::WebSocket { socket, .. } => {
                     socket.send(Message::Text(request.into())).await.unwrap();
                     while let Some(message) = socket.next().await {
-                        if let Message::Text(text) = message.unwrap() {
-                            let value: Value = serde_json::from_str(&text).unwrap();
-                            if value["id"] == 1 {
-                                return value;
-                            }
+                        let Message::Text(text) = message.unwrap() else {
+                            continue;
+                        };
+                        let value: Value = serde_json::from_str(&text).unwrap();
+                        if value["id"] == 1 {
+                            return value;
                         }
                     }
                 }
