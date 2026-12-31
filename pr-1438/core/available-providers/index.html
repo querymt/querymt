@@ -4111,6 +4111,7 @@
 <a id="__codelineno-51-2" name="__codelineno-51-2"></a>qmt<span class="w"> </span>--recipe<span class="w"> </span>qwen3-06b-vllm<span class="w"> </span><span class="s1">'What is 17 plus 25?'</span>
 </code></pre></div></td></tr></table></div>
 <p>For one standalone GGUF, use <code>ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.gguf"</code> in <code>[model]</code> and omit the snapshot's revision (or pin the GGUF repository's revision instead). Do not use a split GGUF or a projector file.</p>
+<p>On CUDA, the provider rejects GGUF files containing IQ3_S, IQ1_M, or MXFP4, except in <code>token_embd.weight</code> when <code>output.weight</code> is separate. The missing kernels were identified from source, not by running CUDA tests. This check can reject a file the loader would have expanded and run; use another quantization or safetensors.</p>
 <p><strong>Build features and devices:</strong></p>
 <table>
 <thead>
@@ -4229,7 +4230,7 @@
 <tr>
 <td><code>max_model_len</code></td>
 <td>integer</td>
-<td>fitted</td>
+<td>fitted when estimable</td>
 <td>1 to 2147483647</td>
 <td>Context limit in tokens; reported to the agent as the context window</td>
 </tr>
@@ -4368,7 +4369,7 @@
 </tr>
 </tbody>
 </table>
-<p>The online revision check allows two seconds if the requested snapshot or GGUF is fully cached, or 60 seconds otherwise. If the Hub is unreachable, the provider warns and uses the complete cached revision. Hub HTTP errors do not fall back.</p>
+<p>The bindings use <code>HF_ENDPOINT</code> for online lookup. Revision checks allow two seconds if the requested snapshot or GGUF is fully cached, or 60 seconds otherwise; these deadlines do not apply to downloads. If the Hub is unreachable, the provider warns and uses the complete cached revision. HTTP errors and wrong-commit responses do not fall back.</p>
 <p><strong>Coming from llama.cpp:</strong></p>
 <table>
 <thead>
@@ -4433,7 +4434,9 @@
 </table>
 <p>Do not copy <code>devices</code>, <code>n_gpu_layers</code>, or KV cache types into the <code>vllm_cpp</code> configuration.</p>
 <p><code>gpu_memory_utilization</code> is not a key: native accepts the value and sizes nothing with it. Like every provider, the QueryMT host removes keys the schema does not name before the provider sees them, so a misspelled key in <code>[providers.config]</code> is dropped, not reported. A program that opens the provider directly gets an error naming the key.</p>
-<p><strong>Context size and the KV pool.</strong> Omit <code>max_model_len</code> to try the trained context capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. The provider checks weight and KV estimates plus a 1 GiB reserve against free RAM or the selected GPU's free memory (shared RAM is counted once). These are estimates, not reservations. When free device memory is unknown (including Vulkan), the provider checks weights plus reserve against system RAM and uses 8,192 tokens or the trained length if shorter. It warns that the device fit is unverified and <code>max_model_len</code> can be raised. If the checkpoint or system RAM cannot be estimated, set an explicit value such as <code>max_model_len = 4096</code>; this bypasses fitting and does not guarantee a fit. Automatic fitting supports ordinary full- and sliding-attention snapshots and supported standalone GGUF checkpoints with known tensor residency and KV geometry. The estimate uses the native KV storage width (BF16 by default). This engine partly expands compressed GGUF weights in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone. Recurrent or unknown layouts require an explicit size. An explicit size can exceed the trained length, but may degrade results.</p>
+<p><strong>Context size and the KV pool.</strong> <code>model</code> alone is enough only when the provider can estimate memory. For GGUF, automatic sizing covers Qwen3 (<code>qwen3</code>), Muse Glimmer (<code>muse-glimmer</code>), Laguna (<code>laguna</code>), Kolibri1 (<code>kolibri1</code>), and Flint (<code>flint</code>) with supported tensor encodings and known KV geometry. It does not cover Qwen3.5 (<code>qwen35</code>), Qwen3.5 MoE (<code>qwen35moe</code>), Qwen3-Next (<code>qwen3next</code>), or Qwen4 (<code>qwen4exp</code>). Safetensors fitting also excludes hybrid/recurrent cache layouts such as Qwen3.5, Qwen3.5 MoE, and Qwen3-Next; the bundled Qwen4 loader does not support safetensors.</p>
+<p>When fitting is available, the provider tries the trained length capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. It checks weights, KV storage (BF16 by default), and a 1 GiB reserve against available memory, counting shared RAM once. These are estimates, not reservations. When device memory is unreadable, it checks weights and reserve against system RAM and uses 8,192 tokens or the trained length if shorter, warning that device fit is unverified. GGUF weights can partly expand in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone.</p>
+<p>For an unknown cache layout, set both <code>max_model_len</code> and <code>kv_cache_memory_bytes</code>. For example, MiMo 9B Q8_0 (<code>qwen35</code> GGUF) on a 24 GB card uses <code>max_model_len = 32768</code> and <code>kv_cache_memory_bytes = 2415919104</code>. An explicit context bypasses fitting but does not guarantee a fit; exceeding the trained length can degrade results.</p>
 <p>Unless either pool override is set, <code>num_blocks = max_num_seqs × ceil(max_model_len / 32) + 1</code> (including native's null block). <code>8192</code> with one sequence gives 257 blocks. A model with multiple cache groups may need more blocks; increase <code>num_blocks</code> if the load error names the KV capacity. Do not combine <code>num_blocks</code> and <code>kv_cache_memory_bytes</code>. The native warning about <code>gpu_memory_utilization</code> does not mean the provider used that setting.</p>
 <p>A prompt that reaches the context limit is refused by native and reported as <code>context_window_exceeded</code>, so the agent's compaction can act.</p>
 <p><strong>Tool calls.</strong> No parser setting is needed for Qwen3. If native detects Hermes and the raw template includes the literal <code>&lt;tool_call&gt;</code> marker, the provider selects <code>kolibri1</code>, which parses Hermes calls without the auto-call constraint that can cause repeated calls. Otherwise native selects the parser. An explicit <code>tool_parser</code> wins, including <code>hermes</code> and <code>qwen3</code>, which can repeat calls. A wrong name may fail only at first chat.</p>
