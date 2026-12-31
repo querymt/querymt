@@ -75,7 +75,7 @@ Add this to `~/.qmt/config.toml` (or the directory described above) and restart
 ```toml
 [services.session_title]
 provider = "anthropic"
-model = "claude-haiku-4-5"
+model = "claude-haiku-5-5"
 # Optional: low, medium, high or max. Omit it for the model's default.
 # reasoning_effort = "low"
 ```
