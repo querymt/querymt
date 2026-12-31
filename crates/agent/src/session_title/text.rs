@@ -1,8 +1,10 @@
 //! What the title model is sent, and what it may answer.
 
 use querymt::chat::{ChatMessagePart, ChatOutput, ChatOutputItem, ChatRole};
+use querymt_agent_core::history::filter_to_effective_history;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_core::protocol::ContentBlock;
+use std::collections::HashSet;
 
 /// Unicode characters of conversation text in one request.
 const MAX_INPUT: usize = 4096;
@@ -13,49 +15,49 @@ pub(super) type Text = Vec<(ChatRole, String)>;
 
 /// Text of the turn that message `prompt` started.
 pub(super) fn of_turn(history: &[AgentMessage], prompt: &str) -> Text {
-    let turns = turns(history);
+    let turns = turns(history, &prompts(history));
     let turn = turns.iter().find(|turn| turn[0].id == prompt);
     select(turn.into_iter().copied())
 }
 
-/// Text of the most recent turns before message `undone`.
-pub(super) fn recent(history: &[AgentMessage], undone: Option<&str>) -> Text {
-    let visible = match undone {
-        // An undone prompt that is gone was removed with all that followed it.
-        Some(id) => history
-            .iter()
-            .position(|message| message.id == id)
-            .unwrap_or(history.len()),
-        None => history.len(),
-    };
-    select(
-        turns(&history[..visible])
-            .into_iter()
-            .rev()
-            .take(RECENT_TURNS),
-    )
+/// Text of the most recent turns of the full `history`, before message `undone`
+/// and after the last compaction.
+pub(super) fn recent(mut history: Vec<AgentMessage>, undone: Option<&str>) -> Text {
+    // An undone prompt that is gone was removed with all that followed it.
+    if let Some(at) = undone.and_then(|id| history.iter().position(|m| m.id == id)) {
+        history.truncate(at);
+    }
+    // Read before the cut: what a message is depends on the prompts before it.
+    let prompts = prompts(&history);
+    let history = filter_to_effective_history(history);
+    let turns = turns(&history, &prompts);
+    select(turns.into_iter().rev().take(RECENT_TURNS))
 }
 
-/// Split `history` at the user's prompts.
-fn turns(history: &[AgentMessage]) -> Vec<&[AgentMessage]> {
-    let has_prompt = |message: &AgentMessage| {
+/// Ids of the user's prompts in the full `history`. Sessions older than prompt
+/// parts hold them as text. After the first prompt part, user text is input
+/// that a run injected, such as the report of a delegation.
+fn prompts(history: &[AgentMessage]) -> HashSet<String> {
+    let mut legacy = true;
+    let prompts = history.iter().filter(|message| {
         let mut parts = message.parts.iter();
-        parts.any(|part| matches!(part, MessagePart::Prompt { .. }))
-    };
-    // Plain user text is a prompt only in sessions older than prompt parts;
-    // newer ones use it for input that a run injects.
-    let legacy = !history.iter().any(has_prompt);
+        message.role == ChatRole::User
+            && parts.any(|part| match part {
+                MessagePart::Prompt { .. } => {
+                    legacy = false;
+                    true
+                }
+                MessagePart::Text { .. } => legacy,
+                _ => false,
+            })
+    });
+    prompts.map(|message| message.id.clone()).collect()
+}
+
+/// Split `history` at `prompts`.
+fn turns<'a>(history: &'a [AgentMessage], prompts: &HashSet<String>) -> Vec<&'a [AgentMessage]> {
     let mut starts: Vec<usize> = (0..history.len())
-        .filter(|&i| {
-            let message = &history[i];
-            message.role == ChatRole::User
-                && (has_prompt(message)
-                    || legacy
-                        && message
-                            .parts
-                            .iter()
-                            .any(|p| matches!(p, MessagePart::Text { .. })))
-        })
+        .filter(|&i| prompts.contains(&history[i].id))
         .collect();
     starts.push(history.len());
     starts
@@ -100,19 +102,23 @@ fn join<'a>(parts: impl Iterator<Item = &'a str>) -> String {
 }
 
 fn prompt_text(message: &AgentMessage) -> String {
-    join(message.parts.iter().flat_map(|part| {
-        match part {
-            MessagePart::Prompt { blocks } => blocks
-                .iter()
-                .filter_map(|block| match block {
-                    ContentBlock::Text(text) => Some(text.text.as_str()),
-                    _ => None,
-                })
-                .collect(),
-            MessagePart::Text { content } => vec![content.as_str()],
-            _ => Vec::new(),
-        }
+    join(message.parts.iter().flat_map(|part| match part {
+        MessagePart::Prompt { blocks } => block_text(blocks).collect(),
+        MessagePart::Text { content } => vec![content.as_str()],
+        _ => Vec::new(),
     }))
+}
+
+fn block_text(blocks: &[ContentBlock]) -> impl Iterator<Item = &str> {
+    blocks.iter().filter_map(|block| match block {
+        ContentBlock::Text(text) => Some(text.text.as_str()),
+        _ => None,
+    })
+}
+
+/// Whether a prompt of `blocks` has text for a title.
+pub(super) fn has_text(blocks: &[ContentBlock]) -> bool {
+    block_text(blocks).any(|text| !text.trim().is_empty())
 }
 
 fn reply_text(message: &AgentMessage) -> String {

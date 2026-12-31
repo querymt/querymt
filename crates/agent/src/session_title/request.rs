@@ -6,7 +6,8 @@ use futures_util::StreamExt as _;
 use querymt::LLMProvider;
 use querymt::Usage;
 use querymt::chat::{
-    ChatCall, ChatMessage, ChatOutput, ChatStreamAccumulator, GenerationOptions, chunk_is_terminal,
+    ChatCall, ChatMessage, ChatOutput, ChatStreamAccumulator, GenerationOptions, StreamChunk,
+    chunk_is_terminal,
 };
 use querymt::error::{LLMError, TransportErrorKind};
 use querymt_agent_kernel::AgentRuntime;
@@ -18,8 +19,10 @@ use querymt_agent_services::accounting::{
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::time::error::Elapsed;
+use tokio::time::{Instant, timeout_at};
 
-const DEADLINE: Duration = Duration::from_secs(15);
+const LIMIT: Duration = Duration::from_secs(15);
 /// Output cap, large enough for models that count reasoning as output.
 const MAX_TOKENS: u32 = 2048;
 const INSTRUCTION: &str = "Write one short descriptive title (1-80 characters) in the language of \
@@ -33,28 +36,52 @@ impl From<AccountingError> for TitleError {
     }
 }
 
+/// A request without an answer, and what it had reported by then.
 struct Failure {
+    title: TitleError,
     error: LLMError,
     started: bool,
     usage: Option<Usage>,
 }
 
+impl Failure {
+    fn new(error: LLMError) -> Self {
+        Self {
+            title: TitleError::Provider,
+            error,
+            started: false,
+            usage: None,
+        }
+    }
+
+    fn timeout(_: Elapsed) -> Self {
+        Self {
+            title: TitleError::Timeout,
+            ..Self::new(LLMError::Transport {
+                kind: TransportErrorKind::Timeout,
+                message: "session title request timed out".into(),
+            })
+        }
+    }
+}
+
 impl Titles {
-    /// Ask the title model once. The usage is charged to the session in a cycle
-    /// of its own, so no chat turn contains it.
+    /// Ask the title model once, within one deadline for everything. The usage is
+    /// charged to the session in a cycle of its own, so no chat turn contains it.
     pub(super) async fn request(
         &self,
         runtime: &AgentRuntime,
         session_id: &str,
         text: &Text,
     ) -> Result<String, TitleError> {
+        let deadline = Instant::now() + LIMIT;
         let settings = &self.settings;
         let params = json!({"max_tokens": MAX_TOKENS});
         let request = ProviderRequest::new(&settings.provider, &settings.model)
             .with_params(Some(&params))
             .with_session_id(session_id);
         let build = self.provider.build_local_provider_snapshot(request);
-        let provider = tokio::time::timeout(DEADLINE, build)
+        let provider = timeout_at(deadline, build)
             .await
             .map_err(|_| TitleError::Timeout)?
             .map_err(|error| {
@@ -103,8 +130,8 @@ impl Titles {
         };
         // Dropping the attempt, as a shutdown does, settles it as cancelled.
         let attempt = operation.begin(mode, basis).await?;
-        match tokio::time::timeout(DEADLINE, send(provider.as_ref(), &call, streaming)).await {
-            Ok(Ok(output)) => match text::title(&output) {
+        match send(provider.as_ref(), &call, streaming, deadline).await {
+            Ok(output) => match text::title(&output) {
                 Some(title) => {
                     attempt.settle_output(&output).await?;
                     Ok(title)
@@ -114,20 +141,12 @@ impl Titles {
                     Err(TitleError::InvalidTitle)
                 }
             },
-            Ok(Err(failure)) => {
+            Err(failure) => {
                 log::debug!("session title request failed: {}", failure.error);
                 attempt
                     .settle_error(&failure.error, failure.started, failure.usage)
                     .await?;
-                Err(TitleError::Provider)
-            }
-            Err(_) => {
-                let error = LLMError::Transport {
-                    kind: TransportErrorKind::Timeout,
-                    message: "session title request timed out".into(),
-                };
-                attempt.settle_error(&error, false, None).await?;
-                Err(TitleError::Timeout)
+                Err(failure.title)
             }
         }
     }
@@ -138,52 +157,39 @@ async fn send(
     provider: &dyn LLMProvider,
     call: &ChatCall<'_>,
     streaming: bool,
+    deadline: Instant,
 ) -> Result<ChatOutput, Failure> {
-    let unanswered = |error| Failure {
-        error,
-        started: false,
-        usage: None,
-    };
     if !streaming {
-        return provider.chat(call).await.map_err(unanswered);
+        let answer = timeout_at(deadline, provider.chat(call)).await;
+        return answer.map_err(Failure::timeout)?.map_err(Failure::new);
     }
-    let mut stream = provider.chat_stream(call).await.map_err(unanswered)?;
+    let stream = timeout_at(deadline, provider.chat_stream(call)).await;
+    let mut stream = stream.map_err(Failure::timeout)?.map_err(Failure::new)?;
     let mut answer = ChatStreamAccumulator::new();
     let mut started = false;
-    let mut ended = false;
-    while let Some(chunk) = stream.next().await {
-        let failed = match chunk {
-            Ok(chunk) => {
+    loop {
+        let failure = match timeout_at(deadline, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
                 started = true;
-                ended = chunk_is_terminal(&chunk);
-                answer.push(&chunk).err().map(|_| invalid_stream())
+                match answer.push(&chunk) {
+                    Ok(_) if chunk_is_terminal(&chunk) => break,
+                    Ok(_) => continue,
+                    Err(_) => Failure::new(invalid_stream()),
+                }
             }
-            Err(error) => Some(error),
+            Ok(Some(Err(error))) => Failure::new(error),
+            Ok(None) => Failure::new(invalid_stream()),
+            Err(elapsed) => Failure::timeout(elapsed),
         };
-        if let Some(error) = failed {
-            let usage = answer.output().usage;
-            return Err(Failure {
-                error,
-                started,
-                usage,
-            });
-        }
-        if ended {
-            break;
-        }
-    }
-    if !ended {
         return Err(Failure {
-            error: invalid_stream(),
             started,
             usage: answer.output().usage,
+            ..failure
         });
     }
     let mut output = answer.finish().into_output();
-    // Usage may follow the terminal chunk; take it when it is already there.
-    while let Some(Some(Ok(querymt::chat::StreamChunk::Usage(extra)))) =
-        futures_util::FutureExt::now_or_never(stream.next())
-    {
+    // As in a chat turn, usage may still follow the end of the answer.
+    while let Ok(Some(Ok(StreamChunk::Usage(extra)))) = timeout_at(deadline, stream.next()).await {
         output.usage = Some(match output.usage.take() {
             Some(usage) => usage.merge_max(extra),
             None => extra,

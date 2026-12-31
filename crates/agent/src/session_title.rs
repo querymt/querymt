@@ -18,9 +18,10 @@ use async_trait::async_trait;
 use futures_util::future::BoxFuture;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
-use querymt_agent_core::events::AgentEventKind;
+use querymt_agent_core::events::{AgentEventKind, EventEnvelope};
 use querymt_agent_core::session::error::SessionError;
 use querymt_agent_core::session::location::{SessionLocation, resolve_session_location};
+use querymt_agent_core::session::projection::EventJournal;
 use querymt_agent_core::session::store::{SessionStore, SessionTitle};
 use querymt_agent_kernel::AgentRuntime;
 use querymt_agent_kernel::extension::WeakAgentRuntime;
@@ -29,17 +30,23 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{Receiver, error::RecvError};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 const SERVICE: &str = "session_title";
 const REGENERATE: &str = "regenerate";
+/// Journal events read at once.
+const PAGE: usize = 256;
 
 /// The registration of the service, for a host's `ServiceCatalog`.
 pub fn registration() -> ServiceRegistration {
     ServiceRegistration::new(SERVICE, vec![REGENERATE.into()], async |cx| {
-        Ok(Arc::new(TitleService(Arc::new(Titles::new(cx)?))) as Arc<dyn GlobalService>)
+        let events = cx.infra.event_fanout.clone();
+        let events = events.context("the application has no shared event stream")?;
+        let titles = Arc::new(Titles::new(cx)?);
+        titles.tasks.spawn(titles.clone().watch(events.subscribe()));
+        Ok(Arc::new(TitleService(titles)) as Arc<dyn GlobalService>)
     })
 }
 
@@ -140,7 +147,9 @@ impl GlobalService for TitleService {
     }
 
     fn runtime_started(&self, runtime: &WeakAgentRuntime) {
-        self.0.clone().watch(runtime);
+        let mut runtimes = self.0.runtimes.lock().unwrap();
+        runtimes.retain(|runtime| runtime.strong_count() > 0);
+        runtimes.push(runtime.clone());
     }
 
     fn stop(&self) -> BoxFuture<'static, anyhow::Result<()>> {
@@ -159,6 +168,7 @@ struct Titles {
     /// Resolves the title model from the providers of the process.
     provider: SessionProvider,
     store: Arc<dyn SessionStore>,
+    journal: Arc<dyn EventJournal>,
     runtimes: Mutex<Vec<WeakAgentRuntime>>,
     stop: CancellationToken,
     tasks: TaskTracker,
@@ -167,11 +177,9 @@ struct Titles {
 impl Titles {
     fn new(cx: ServiceContext) -> anyhow::Result<Self> {
         let settings = Settings::parse(cx.settings)?;
-        let store = cx
-            .infra
-            .storage
-            .context("the application has no session storage")?
-            .session_store();
+        let storage = cx.infra.storage;
+        let storage = storage.context("the application has no session storage")?;
+        let store = storage.session_store();
         ensure!(
             store.supports_session_naming(),
             "the session storage does not support titles"
@@ -185,80 +193,64 @@ impl Titles {
             settings,
             provider,
             store,
+            journal: storage.event_journal(),
             runtimes: Mutex::default(),
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
         })
     }
 
-    /// Listen for the turns that `runtime` finishes, until it or the service stops.
-    fn watch(self: Arc<Self>, runtime: &WeakAgentRuntime) {
-        let Some(mut events) = runtime.upgrade().map(|runtime| runtime.subscribe_events()) else {
-            return;
-        };
-        let mut runtimes = self.runtimes.lock().unwrap();
-        runtimes.retain(|runtime| runtime.strong_count() > 0);
-        runtimes.push(runtime.clone());
-        drop(runtimes);
+    fn runtimes(&self) -> Vec<Arc<AgentRuntime>> {
+        let runtimes = self.runtimes.lock().unwrap();
+        runtimes
+            .iter()
+            .filter_map(WeakAgentRuntime::upgrade)
+            .collect()
+    }
 
-        let runtime = runtime.clone();
-        self.tasks.clone().spawn(async move {
-            // The prompt message of each running interactive turn, by session.
-            let mut turns: HashMap<String, Option<String>> = HashMap::new();
-            loop {
-                let event = tokio::select! {
-                    event = events.recv() => event,
-                    () = self.stop.cancelled() => return,
-                };
-                let event = match event {
-                    Ok(event) => event,
-                    Err(RecvError::Lagged(missed)) => {
-                        log::warn!("session titles: missed {missed} events");
-                        turns.clear();
-                        continue;
-                    }
-                    Err(RecvError::Closed) => return,
-                };
-                let Some(prompt) = finished_turn(&mut turns, event.session_id(), event.kind())
-                else {
+    /// Listen for finished turns until the service stops. All runtimes of the
+    /// process share `events`.
+    async fn watch(self: Arc<Self>, mut events: Receiver<Arc<EventEnvelope>>) {
+        let mut turns = HashMap::new();
+        loop {
+            let event = tokio::select! {
+                event = events.recv() => event,
+                () = self.stop.cancelled() => return,
+            };
+            let event = match event {
+                Ok(event) => event,
+                Err(RecvError::Lagged(missed)) => {
+                    log::warn!("session titles: missed {missed} events");
+                    turns.clear();
                     continue;
+                }
+                Err(RecvError::Closed) => return,
+            };
+            let Some(prompt) = finished_turn(&mut turns, event.session_id(), event.kind()) else {
+                continue;
+            };
+            let (titles, session_id) = (self.clone(), event.session_id().to_owned());
+            self.tasks.spawn(async move {
+                let result = tokio::select! {
+                    result = titles.generate_first(&session_id, &prompt) => result,
+                    () = titles.stop.cancelled() => return,
                 };
-                let Some(runtime) = runtime.upgrade() else {
-                    return;
-                };
-                let (titles, session_id) = (self.clone(), event.session_id().to_owned());
-                self.tasks.spawn(async move {
-                    let result = tokio::select! {
-                        result = titles.generate_first(&runtime, &session_id, &prompt) => result,
-                        () = titles.stop.cancelled() => return,
-                    };
-                    if let Err(error) = result {
-                        log::warn!("Session {session_id} got no automatic title: {error}");
-                    }
-                });
-            }
-        });
+                if let Err(error) = result {
+                    log::warn!("Session {session_id} got no automatic title: {error}");
+                }
+            });
+        }
     }
 
     /// The one automatic attempt of a session, after `prompt` was answered.
-    async fn generate_first(
-        &self,
-        runtime: &AgentRuntime,
-        session_id: &str,
-        prompt: &str,
-    ) -> Result<(), TitleError> {
-        // Runtimes of a process share their events; only the owner reacts.
-        if runtime
-            .registry
-            .lock()
-            .await
-            .local_actor_ref(session_id)
-            .is_none()
-            || !self
-                .store
-                .get_session_title(session_id)
-                .await?
-                .is_some_and(|title| title.automatic)
+    async fn generate_first(&self, session_id: &str, prompt: &str) -> Result<(), TitleError> {
+        // Sessions of other nodes are not open in a runtime of this one.
+        let Some(runtime) = open_in(&self.runtimes(), session_id).await else {
+            return Ok(());
+        };
+        let title = self.store.get_session_title(session_id).await?;
+        if !title.is_some_and(|title| title.automatic)
+            || !self.is_first_turn(session_id, prompt).await?
         {
             return Ok(());
         }
@@ -269,9 +261,40 @@ impl Titles {
         let Some(revision) = self.store.claim_automatic_title(session_id).await? else {
             return Ok(());
         };
-        let title = self.request(runtime, session_id, &text).await?;
-        self.save(runtime, session_id, revision, title).await?;
+        let title = self.request(&runtime, session_id, &text).await?;
+        self.save(&runtime, session_id, revision, title).await?;
         Ok(())
+    }
+
+    /// Whether no turn with text was completed before the one of `prompt`. The
+    /// service may have been off or have missed it, and an old conversation
+    /// must not be titled later without a request.
+    async fn is_first_turn(&self, session_id: &str, prompt: &str) -> Result<bool, TitleError> {
+        let mut turns = HashMap::new();
+        let mut after = None;
+        loop {
+            let page = self
+                .journal
+                .load_session_page(session_id, after, Some(PAGE));
+            let page = page.await?;
+            let Some(last) = page.last() else {
+                return Ok(false);
+            };
+            after = Some(last.stream_seq);
+            for event in &page {
+                let Some(earlier) = finished_turn(&mut turns, session_id, &event.kind) else {
+                    continue;
+                };
+                if earlier == prompt {
+                    return Ok(true);
+                }
+                let earlier = [earlier];
+                let prompts = self.store.get_user_prompts(session_id, Some(&earlier));
+                if prompts.await?.iter().any(|p| text::has_text(&p.blocks)) {
+                    return Ok(false);
+                }
+            }
+        }
     }
 
     async fn regenerate(&self, session_id: &str) -> Result<Value, TitleError> {
@@ -288,6 +311,7 @@ impl Titles {
             .await?
             .ok_or(TitleError::NotFound)?;
         let runtime = self.owner(session_id).await?;
+        let history = self.store.get_history(session_id).await?;
         let undone = self
             .store
             .list_revert_states(session_id)
@@ -296,8 +320,7 @@ impl Titles {
             .rev()
             .find(|frame| !frame.restore_failed)
             .map(|frame| frame.message_id);
-        let history = self.store.get_effective_history(session_id).await?;
-        let text = text::recent(&history, undone.as_deref());
+        let text = text::recent(history, undone.as_deref());
         if text.is_empty() {
             return Err(TitleError::NoText);
         }
@@ -341,23 +364,9 @@ impl Titles {
     /// The runtime that emits the session's events: the one it is open in, else
     /// the one of its profile, as for a manual title change.
     async fn owner(&self, session_id: &str) -> Result<Arc<AgentRuntime>, TitleError> {
-        let runtimes: Vec<_> = self
-            .runtimes
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(WeakAgentRuntime::upgrade)
-            .collect();
-        for runtime in &runtimes {
-            if runtime
-                .registry
-                .lock()
-                .await
-                .local_actor_ref(session_id)
-                .is_some()
-            {
-                return Ok(runtime.clone());
-            }
+        let runtimes = self.runtimes();
+        if let Some(runtime) = open_in(&runtimes, session_id).await {
+            return Ok(runtime);
         }
         if let Some(profiles) = runtimes.iter().find_map(|runtime| runtime.profiles())
             && let Some(binding) = profiles.session_binding(session_id).await
@@ -369,6 +378,17 @@ impl Titles {
         }
         runtimes.into_iter().next().ok_or(TitleError::Owner)
     }
+}
+
+/// The runtime that has the session open.
+async fn open_in(runtimes: &[Arc<AgentRuntime>], session_id: &str) -> Option<Arc<AgentRuntime>> {
+    for runtime in runtimes {
+        let registry = runtime.registry.lock().await;
+        if registry.local_actor_ref(session_id).is_some() {
+            return Some(runtime.clone());
+        }
+    }
+    None
 }
 
 /// Follow the interactive turns in `turns`. Returns the prompt of the turn that
@@ -383,7 +403,8 @@ fn finished_turn(
             turns.insert(session_id.to_owned(), None);
         }
         AgentEventKind::PromptReceived { message_id, .. } => {
-            if let Some(prompt) = turns.get_mut(session_id) {
+            // The first one opened the turn; steering sends more.
+            if let Some(prompt @ None) = turns.get_mut(session_id) {
                 prompt.clone_from(message_id);
             }
         }

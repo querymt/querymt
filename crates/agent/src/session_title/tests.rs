@@ -1,10 +1,12 @@
 use super::*;
-use crate::acp::protocol::{NewSessionRequest, PromptRequest};
+use crate::acp::protocol::{LoadSessionRequest, NewSessionRequest, PromptRequest};
 use crate::api::{AgentInfra, AgentProfiles};
 use crate::global_services::{CallError, ServiceCatalog, ServiceRegistry};
 use crate::profiles::LocalProfileCatalog;
 use crate::send_agent::SendAgent as _;
+use crate::session::compaction::SessionCompaction;
 use crate::session::sqlite_storage::SqliteStorage;
+use futures_util::{FutureExt as _, StreamExt as _};
 use querymt::chat::{
     ChatCall, ChatCapabilities, ChatOutput, ChatProvider, ChatRole, ChatStream, FinishReason,
     GenerationOptions, StreamChunk, Tool,
@@ -35,6 +37,10 @@ struct Model {
     /// Held for writing, it keeps requests waiting.
     gate: RwLock<()>,
     capabilities: Mutex<Option<ChatCapabilities>>,
+    /// Chunks of the next stream, each after a pause. It then ends.
+    script: Mutex<Option<Vec<(Duration, Result<StreamChunk, LLMError>)>>>,
+    /// Time that building the provider takes on a paused clock.
+    build_time: Mutex<Duration>,
 }
 
 #[derive(Clone)]
@@ -59,6 +65,16 @@ fn ends(text: &str, reason: FinishReason) -> ChatOutput {
 impl Model {
     fn next(&self, answer: Result<ChatOutput, LLMError>) {
         self.answers.lock().unwrap().push_back(answer);
+    }
+
+    /// Stream the next answer as `chunks`, each after its pause in seconds.
+    fn stream(&self, chunks: Vec<(u64, Result<StreamChunk, LLMError>)>) {
+        let mut capabilities = ChatCapabilities::NONE;
+        capabilities.streaming = true;
+        *self.capabilities.lock().unwrap() = Some(capabilities);
+        let chunks = chunks.into_iter();
+        let chunks = chunks.map(|(pause, chunk)| (Duration::from_secs(pause), chunk));
+        *self.script.lock().unwrap() = Some(chunks.collect());
     }
 
     fn requests(&self) -> Vec<Request> {
@@ -95,6 +111,13 @@ impl ChatProvider for Provider {
 
     async fn chat_stream(&self, call: &ChatCall<'_>) -> Result<ChatStream, LLMError> {
         let output = self.0.answer(call).await?;
+        if let Some(script) = self.0.script.lock().unwrap().take() {
+            let chunks = futures_util::stream::iter(script);
+            return Ok(Box::pin(chunks.then(async |(pause, chunk)| {
+                tokio::time::sleep(pause).await;
+                chunk
+            })));
+        }
         let text = output.text().unwrap_or_default();
         let (start, end) = text.split_at(text.len() / 2);
         let chunks = [
@@ -144,6 +167,11 @@ impl LLMProviderFactory for Factory {
     }
 
     fn from_config(&self, _: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+        let time = std::mem::take(&mut *self.0.build_time.lock().unwrap());
+        if !time.is_zero() {
+            // The first poll moves the paused clock.
+            let _ = tokio::time::advance(time).now_or_never();
+        }
         Ok(Box::new(Provider(self.0.clone())))
     }
 
@@ -238,6 +266,36 @@ impl Rig {
         }
     }
 
+    /// Open a stored session again.
+    async fn reopen(&self, id: &str) -> Session {
+        let manager = self.profiles.concrete_manager();
+        let runtime = manager.runtime_for_profile("one").await.unwrap();
+        let runtime = runtime.agent().handle();
+        let request = LoadSessionRequest::new(id.to_owned(), self.cwd.clone());
+        runtime.load_session(request).await.unwrap();
+        Session {
+            id: id.to_owned(),
+            runtime,
+        }
+    }
+
+    /// A titled session on the paused clock.
+    async fn paused(&self) -> Session {
+        let session = self.session("one").await;
+        session.prompt("A question").await.unwrap();
+        self.titled(&session, "Default title").await;
+        tokio::time::pause();
+        session
+    }
+
+    /// Input tokens and unresolved attempts of `purpose`.
+    async fn spend(&self, session: &Session, purpose: AttemptPurpose) -> (u64, u64) {
+        let sink = &session.runtime.config.event_sink;
+        let accounting = sink.session_accounting(&session.id).await.unwrap();
+        let totals = accounting.read(|r| r.purpose(purpose));
+        (totals.tokens.input, totals.unresolved_attempts.into())
+    }
+
     async fn title(&self, session: &Session) -> SessionTitle {
         let title = self.store.get_session_title(&session.id).await.unwrap();
         title.unwrap()
@@ -276,6 +334,14 @@ impl Rig {
 }
 
 impl Session {
+    async fn add(&self, rig: &Rig, message: AgentMessage) {
+        let message = AgentMessage {
+            session_id: self.id.clone(),
+            ..message
+        };
+        rig.store.add_message(&self.id, message).await.unwrap();
+    }
+
     async fn prompt(&self, text: &str) -> Result<(), String> {
         let request = PromptRequest::new(self.id.clone(), vec![ContentBlock::from(text)]);
         tokio::time::timeout(WAIT, self.runtime.prompt(request))
@@ -549,19 +615,235 @@ async fn unusable_answers_keep_the_title_and_are_paid() {
     .await;
 }
 
+fn text(text: &str) -> Result<StreamChunk, LLMError> {
+    Ok(StreamChunk::Text(text.into()))
+}
+
+fn usage(input_tokens: u32) -> Result<StreamChunk, LLMError> {
+    Ok(StreamChunk::Usage(Usage {
+        input_tokens,
+        ..Usage::default()
+    }))
+}
+
+fn done() -> Result<StreamChunk, LLMError> {
+    let finish_reason = FinishReason::Stop;
+    Ok(StreamChunk::Done { finish_reason })
+}
+
+const TITLE: AttemptPurpose = AttemptPurpose::SessionTitle;
+const NEVER: u64 = 3600;
+
 #[tokio::test]
-async fn slow_title_model_times_out() {
+async fn one_deadline_covers_the_whole_request() {
+    hosted(CONFIG, async |rig| {
+        let session = rig.paused().await;
+        // Together longer than the limit, though neither part is.
+        *rig.titles.build_time.lock().unwrap() = Duration::from_secs(9);
+        rig.titles.stream(vec![(9, text("Too late")), (0, done())]);
+        let start = tokio::time::Instant::now();
+        let result = rig.regenerate(&session.id).await;
+        assert_eq!(result, failed(TitleError::Timeout));
+        assert_eq!(start.elapsed().as_secs(), 15);
+
+        // Waiting for usage ends there too, and does not lose the title.
+        *rig.titles.build_time.lock().unwrap() = Duration::from_secs(9);
+        let chunks = vec![(1, text("In time")), (0, done()), (NEVER, usage(9))];
+        rig.titles.stream(chunks);
+        let start = tokio::time::Instant::now();
+        let answer = rig.regenerate(&session.id).await.unwrap();
+        assert_eq!(answer["title"], "In time");
+        assert_eq!(start.elapsed().as_secs(), 15);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn usage_reported_late_or_before_a_failure_is_kept() {
+    hosted(CONFIG, async |rig| {
+        let session = rig.paused().await;
+        let mut expected = u64::from(USAGE);
+        let broken = || Err(LLMError::ProviderError("broken".into()));
+        let cases = [
+            // After the end of the answer, for a good and an unusable title.
+            (vec![(0, text("Good")), (0, done()), (2, usage(100))], None),
+            (
+                vec![(0, text("two\nlines")), (0, done()), (2, usage(100))],
+                Some(TitleError::InvalidTitle),
+            ),
+            // Before the stream fails, ends early or stops answering.
+            (
+                vec![(0, usage(100)), (0, text("Half")), (1, broken())],
+                Some(TitleError::Provider),
+            ),
+            (
+                vec![(0, usage(100)), (0, text("Half"))],
+                Some(TitleError::Provider),
+            ),
+            (
+                vec![(0, usage(100)), (0, text("Half")), (NEVER, done())],
+                Some(TitleError::Timeout),
+            ),
+        ];
+        for (chunks, error) in cases {
+            rig.titles.stream(chunks);
+            let result = rig.regenerate(&session.id).await;
+            match error {
+                None => assert_eq!(result.unwrap()["title"], "Good"),
+                Some(error) => assert_eq!(result, failed(error)),
+            }
+            expected += 100;
+            assert_eq!(rig.spend(&session, TITLE).await, (expected, 0));
+        }
+        assert_eq!(rig.title(&session).await.title.unwrap(), "Good");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_new_sessions_get_the_automatic_attempt() {
+    let off = [
+        "",
+        "[session_title]\nenable = false\n",
+        "[session_title]\nprovider = 'titles'\n",
+    ];
+    for config in off {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut old, mut failed_first, mut no_text) = Default::default();
+        hosted_in(dir.path(), config, async |rig| {
+            let session = rig.session("one").await;
+            session.prompt("Old question").await.unwrap();
+            old = session.id;
+            let session = rig.session("one").await;
+            rig.chat
+                .next(Err(LLMError::InvalidRequest("test failure".into())));
+            session.prompt("Broken question").await.unwrap_err();
+            failed_first = session.id;
+            let session = rig.session("one").await;
+            session.prompt(" ").await.unwrap();
+            no_text = session.id;
+        })
+        .await;
+        hosted_in(dir.path(), CONFIG, async |rig| {
+            let old = rig.reopen(&old).await;
+            old.prompt("Continued question").await.unwrap();
+            old.prompt("Continued again").await.unwrap();
+            // Without an answered prompt to title, a session is still new.
+            for (id, question) in [(&failed_first, "First answer"), (&no_text, "First words")] {
+                let session = rig.reopen(id).await;
+                session.prompt(question).await.unwrap();
+                rig.titled(&session, "Default title").await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let sent: Vec<_> = rig.titles.requests();
+            assert_eq!(sent.len(), 2, "{config:?}");
+            assert!(sent[0].text.contains("First answer"));
+            assert!(sent[1].text.contains("First words"));
+            for hidden in ["Old question", "Broken question", "Continued"] {
+                assert!(sent.iter().all(|request| !request.text.contains(hidden)));
+            }
+            let title = rig.title(&old).await.title;
+            assert_eq!(title.as_deref(), Some("Old question"));
+            let answer = rig.regenerate(&old.id).await.unwrap();
+            assert_eq!(answer["title"], "Default title");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn steering_does_not_replace_the_opening_prompt() {
     hosted(CONFIG, async |rig| {
         let session = rig.session("one").await;
-        session.prompt("A question").await.unwrap();
+        let mut events = session.runtime.subscribe_events();
+        let held = rig.chat.gate.write().await;
+        let steer = async {
+            let run_id = loop {
+                let event = events.recv().await.unwrap();
+                if let AgentEventKind::RunStarted { run_id, .. } = event.kind() {
+                    break run_id.clone();
+                }
+            };
+            while rig.chat.requests().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let endpoint = session.runtime.local_session_ref(&session.id).await;
+            let input = vec![ContentBlock::from("Steered elsewhere")];
+            endpoint
+                .unwrap()
+                .steer(session.id.clone(), run_id, input)
+                .await
+                .unwrap();
+            drop(held);
+        };
+        let (answer, ()) = tokio::join!(session.prompt("Opening question"), steer);
+        answer.unwrap();
+        let chat = rig.chat.requests();
+        assert!(chat.last().unwrap().text.contains("Steered elsewhere"));
         rig.titled(&session, "Default title").await;
-        let _held = rig.titles.gate.write().await;
-        let start = std::time::Instant::now();
+        session.prompt("Next question").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let sent = rig.titles.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].text.contains("Opening question"));
+        assert!(!sent[0].text.contains("Steered"));
+        assert!(!sent[0].text.contains("Next"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn compaction_hides_older_text_and_never_reveals_injected_text() {
+    hosted(CONFIG, async |rig| {
+        let session = rig.session("one").await;
+        session.prompt("Before compaction").await.unwrap();
+        rig.titled(&session, "Default title").await;
+        let (request, summary) =
+            SessionCompaction::create_compaction_messages(&session.id, "hidden summary", 10);
+        session.add(rig, request).await;
+        session.add(rig, summary).await;
+        // As a run stores the report of a delegation it waited for.
+        let content = "hidden wait report".into();
+        let parts = vec![MessagePart::Text { content }];
+        session
+            .add(rig, message("report", ChatRole::User, parts))
+            .await;
+        let output = says("hidden answer to the report");
+        let parts = vec![MessagePart::Output { output }];
+        session
+            .add(rig, message("answer", ChatRole::Assistant, parts))
+            .await;
+        let sent = rig.titles.requests().len();
         assert_eq!(
             rig.regenerate(&session.id).await,
-            failed(TitleError::Timeout)
+            failed(TitleError::NoText)
         );
-        assert!(start.elapsed() >= Duration::from_secs(15));
+        assert_eq!(rig.titles.requests().len(), sent);
+
+        session.prompt("After compaction").await.unwrap();
+        rig.regenerate(&session.id).await.unwrap();
+        let request = rig.titles.requests().pop().unwrap();
+        assert!(request.text.contains("After compaction"));
+        for hidden in ["hidden", "Before compaction"] {
+            assert!(!request.text.contains(hidden), "{hidden}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn sessions_older_than_prompt_parts_can_be_regenerated() {
+    hosted(CONFIG, async |rig| {
+        let session = rig.session("one").await;
+        // Large enough to be stored outside the message row.
+        let content = "ü".repeat(200_000);
+        let parts = vec![MessagePart::Text { content }];
+        session
+            .add(rig, message("old", ChatRole::User, parts))
+            .await;
+        rig.regenerate(&session.id).await.unwrap();
+        let text = &rig.titles.requests()[0].text;
+        assert_eq!(text.matches('ü').count(), 4096);
     })
     .await;
 }
@@ -726,7 +1008,7 @@ fn only_visible_recent_text_is_selected() {
     let user = |text: &str| (ChatRole::User, text.to_owned());
     let assistant = |text: &str| (ChatRole::Assistant, text.to_owned());
     assert_eq!(
-        text::recent(&history, None),
+        text::recent(history.to_vec(), None),
         [
             user("ask 2"),
             assistant("two"),
@@ -736,7 +1018,7 @@ fn only_visible_recent_text_is_selected() {
         ]
     );
     assert_eq!(
-        text::recent(&history, Some("3")),
+        text::recent(history.to_vec(), Some("3")),
         [
             user("ask 1"),
             assistant("one"),
@@ -751,7 +1033,7 @@ fn only_visible_recent_text_is_selected() {
     assert!(text::of_turn(&history, "gone").is_empty());
     // Sessions older than prompt parts hold prompts as plain text.
     assert_eq!(
-        text::recent(&[injected()], None),
+        text::recent(vec![injected()], None),
         [user("hidden wait result")]
     );
 }
