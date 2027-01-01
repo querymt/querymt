@@ -20,8 +20,8 @@ jobs:
       - name: Check formatting with Alejandra
         run: nix run nixpkgs#alejandra -- --check .
 
-  nix-build:
-    name: Nix Flake Build
+  flake-check:
+    name: Check Nix flake
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [format]
@@ -29,13 +29,36 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # No Magic Nix Cache: the GitHub Actions cache throttled it in every job
+      # (hundreds of rate-limit errors per build), so it saved next to nothing,
+      # and the repository's 10 GB cache quota is taken by the Rust test caches.
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@main
-        with:
-          use-flakehub: false
-
       - name: Check flake
         run: nix flake check
+
+  smoke:
+    name: Nix smoke (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [format]
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [qmt, qmtcode, qmacp, qmcp, querymt-gpui]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      # The unoptimized `dev` build (flake.nix, mkApps): it fails in the same
+      # places a release build would (Git hashes, native libraries, linking,
+      # startup) without the optimizer's time. The release packages are built
+      # by nix-cache.yml for nightly and stable releases.
+      - name: Build and smoke-test app
+        env:
+          APP: ${{ matrix.app }}
+        run: nix run --print-build-logs ".#dev.$APP" -- --version
