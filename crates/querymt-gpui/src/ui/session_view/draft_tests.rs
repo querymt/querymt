@@ -41,6 +41,62 @@ fn files(cx: &mut TestAppContext, rig: &Rig) -> usize {
         .read_with(cx, |app, cx| app.pane.read(cx).composer.attachments.len())
 }
 
+#[gpui_kit::test]
+fn browser_image_paste_stays_with_its_original_draft(cx: &mut TestAppContext) {
+    use crate::ui::start::{BrowserImagePaste, browser_image_fits, handle_browser_image_paste};
+    use gpui_kit::ImageFormat;
+    use std::sync::{Arc, OnceLock};
+
+    let rig = rig(cx, false, false);
+    let one = rig
+        .app
+        .read_with(cx, |app, cx| app.main_session_for_test(cx))
+        .expect("a session is shown");
+    let two = second_session(cx, &rig);
+    let pane = pane(cx, &rig);
+    let capture = |cx: &mut TestAppContext| {
+        let origin = Arc::new(OnceLock::new());
+        pane.update(cx, |pane, cx| {
+            handle_browser_image_paste(pane, &BrowserImagePaste::Capture(origin.clone()), cx);
+        });
+        *origin.get().expect("the composer has a draft")
+    };
+    let complete = |cx: &mut TestAppContext, origin| {
+        pane.update(cx, |pane, cx| {
+            handle_browser_image_paste(
+                pane,
+                &BrowserImagePaste::Ready {
+                    origin,
+                    images: vec![(ImageFormat::Png, None), (ImageFormat::Png, Some(vec![1]))],
+                },
+                cx,
+            );
+        });
+    };
+    assert!(browser_image_fits(10_485_760.0));
+    assert!(!browser_image_fits(10_485_761.0));
+
+    let delayed = capture(cx);
+    show(cx, &rig, &two);
+    complete(cx, delayed);
+    assert_eq!(files(cx, &rig), 0);
+    assert!(pane.read_with(cx, |pane, _| pane.composer.attach_error.is_none()));
+    show(cx, &rig, &one);
+    complete(cx, delayed);
+    assert_eq!(files(cx, &rig), 0);
+
+    let current = capture(cx);
+    complete(cx, current);
+    assert_eq!(files(cx, &rig), 1);
+    pane.read_with(cx, |pane, _| {
+        assert_eq!(pane.composer.attachments[0].name, "pasted-image-2.png");
+        assert_eq!(
+            pane.composer.attach_error.as_deref(),
+            Some("pasted-image-1.png: attachments must be 10 MiB or smaller.")
+        );
+    });
+}
+
 /// Text and files wait where they were written, in every window; sending
 /// empties the draft of that session only, and undo stays inside it.
 #[gpui_kit::test]

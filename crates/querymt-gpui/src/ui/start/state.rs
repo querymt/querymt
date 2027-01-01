@@ -21,6 +21,8 @@ pub(in crate::ui) struct StartUi {
     pub(in crate::ui) options_open: bool,
     pub(in crate::ui) attachments: Vec<Attachment>,
     pub(in crate::ui) attach_error: Option<String>,
+    #[cfg(any(target_family = "wasm", test))]
+    pub(in crate::ui) browser_paste_epoch: u64,
     /// The session this window is starting from the start page.
     pub(in crate::ui) launch: LaunchProgress,
     pub(in crate::ui) launch_task: Option<Task<()>>,
@@ -62,6 +64,8 @@ impl StartUi {
             options_open: false,
             attachments: Vec::new(),
             attach_error: None,
+            #[cfg(any(target_family = "wasm", test))]
+            browser_paste_epoch: 0,
             launch: LaunchProgress::default(),
             launch_task: None,
             refused: None,

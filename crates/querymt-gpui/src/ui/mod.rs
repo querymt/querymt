@@ -44,6 +44,8 @@ mod sidebar;
 mod slash;
 mod smooth_scroll;
 mod start;
+#[cfg(target_family = "wasm")]
+pub(crate) use start::{BrowserImagePaste, browser_image_fits};
 mod switch;
 #[cfg(test)]
 pub(crate) mod test_window;
@@ -705,6 +707,10 @@ impl QmtApp {
                 Some("Choose a workspace: an absolute path on the agent's machine.".into());
             cx.notify();
             return;
+        }
+        #[cfg(any(target_family = "wasm", test))]
+        {
+            self.start.browser_paste_epoch += 1;
         }
         let attachments = std::mem::take(&mut self.start.attachments);
         self.start.attach_error = None;

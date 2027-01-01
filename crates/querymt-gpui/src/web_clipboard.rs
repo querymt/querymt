@@ -33,9 +33,7 @@ enum ClipboardWrite {
 #[derive(Clone, Default)]
 pub(crate) struct BrowserClipboard(Rc<RefCell<ClipboardWrite>>);
 
-#[derive(Clone, PartialEq, Action)]
-#[action(no_json, no_register)]
-pub(crate) struct BrowserImagePaste(pub Vec<(ImageFormat, Vec<u8>)>);
+use crate::ui::{BrowserImagePaste, browser_image_fits};
 
 pub(crate) fn application() -> (Application, BrowserClipboard) {
     let clipboard = BrowserClipboard::default();
@@ -187,10 +185,15 @@ fn listen_image_paste(mirror: &HtmlTextAreaElement, window: AnyWindowHandle, cx:
             return;
         }
         let mut app = app.clone();
-        let Ok(Some(focus)) = window.update(&mut app, |_, window, cx| {
-            window.focused(cx).filter(|focus| {
-                window.is_action_available_in(&BrowserImagePaste(Vec::new()), focus, cx)
-            })
+        let Ok(Some((focus, origin))) = window.update(&mut app, |_, window, cx| {
+            let focus = window.focused(cx)?;
+            let target = Arc::new(std::sync::OnceLock::new());
+            let capture = BrowserImagePaste::Capture(target.clone());
+            if !window.is_action_available_in(&capture, &focus, cx) {
+                return None;
+            }
+            focus.dispatch_action(&capture, window, cx);
+            Some((focus, *target.get()?))
         }) else {
             return;
         };
@@ -201,15 +204,25 @@ fn listen_image_paste(mirror: &HtmlTextAreaElement, window: AnyWindowHandle, cx:
         spawn_local(async move {
             let mut images = Vec::new();
             for (format, file) in files {
+                if !browser_image_fits(file.size()) {
+                    images.push((format, None));
+                    continue;
+                }
                 match JsFuture::from(file.array_buffer()).await {
-                    Ok(buffer) => images.push((format, js_sys::Uint8Array::new(&buffer).to_vec())),
+                    Ok(buffer) => {
+                        images.push((format, Some(js_sys::Uint8Array::new(&buffer).to_vec())))
+                    }
                     Err(error) => tracing::warn!(?error, "could not read pasted browser image"),
                 }
             }
             if !images.is_empty() {
                 let _ = window.update(&mut app, |_, window, cx| {
                     if focus.is_focused(window) {
-                        focus.dispatch_action(&BrowserImagePaste(images), window, cx);
+                        focus.dispatch_action(
+                            &BrowserImagePaste::Ready { origin, images },
+                            window,
+                            cx,
+                        );
                     }
                 });
             }

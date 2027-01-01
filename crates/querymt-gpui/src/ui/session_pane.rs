@@ -94,6 +94,8 @@ pub(super) struct ComposerState {
     /// The draft the input and the attachments show: its session (`None`:
     /// the chat not started yet) and its edit (see `session_view/drafts.rs`).
     pub(super) shown_draft: (Option<SessionKey>, u64),
+    #[cfg(any(target_family = "wasm", test))]
+    pub(super) browser_paste_epoch: u64,
     /// The draft of the chat not started yet, while a session is shown.
     pub(super) next_chat: Draft,
     /// Comment inputs of the pending quotes shown, by quote id.
@@ -135,6 +137,8 @@ impl ComposerState {
             slash_cursor: 0,
             slash_dismissed: None,
             shown_draft: (None, 0),
+            #[cfg(any(target_family = "wasm", test))]
+            browser_paste_epoch: 0,
             next_chat: Draft::default(),
             quote_comments: HashMap::new(),
             slash_scroll: ScrollHandle::new(),
@@ -541,6 +545,10 @@ impl SessionPane {
         }
         self.close_panels();
         self.close_find(cx);
+        #[cfg(any(target_family = "wasm", test))]
+        if self.session.as_ref() != Some(&session) {
+            self.composer.browser_paste_epoch += 1;
+        }
         self._session = Some(cx.observe(&session, |this, _, cx| {
             this.sync_find(cx);
             cx.notify()
@@ -555,6 +563,10 @@ impl SessionPane {
         self.transcript.discard_restore_wheel();
         self.close_panels();
         self.close_find(cx);
+        #[cfg(any(target_family = "wasm", test))]
+        if self.session.is_some() {
+            self.composer.browser_paste_epoch += 1;
+        }
         self._session = None;
         self.session = None;
         self.back.clear();
@@ -931,6 +943,11 @@ fn decode_tool_image(reply: &serde_json::Value) -> Result<std::sync::Arc<Image>,
 impl AttachmentHost for SessionPane {
     fn attachments(&self) -> &[Attachment] {
         &self.composer.attachments
+    }
+
+    #[cfg(any(target_family = "wasm", test))]
+    fn browser_paste_epoch(&self, cx: &App) -> Option<u64> {
+        (self.composer.shown_draft.0 == self.key(cx)).then_some(self.composer.browser_paste_epoch)
     }
 
     fn shown_draft(&self) -> Option<SessionKey> {
