@@ -250,7 +250,7 @@ pub(crate) struct OpenSession {
     /// when a newer one started (a reload, a reconnect) sends nothing.
     load_seq: u64,
     /// Oldest sequence returned by paging this snapshot, independent of its opaque cursor.
-    history_floor: Option<u64>,
+    history_floor: Option<i64>,
     title_patch_seq: u64,
     /// `view.running()` at the last [`Self::note_run_state`].
     was_running: bool,
@@ -882,7 +882,7 @@ impl OpenSession {
                         let floor = events
                             .into_iter()
                             .flatten()
-                            .filter_map(|event| event["session_seq"].as_u64())
+                            .filter_map(|event| event["seq"].as_i64())
                             .min();
                         let repeats_events =
                             !floor.is_some_and(|seq| o.history_floor.is_none_or(|old| seq < old));

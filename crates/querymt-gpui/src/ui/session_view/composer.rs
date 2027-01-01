@@ -325,8 +325,7 @@ impl SessionPane {
             s.send_prompt(&session, text, attachments, delivery, cx)
         });
         self.clear_draft(window, cx);
-        self.transcript.list.set_follow_mode(FollowMode::Tail);
-        self.transcript.list.scroll_to_end();
+        self.scroll_to_latest(cx);
     }
 
     /// The shown session has pending quotes (they make a draft too).

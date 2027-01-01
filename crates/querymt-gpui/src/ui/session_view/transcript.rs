@@ -242,8 +242,31 @@ impl Transcript {
                 return None;
             }
             let top = self.list.logical_scroll_top();
+            let items = self.items.borrow();
+            let row = items.get(top.item_ix)?;
+            if matches!(row.item.kind, ItemKind::Notice { .. }) {
+                // Client notices may not exist after a reload. Anchor a measured
+                // message still on screen, at its current position instead.
+                let viewport = self.list.viewport_bounds();
+                let (message, bounds) = items
+                    .iter()
+                    .enumerate()
+                    .skip(top.item_ix + 1)
+                    .map_while(|(ix, row)| Some((row, self.list.bounds_for_item(ix)?)))
+                    .take_while(|(_, bounds)| bounds.top() < viewport.bottom())
+                    .find(|(row, _)| {
+                        matches!(
+                            row.item.kind,
+                            ItemKind::User { local: false, .. } | ItemKind::Agent { .. }
+                        )
+                    })?;
+                return Some(ScrollAnchor {
+                    row: message.key.clone(),
+                    offset: viewport.top() - bounds.top(),
+                });
+            }
             Some(ScrollAnchor {
-                row: self.keys.get(top.item_ix)?.clone(),
+                row: row.key.clone(),
                 offset: top.offset_in_item,
             })
         });
@@ -359,13 +382,25 @@ impl Transcript {
                 // inside a potentially tall row.
                 self.list.remeasure_items(old_ix..old_ix + 1);
                 crate::telemetry::record_remeasure();
+            } else if items[old_ix].ix != specs[new_ix].ix {
+                // Keep the measured row, but update the index captured by its actions.
+                Rc::make_mut(&mut items[old_ix]).ix = specs[new_ix].ix;
             }
         }
         let (old_mid, new_mid) = (head..old_len - tail, head..new_len - tail);
         if !old_mid.is_empty() || !new_mid.is_empty() {
+            // A prepend and append in one update can replace the whole list,
+            // including the visible row. Preserve its offset across that splice.
+            let top = self.list.logical_scroll_top();
+            let kept_top = (!self.list.is_following_tail() && old_mid.contains(&top.item_ix))
+                .then(|| keys.iter().position(|key| *key == self.keys[top.item_ix]))
+                .flatten();
             let fresh: Vec<Rc<Row>> = specs[new_mid.clone()].iter().map(&mut row).collect();
             items.splice(old_mid.clone(), fresh);
             self.list.splice(old_mid, new_mid.len());
+            if let Some(item_ix) = kept_top {
+                self.list.scroll_to(ListOffset { item_ix, ..top });
+            }
             if head == 0 && tail == old_len && old_len > 0 {
                 tracing::debug!(rows = new_mid.len(), "older history rows prepended");
             }

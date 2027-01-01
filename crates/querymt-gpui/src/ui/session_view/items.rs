@@ -354,6 +354,7 @@ pub(super) fn fenced(lang: &str, code: &str) -> String {
 pub(super) fn toggle_expanded(weak: &WeakEntity<SessionPane>, key: String, cx: &mut App) {
     let _ = weak.update(cx, |this, cx| {
         // Inspecting a block is a reading action, not new content to follow.
+        this.transcript.cancel_restore();
         this.transcript.list.pause_following_tail();
         if !this.items.expanded.remove(&key) {
             this.items.expanded.insert(key);

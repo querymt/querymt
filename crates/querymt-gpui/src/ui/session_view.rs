@@ -233,7 +233,7 @@ impl SessionPane {
         cx.notify();
     }
 
-    fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
         self.transcript.cancel_restore();
         self.transcript.list.set_follow_mode(FollowMode::Tail);
         self.transcript.list.scroll_to_end();

@@ -401,11 +401,15 @@ mod session_scroll_position {
     }
 
     fn history_events(messages: std::ops::Range<usize>) -> Vec<serde_json::Value> {
-        messages.map(|i| json!({
-            "seq": i, "session_seq": i, "timestamp": 1000+i, "session_id": "a", "origin": "local",
+        messages.flat_map(|i| [json!({
+            "seq": i * 2, "session_seq": 0, "timestamp": 1000+i, "session_id": "a", "origin": "local",
             "kind": {"type": "prompt_received", "data": {"message_id": format!("u{i}"),
                 "content": format!("Message {i}: {}", "uneven transcript row ".repeat(1 + i % 7))}}
-        })).collect()
+        }), json!({
+            "seq": i * 2 + 1, "session_seq": 0, "timestamp": 1000+i, "session_id": "a", "origin": "local",
+            "kind": {"type": "assistant_message_stored", "data": {"message_id": format!("a{i}"),
+                "content": format!("Response {i}")}}
+        })]).collect()
     }
 
     fn snapshot(messages: std::ops::Range<usize>, cursor: &str) -> serde_json::Value {
@@ -471,7 +475,7 @@ mod session_scroll_position {
             self.pane.update(cx, |pane, cx| pane.load_older(cx));
             cx.run_until_parked();
             self.older(cx, "41", 21..41, Some("21"));
-            self.scroll(cx, 10, 17.);
+            self.scroll(cx, 20, 17.);
             let before = self.place(cx);
             assert_eq!((&*before.0, before.1), ("user-u31", px(17.)));
             let old = self
@@ -497,7 +501,8 @@ mod session_scroll_position {
     fn restores_a_row_outside_the_reloaded_history_window(cx: &mut TestAppContext) {
         let rig = Rig::new(cx);
         let before = rig.paged_return(cx);
-        rig.older(cx, "61", 41..61, Some("41"));
+        rig.older(cx, "61", 51..61, Some("51"));
+        rig.older(cx, "51", 41..51, Some("41"));
         rig.older(cx, "41", 21..41, Some("21"));
         assert_eq!(rig.place(cx), before);
         assert!(
@@ -573,6 +578,120 @@ mod session_scroll_position {
             pane.transcript.row_of_item("user-u31").is_some()
                 && pane.transcript.list.is_following_tail()
         }));
+    }
+
+    #[gpui_kit::test]
+    fn composer_and_palette_sends_cancel_automatic_restore(cx: &mut TestAppContext) {
+        for palette in [false, true] {
+            let rig = Rig::new(cx);
+            rig.paged_return(cx);
+            cx.update_window(rig.window, |_, window, cx| {
+                rig.pane.update(cx, |pane, cx| {
+                    if palette {
+                        pane.run_slash_command(
+                            "test",
+                            querymt_agent_session_core::view::CommandInput::None,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        pane.composer
+                            .prompt
+                            .update(cx, |input, cx| input.set_value("New prompt", window, cx));
+                        pane.send_session_prompt(window, cx);
+                    }
+                });
+            })
+            .unwrap();
+            rig.older(cx, "61", 21..61, Some("21"));
+            assert!(
+                rig.pane
+                    .read_with(cx, |pane, _| pane.transcript.list.is_following_tail()),
+                "send must win over the late reply (palette={palette})"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn expanding_cancels_automatic_restore(cx: &mut TestAppContext) {
+        let rig = Rig::new(cx);
+        rig.paged_return(cx);
+        // Use the same handler as the transcript's expansion controls.
+        cx.update(|cx| {
+            super::super::items::toggle_expanded(&rig.pane.downgrade(), "visible-block".into(), cx)
+        });
+        rig.older(cx, "61", 41..61, Some("41"));
+        assert!(rig.request("_querymt/session/history").is_none());
+        assert!(
+            rig.pane
+                .read_with(cx, |pane, _| !pane.transcript.restoring_place())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn automatic_paging_keeps_copy_response_targeting_the_visible_turn(cx: &mut TestAppContext) {
+        let rig = Rig::new(cx);
+        rig.paged_return(cx);
+        rig.older(cx, "61", 41..61, Some("41"));
+        rig.older(cx, "41", 21..41, None);
+        let row = rig.pane.read_with(cx, |pane, _| {
+            pane.transcript.row_of_item("assistant-a45").unwrap()
+        });
+        rig.scroll(cx, row, 0.);
+        cx.update_window(rig.window, |_, window, cx| {
+            window.click("copy-assistant-a45", cx)
+        })
+        .unwrap();
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("Response 45")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn local_notice_does_not_trigger_automatic_paging(cx: &mut TestAppContext) {
+        let rig = Rig::new(cx);
+        rig.open(cx, AGENT, "a");
+        let load = rig.request("session/load").unwrap();
+        rig.reply(cx, &load, snapshot(21..41, "21"));
+        let a = rig
+            .pane
+            .read_with(cx, |pane, _| pane.session().unwrap().clone());
+        a.update(cx, |a, cx| {
+            a.view.push_notice("Local notice", false);
+            append(&mut a.view, 41..61);
+            cx.notify();
+        });
+        test_window::settle(cx, rig.window);
+        let (notice, next) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.transcript.row_of_item("notice-1").unwrap(),
+                pane.transcript.row_of_item("user-u41").unwrap(),
+            )
+        });
+        rig.scroll(cx, notice, 4.);
+        let y = rig.pane.read_with(cx, |pane, _| {
+            pane.transcript.list.bounds_for_item(next).unwrap().origin.y
+        });
+        let _b = rig.adopt(cx, conversation(AGENT, "b", 1..61));
+        rig.open(cx, AGENT, "b");
+        drop(a);
+        rig.back(cx);
+        let load = rig.request("session/load").unwrap();
+        rig.reply(cx, &load, snapshot(21..62, "21"));
+        assert!(
+            rig.request("_querymt/session/history").is_none(),
+            "notice is local, not a journal row"
+        );
+        assert_eq!(
+            rig.pane.read_with(cx, |pane, _| {
+                let row = pane.transcript.row_of_item("user-u41").unwrap();
+                pane.transcript.list.bounds_for_item(row).unwrap().origin.y
+            }),
+            y
+        );
     }
 
     #[gpui_kit::test]
@@ -701,13 +820,16 @@ mod session_scroll_position {
     #[gpui_kit::test]
     fn settings_and_back_keep_the_mounted_sessions_place(cx: &mut TestAppContext) {
         let rig = Rig::new(cx);
-        let a = rig.adopt(cx, conversation(AGENT, "a", 0..60));
+        let a = rig.adopt(cx, conversation(AGENT, "a", 9..60));
         rig.open(cx, AGENT, "a");
         rig.scroll(cx, 12, 17.);
         let before = rig.place(cx);
         rig.update(cx, |app, _, cx| app.go(Page::Settings, cx));
         assert_eq!(rig.app.read_with(cx, |app, _| app.page), Page::Settings);
         a.update(cx, |a, cx| {
+            a.view.history_page(
+                &json!({"events": history_events(1..9), "history": {"complete": true}}),
+            );
             append(&mut a.view, 60..61);
             cx.notify();
         });
