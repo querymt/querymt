@@ -2,13 +2,15 @@
 //! without the turns the model declined.
 
 use crate::model::{AgentMessage, MessagePart, NoticeSource};
+use crate::protocol::ContentBlock;
 use querymt::chat::{ChatRole, FinishReason};
 
 /// Filter messages to return only the "effective" history after the last compaction.
 ///
 /// This function finds the most recent compaction message and returns only
 /// messages from that point forward (including the compaction itself).
-/// A turn the model declined is left out, see [`drop_declined_turns`].
+/// An unanswered attachment is carried over in full. A turn the model declined
+/// is left out, see [`drop_declined_turns`].
 ///
 /// # Arguments
 ///
@@ -18,7 +20,7 @@ use querymt::chat::{ChatRole, FinishReason};
 ///
 /// A subset of messages starting from (and including) the last compaction,
 /// or all messages if no compaction exists.
-pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMessage> {
+pub fn filter_to_effective_history(mut messages: Vec<AgentMessage>) -> Vec<AgentMessage> {
     // Find the index of the last compaction request (user message).
     // This anchors on the user side of the compaction pair so that the
     // effective history starts with the user→assistant compaction exchange.
@@ -34,7 +36,16 @@ pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMess
         .any(is_prompt);
 
     let filtered: Vec<AgentMessage> = match last_compaction_idx {
-        Some(idx) => messages.into_iter().skip(idx).collect(),
+        Some(idx) => {
+            let mut effective = messages.split_off(idx);
+            let mut messages = drop_declined_turns(messages, false);
+            if let Some(pending) = unanswered_attachment(&messages)
+                && let Some(summary) = effective.iter().position(is_compaction_summary)
+            {
+                effective.insert(summary + 1, messages.swap_remove(pending));
+            }
+            effective
+        }
         None => messages, // No compaction found, return all messages
     };
     let filtered = drop_declined_turns(filtered, after_prompt);
@@ -44,14 +55,7 @@ pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMess
     // Keeping them creates empty messages that break tool_use -> tool_result sequencing
     let without_snapshots = filtered
         .into_iter()
-        .filter(|m| {
-            m.parts.iter().any(|p| {
-                !matches!(
-                    p,
-                    MessagePart::TurnSnapshotStart { .. } | MessagePart::TurnSnapshotPatch { .. }
-                )
-            })
-        })
+        .filter(|message| !is_snapshot_only(message))
         .collect::<Vec<_>>();
 
     // Safety net: merge consecutive User messages that each contain a
@@ -59,6 +63,54 @@ pub fn filter_to_effective_history(messages: Vec<AgentMessage>) -> Vec<AgentMess
     // which violates the LLM API contract that all tool_results for a batch
     // of tool_use calls appear in a single user message.
     merge_consecutive_tool_result_messages(without_snapshots)
+}
+
+/// Index of the last unanswered prompt or steer, if it contains an attachment.
+/// Compaction summaries and snapshot records are not answers to user input.
+pub fn unanswered_attachment(messages: &[AgentMessage]) -> Option<usize> {
+    for (index, message) in messages.iter().enumerate().rev() {
+        if message.role == ChatRole::Assistant
+            && !is_compaction_summary(message)
+            && !is_snapshot_only(message)
+        {
+            return None;
+        }
+        if message.role == ChatRole::User
+            && let Some(blocks) = message.parts.iter().rev().find_map(|part| match part {
+                MessagePart::Prompt { blocks } | MessagePart::Steering { blocks, .. } => {
+                    Some(blocks)
+                }
+                _ => None,
+            })
+        {
+            return blocks
+                .iter()
+                .any(|block| {
+                    matches!(
+                        block,
+                        ContentBlock::Image(_) | ContentBlock::Audio(_) | ContentBlock::Resource(_)
+                    )
+                })
+                .then_some(index);
+        }
+    }
+    None
+}
+
+fn is_compaction_summary(message: &AgentMessage) -> bool {
+    message
+        .parts
+        .iter()
+        .any(|part| matches!(part, MessagePart::Compaction { .. }))
+}
+
+fn is_snapshot_only(message: &AgentMessage) -> bool {
+    message.parts.iter().all(|part| {
+        matches!(
+            part,
+            MessagePart::TurnSnapshotStart { .. } | MessagePart::TurnSnapshotPatch { .. }
+        )
+    })
 }
 
 /// Leave out every turn whose last model reply was a refusal, from its prompt
@@ -78,7 +130,7 @@ fn drop_declined_turns(messages: Vec<AgentMessage>, mut after_prompt: bool) -> V
     let mut kept = Vec::with_capacity(messages.len());
     let mut turn = Vec::new();
     for message in messages {
-        if opens_turn(&message, after_prompt) {
+        if opens_turn(&message, after_prompt, &turn) {
             keep_unless_declined(&mut kept, std::mem::take(&mut turn));
         }
         after_prompt |= is_prompt(&message);
@@ -89,16 +141,16 @@ fn drop_declined_turns(messages: Vec<AgentMessage>, mut after_prompt: bool) -> V
 }
 
 /// Whether `message` starts what a refusal takes back: a prompt, or the
-/// compaction a run continues from.
+/// compaction a run continues from unless it carries an unanswered attachment.
 ///
 /// Older sessions store prompts as text. Once a session has a
 /// [`MessagePart::Prompt`], text from the user role is what a run was waiting
 /// for, such as a delegation's result, and belongs to the turn it is in.
-fn opens_turn(message: &AgentMessage, after_prompt: bool) -> bool {
+fn opens_turn(message: &AgentMessage, after_prompt: bool, turn: &[AgentMessage]) -> bool {
     is_prompt(message)
         || message.role == ChatRole::User
             && message.parts.iter().any(|part| match part {
-                MessagePart::CompactionRequest { .. } => true,
+                MessagePart::CompactionRequest { .. } => unanswered_attachment(turn).is_none(),
                 MessagePart::Text { .. } => !after_prompt,
                 _ => false,
             })
@@ -316,6 +368,117 @@ mod tests {
             .into_iter()
             .map(|message| message.id)
             .collect()
+    }
+
+    fn picture_prompt() -> AgentMessage {
+        message(
+            "picture",
+            ChatRole::User,
+            MessagePart::Prompt {
+                blocks: vec![
+                    ContentBlock::from("Before the picture"),
+                    ContentBlock::Image(crate::protocol::ImageContent::new("AQID", "image/png")),
+                    ContentBlock::from("After the picture"),
+                ],
+            },
+        )
+    }
+
+    #[test]
+    fn unanswered_picture_survives_repeated_compaction_whole_and_once() {
+        let picture = picture_prompt();
+        let exact_input = serde_json::to_value(&picture).unwrap();
+        let mut stored = vec![
+            prompt("earlier"),
+            reply("answer", FinishReason::Stop),
+            picture,
+            snapshot_patch("snapshot", 0),
+            prompt("later"),
+            reply("declined", FinishReason::ContentFilter),
+        ];
+        let mut live = stored.clone();
+        for (request, summary) in [("c1", "s1"), ("c2", "s2")] {
+            let boundary = [
+                make_compaction_request_message(request, "s1"),
+                make_compaction_message(summary, "s1", "Earlier exchange"),
+            ];
+            stored.extend(boundary.clone());
+            live.extend(boundary);
+            live = filter_to_effective_history(live);
+            assert_eq!(effective_ids(stored.clone()), [request, summary, "picture"]);
+            assert_eq!(effective_ids(live.clone()), [request, summary, "picture"]);
+            assert_eq!(serde_json::to_value(&live[2]).unwrap(), exact_input);
+            assert_eq!(unanswered_attachment(&live), Some(2));
+        }
+    }
+
+    #[test]
+    fn answered_refused_and_superseded_pictures_are_not_carried_over() {
+        for later in [
+            reply("answered", FinishReason::Stop),
+            reply("declined", FinishReason::ContentFilter),
+            message(
+                "new-text-input",
+                ChatRole::User,
+                MessagePart::Prompt {
+                    blocks: vec![ContentBlock::from("Only text")],
+                },
+            ),
+        ] {
+            assert_eq!(
+                effective_ids(vec![
+                    picture_prompt(),
+                    later,
+                    make_compaction_request_message("c1", "s1"),
+                    make_compaction_message("s1", "s1", "Summary"),
+                ]),
+                ["c1", "s1"]
+            );
+        }
+    }
+
+    #[test]
+    fn declined_picture_is_dropped_when_the_refusal_follows_compaction() {
+        let mut stored = vec![
+            picture_prompt(),
+            make_compaction_request_message("c1", "s1"),
+            make_compaction_message("s1", "s1", "Summary"),
+            reply("declined", FinishReason::ContentFilter),
+        ];
+        assert_eq!(effective_ids(stored.clone()), ["c1", "s1"]);
+        stored.extend([
+            make_compaction_request_message("c2", "s1"),
+            make_compaction_message("s2", "s1", "Summary again"),
+        ]);
+        assert_eq!(effective_ids(stored), ["c2", "s2"]);
+    }
+
+    #[test]
+    fn unanswered_steering_carries_recording_and_embedded_file_in_order() {
+        let blocks = serde_json::from_value(serde_json::json!([
+            {"type": "audio", "mimeType": "audio/wav", "data": "AQID"},
+            {"type": "resource", "resource": {"uri": "file:///fixture.txt", "text": "file contents"}},
+            {"type": "text", "text": "Use both attachments"},
+        ])).unwrap();
+        let steering = message(
+            "steer",
+            ChatRole::User,
+            MessagePart::Steering {
+                run_id: "run".into(),
+                client_input_id: Some("client-input".into()),
+                blocks,
+            },
+        );
+        let exact_input = serde_json::to_value(&steering).unwrap();
+        let effective = filter_to_effective_history(vec![
+            prompt("start"),
+            reply("tool-call", FinishReason::ToolCalls),
+            steering,
+            make_compaction_request_message("c1", "s1"),
+            make_compaction_message("s1", "s1", "Summary"),
+        ]);
+        assert_eq!(effective.len(), 3);
+        assert_eq!(serde_json::to_value(&effective[2]).unwrap(), exact_input);
     }
 
     #[test]

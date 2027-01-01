@@ -27,6 +27,8 @@ pub struct RequestTarget<'a> {
     pub max_prompt_bytes: Option<usize>,
     /// The provider takes tool changes as messages (`tool_updates`).
     pub tool_changes: bool,
+    /// Whether the recipient accepts recording attachments.
+    pub audio: bool,
 }
 
 /// The messages of one request, built from the stored history.
@@ -196,9 +198,11 @@ pub fn project_request<'a>(
             copy.parts.retain(|part| keep(part));
             Cow::Owned(copy)
         };
-        messages.push(
-            stored.to_chat_message_with_output_target(target.output, target.max_prompt_bytes)?,
-        );
+        messages.push(stored.project_chat_message(
+            target.output,
+            target.max_prompt_bytes,
+            target.audio,
+        )?);
     }
     Ok(ProjectedRequest {
         messages,
@@ -263,6 +267,7 @@ mod tests {
 
     fn target(tool_changes: bool) -> RequestTarget<'static> {
         RequestTarget {
+            audio: false,
             output: None,
             max_prompt_bytes: None,
             tool_changes,

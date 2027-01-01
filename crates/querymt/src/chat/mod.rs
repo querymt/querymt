@@ -981,6 +981,9 @@ pub struct ChatCapabilities {
     /// it, and the caller never sends it a tool-change message.
     #[serde(default)]
     pub tool_updates: bool,
+    /// The resolved chat target accepts inline PCM WAV recordings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_input: bool,
     /// Context window of the configured model, in tokens. `None` when the
     /// provider does not know it; the caller then uses its catalog. A value of
     /// `0` is read as `None` when deserializing, although the generated schema
@@ -1001,8 +1004,16 @@ impl ChatCapabilities {
         streaming: false,
         options: GenerationOptionSupport::NONE,
         tool_updates: false,
+        audio_input: false,
         context_window: None,
     };
+
+    /// Sets whether this resolved model accepts inline PCM WAV recordings.
+    #[must_use]
+    pub const fn with_audio_input(mut self, audio_input: bool) -> Self {
+        self.audio_input = audio_input;
+        self
+    }
 
     /// Sets the context window of the configured model, in tokens.
     #[must_use]

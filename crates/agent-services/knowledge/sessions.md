@@ -92,9 +92,11 @@ flight can write afterwards and recreate the local journal and cursor for the id
    refuses one as too long; the summary request is itself shortened to fit the summarizing model's window
    (`session/summary_fit.rs`). Both are described in
    [execution.md](../../agent-kernel/knowledge/execution.md), "Stages and steps" and "Compaction". `filter_to_effective_history`
-   (`crates/agent-core/src/history.rs`) returns
-   the messages from the last compaction onward; that suffix is what the model sees and
-   what delivery state is rebuilt from.
+    (`crates/agent-core/src/history.rs`) returns the messages from the last compaction onward,
+    carrying the most recent unanswered attachment prompt or steer in full just after the summary.
+    Compaction leaves that message out of its summary request unless it is the only effective
+    message. The effective history, without declined turns, is what the model sees and what
+    delivery state is rebuilt from.
 
 ## Run leases and abandoned runs
 

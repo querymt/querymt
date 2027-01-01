@@ -2111,6 +2111,7 @@ fn max_tokens_source(options: GenerationOptions) -> MaxTokensSource {
 impl ChatProvider for LlamaCppProvider {
     fn capabilities(&self) -> ChatCapabilities {
         chat_capabilities(self.cfg.n_ctx)
+            .with_audio_input(self.multimodal.as_ref().is_some_and(|mm| mm.supports_audio))
     }
 
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {

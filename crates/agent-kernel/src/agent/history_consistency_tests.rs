@@ -956,6 +956,78 @@ async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
     run.assert_matches_a_reload(2);
 }
 
+#[tokio::test]
+async fn picture_that_triggers_compaction_reaches_the_next_request() {
+    use crate::acp::protocol::{ContentBlock, ImageContent, PromptRequest};
+    use crate::send_agent::SendAgent;
+    use querymt::chat::{ChatInputPart, MediaKind, MediaSource};
+
+    let run = Run::new(
+        ScriptedProvider::new(false, |_| done(5)),
+        Setup {
+            stages: Some(custom_summary_hooks("Earlier exchange summarized.")),
+            middleware: vec![Arc::new(
+                crate::test_utils::FixedContextPolicy::compacting_at(80),
+            )],
+            context_window: Some(16_000),
+            ..Setup::default()
+        },
+    )
+    .await;
+    let store = run.fixture.storage.session_store();
+    let mut previous = AgentMessage::new(run.session.clone(), ChatRole::User);
+    previous.parts.push(MessagePart::Prompt {
+        blocks: vec![ContentBlock::from("Earlier question")],
+    });
+    store.add_message(&run.session, previous).await.unwrap();
+    let mut reply = AgentMessage::new(run.session.clone(), ChatRole::Assistant);
+    reply.parts.push(MessagePart::Text {
+        content: "past ".repeat(4_000),
+    });
+    store.add_message(&run.session, reply).await.unwrap();
+
+    let blocks = vec![
+        ContentBlock::Image(ImageContent::new("AQID", "image/png")),
+        ContentBlock::from("Inspect the new picture"),
+    ];
+    SendAgent::prompt(
+        &run.fixture.handle,
+        PromptRequest::new(run.session.clone(), blocks),
+    )
+    .await
+    .unwrap();
+    let seen = run.provider.seen();
+    assert_eq!(seen.len(), 1, "compaction must precede the main dispatch");
+    assert!(
+        text_of(&seen[0].messages).contains("Earlier exchange summarized."),
+        "the request must follow compaction"
+    );
+    let images: Vec<_> = seen[0]
+        .messages
+        .iter()
+        .flat_map(ChatMessage::portable_input_parts)
+        .filter_map(|part| match part {
+            ChatInputPart::Attachment(media) if media.kind == MediaKind::Image => Some(media),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        images.len(),
+        1,
+        "unanswered picture is missing from the post-compaction request"
+    );
+    assert!(
+        matches!(images[0].source(), MediaSource::Inline { data } if data.as_slice() == [1, 2, 3])
+    );
+    assert_eq!(
+        text_of(&seen[0].messages)
+            .matches("Inspect the new picture")
+            .count(),
+        1
+    );
+    run.assert_matches_a_reload(1);
+}
+
 /// run-history-consistency / Request after automatic compaction ends with a
 /// user turn. The incident shape: no mode reminder, no repository knowledge, no
 /// run objective, and a provider with `tool_updates`, which stores a tool
@@ -1187,6 +1259,7 @@ async fn history_in_the_old_steering_order_still_loads() {
     let mut request = project_request(
         &loaded,
         &RequestTarget {
+            audio: false,
             output: None,
             max_prompt_bytes: None,
             tool_changes: false,

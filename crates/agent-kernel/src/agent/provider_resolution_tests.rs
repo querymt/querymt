@@ -252,11 +252,60 @@ async fn user_prompts(fixture: &UndoTestFixture, session: &str) -> usize {
         .count()
 }
 
+async fn prompt_recording(
+    fixture: &UndoTestFixture,
+    session: &str,
+) -> (ContentBlock, agent_client_protocol::Error) {
+    // A mono PCM WAV with one synthetic sample.
+    let recording = serde_json::from_value::<ContentBlock>(serde_json::json!({
+        "type": "audio",
+        "mimeType": "audio/wav",
+        "data": "UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAABAA==",
+    }))
+    .unwrap();
+    let request = PromptRequest::new(session.to_owned(), vec![recording.clone()]);
+    let error = SendAgent::prompt(&fixture.handle, request)
+        .await
+        .expect_err("the turn should fail");
+    (recording, error)
+}
+
 // ---- scenarios ----
 
-/// Scenario "Provider cannot be built".
 #[tokio::test]
-async fn provider_cannot_be_built() {
+async fn a_model_that_cannot_hear_recordings_fails_after_storing_the_prompt() {
+    let (factory, counters) = flaky(0, 0, ChatCapabilities::NONE);
+    let fixture = UndoTestFixture::with_factory(factory, None, vec![])
+        .await
+        .expect("fixture");
+    let session = session_on(&fixture).await;
+    let mut events = fixture.handle.config.subscribe_events();
+
+    let (recording, error) = prompt_recording(&fixture, &session).await;
+    let expected = "The selected model can't hear recordings. Choose one that can, or send text.";
+    assert_eq!(error.code, ErrorCode::new(-32602));
+    assert_eq!(error.message, expected);
+    let events = events_until_run_completed(&mut events, &session).await;
+    assert!(events.iter().any(|kind| matches!(
+        kind, AgentEventKind::Error { message } if message == expected
+    )));
+    assert_eq!(counters.builds(), 1);
+    assert_eq!(counters.chats(), 0);
+
+    let history = fixture
+        .storage
+        .session_store()
+        .get_history(&session)
+        .await
+        .unwrap();
+    assert!(history.iter().flat_map(|message| &message.parts).any(|part| matches!(
+        part, querymt_agent_core::model::MessagePart::Prompt { blocks } if blocks.as_slice() == std::slice::from_ref(&recording)
+    )));
+}
+
+/// Scenario "Provider cannot be built", even with a recording in the prompt.
+#[tokio::test]
+async fn provider_cannot_be_built_with_a_recording() {
     let watching = ScriptedMiddleware::default();
     let fixture = UndoTestFixture::with_factory(
         Arc::new(UnbuildableProviderFactory),
@@ -268,9 +317,7 @@ async fn provider_cannot_be_built() {
     let session = session_on(&fixture).await;
     let mut events = fixture.handle.config.subscribe_events();
 
-    let error = prompt(&fixture, &session, "hello")
-        .await
-        .expect_err("a provider that cannot be built fails the run");
+    let (_, error) = prompt_recording(&fixture, &session).await;
 
     // The structured provider failure reaches the client; the `Error` event
     // carries the text that names the provider initialization.

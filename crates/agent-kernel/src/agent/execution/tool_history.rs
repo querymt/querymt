@@ -351,6 +351,7 @@ mod tests {
         let projected = project_request(
             turn.history.as_slice(),
             &RequestTarget {
+                audio: false,
                 output: None,
                 max_prompt_bytes: None,
                 tool_changes,

@@ -234,6 +234,7 @@ pub(super) async fn transition_before_llm_call(
         turn.history.as_slice(),
         &querymt_agent_core::projection::RequestTarget {
             output: target.as_ref(),
+            audio: capabilities.audio_input,
             max_prompt_bytes: env
                 .execution_config()
                 .and_then(|config| config.max_prompt_bytes),
@@ -3489,6 +3490,7 @@ mod tests {
                 let mut messages = querymt_agent_core::projection::project_request(
                     turn.history.as_slice(),
                     &querymt_agent_core::projection::RequestTarget {
+                        audio: false,
                         output: None,
                         max_prompt_bytes: None,
                         tool_changes: false,

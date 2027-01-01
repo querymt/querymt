@@ -46,6 +46,7 @@ pub mod runner;
 #[cfg(feature = "api")]
 pub mod server;
 pub mod session_title;
+pub mod speech;
 mod tool_images;
 
 // Runtime layer.

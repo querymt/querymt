@@ -128,6 +128,7 @@ impl ScriptedProvider {
         let projected = project_request(
             &stored,
             &RequestTarget {
+                audio: self.0.capabilities.audio_input,
                 output: target.as_ref(),
                 max_prompt_bytes: handle
                     .execution_config()

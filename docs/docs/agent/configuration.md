@@ -100,6 +100,28 @@ Titles that exist are kept. An invalid section, such as one with a missing `mode
 or the key `enabled`, turns off only this service and is logged. If a request
 fails or takes more than 15 seconds, the title stays as it was.
 
+### Speech
+
+Speech is off unless configured in the application's `config.toml`. Configure
+transcription, synthesis, or both. The targets apply to all profiles, and a
+profile reload does not change them. Restart `qmtcode` after editing this file.
+
+```toml
+[services.speech.transcription]
+provider = "izwi"
+model = "Qwen3-ASR-0.6B"
+
+[services.speech.synthesis]
+provider = "izwi"
+model = "Qwen3-TTS-12Hz-0.6B-Base-4bit"
+```
+
+Both directions require a provider binding and an explicit model. Transcription
+requires a native provider implementing STT; it was tested with Izwi. HTTP
+transcription is not supported yet. Synthesis uses the configured provider, which
+can be remote, and accepts an optional `voice` preset. Remove the section or set
+`enable = false` under `[services.speech]` to disable both directions.
+
 ## Loading Configuration
 
 ### From File

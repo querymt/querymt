@@ -780,6 +780,58 @@ another node, an unknown one or one without text is rejected (`-32602`). A faile
 request, or a title that was changed meanwhile, gives `-32603` with
 `data.reason` `failed`.
 
+### Speech (ACP)
+
+The application-owned [`speech`](configuration.md#speech) registration exposes
+`transcribe` and `synthesize` when available. They use the same service call on
+stdio and WebSocket and require no session. A `ready` status and both public
+operations do not imply that both directions are configured.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"_querymt/services/call","params":{"service":"speech","operation":"transcribe","input":{"mimeType":"audio/wav","data":"<standard base64 WAV>","segment":0}}}
+{"jsonrpc":"2.0","id":4,"result":{"output":{"segment":0,"text":"Example","final":true}}}
+```
+
+Send one complete, nonempty PCM WAV of at most 10 MiB decoded per transcription
+request. `segment` is a nonnegative integer and defaults to zero. `final` refers
+to the segment, not the end of capture. Transcription was tested with native
+Izwi; HTTP transcription is not supported yet.
+
+For `synthesize`, send `{"text":"Example"}` as `input`. The text must be nonblank
+and at most 16 KiB UTF-8. `output` contains nonempty audio (standard base64,
+at most 10 MiB decoded) and the provider's `mimeType`. Neither operation sends
+a chat turn. Speech accepts at most four concurrent jobs across both directions
+and waits up to 300 seconds per call, including provider initialization.
+
+### Audio attachments in chat
+
+Send a recording as a `session/prompt` content block with `type: audio`,
+`mimeType: audio/wav`, and standard base64 `data` containing a complete PCM WAV.
+The decoded limits are 10 MiB per attachment and 20 MiB across the prompt. The
+speech service is not required. If the selected model cannot hear a recording in
+a new prompt, the turn ends with an error after the prompt and recording are
+stored. Switch to a capable model, or send text instead.
+
+Changing providers or models can resend earlier recordings still in effective
+context to the new audio-capable target, including a cloud chat target. A target
+without audio support receives a short omission note for recordings from earlier
+prompts or steering. Steering does not discard the stored recording.
+
+If the latest prompt or steering message contains an attachment and has no
+assistant reply yet, compaction keeps the entire message once, immediately after
+the summary, including after reload. It leaves that message out of the summary
+request unless it is the only effective message. This applies to pictures,
+recordings, and embedded files. Declined turns stay out of context, and an
+attachment that still exceeds the context budget is rejected as before.
+
+When a recording goes into a summary request, a capable summarizer is asked to
+write down what the user said word for word. The summary may miss or mishear
+speech. A separate summarizer without audio support gets no recordings and
+cannot summarize their spoken content. Compaction neither transcribes recordings
+automatically nor rewrites stored recordings. To transcribe a selected recording,
+call `speech.transcribe` explicitly and decide whether to submit the returned text
+to chat.
+
 ### Turn usage on `session/prompt`
 
 The `session/prompt` response carries `usage` with the token counts of the execution cycle that answered the prompt:

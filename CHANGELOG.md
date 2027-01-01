@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Audio attachments in ACP chat.** Compatible models receive WAV recordings
+  in prompt order, including earlier recordings still in context after a
+  model switch. A new recording stays in chat even if the selected model cannot
+  hear it. Recordings remain available for explicit replay or transcription.
+- **Opt-in speech service.** `[services.speech]` in the application configuration
+  selects native transcription and an independent one-shot synthesis target.
+  ACP clients can submit WAV recordings and request synthesis without a chat
+  session. Transcription was tested with Izwi; HTTP transcription is not supported yet.
 - **BREAKING (configuration):** serving `qmtcode` now reads `config.toml` from
   its configuration directory at startup. Only `[services]` is defined; the
   file is optional and separate from profile input.
@@ -902,6 +910,11 @@
 
 ### Fixed
 
+- **Unanswered attachments survive context compaction.** The latest unanswered
+  prompt or steer containing a picture, recording, or embedded file follows the
+  summary whole and exactly once, including after reopening. Declined inputs
+  stay out of context. A separate summarizer without audio support still cannot
+  summarize speech from recordings.
 - **A delegate receives its planning context.** When a delegation summary was
   configured, the summary was refused with a logged warning ("session LLM config
   must be changed through session control") because the delegate's reasoning

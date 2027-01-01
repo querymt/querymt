@@ -295,10 +295,15 @@ pub(crate) fn shrink(
     margin: f64,
     overhead: usize,
     max_prompt_bytes: Option<usize>,
+    audio: bool,
 ) -> Result<Shrunk, PromptContentError> {
     let size = |history: &[AgentMessage]| -> Result<usize, PromptContentError> {
-        let estimated =
-            crate::session::pruning::estimate_history_tokens(history, max_prompt_bytes, false)?;
+        let estimated = crate::session::pruning::estimate_history_tokens_for_audio(
+            history,
+            max_prompt_bytes,
+            false,
+            audio,
+        )?;
         Ok(((estimated as f64 * margin).ceil() as usize).saturating_add(overhead))
     };
 
@@ -413,7 +418,7 @@ mod tests {
     #[test]
     fn a_history_that_fits_is_sent_whole() {
         let history = vec![user("hello"), assistant_with_tool_result("ok")];
-        let shrunk = shrink(&history, 100_000, 1.15, 100, None).unwrap();
+        let shrunk = shrink(&history, 100_000, 1.15, 100, None, false).unwrap();
         assert_eq!(shrunk.level, ShrinkLevel::Whole);
         assert_eq!(shrunk.messages.len(), 2);
     }
@@ -422,9 +427,11 @@ mod tests {
     fn long_tool_outputs_are_cut_first() {
         let big = "line of output\n".repeat(20_000);
         let history = vec![user("read it"), assistant_with_tool_result(&big)];
-        let whole = shrink(&history, usize::MAX, 1.0, 0, None).unwrap().tokens;
+        let whole = shrink(&history, usize::MAX, 1.0, 0, None, false)
+            .unwrap()
+            .tokens;
 
-        let shrunk = shrink(&history, whole / 4, 1.0, 0, None).unwrap();
+        let shrunk = shrink(&history, whole / 4, 1.0, 0, None, false).unwrap();
 
         assert_eq!(shrunk.level, ShrinkLevel::ToolOutputsClipped);
         assert!(shrunk.tokens <= whole / 4);
@@ -444,7 +451,7 @@ mod tests {
             crate::session::pruning::estimate_history_tokens(&copy, None, false).unwrap()
         };
 
-        let shrunk = shrink(&history, clipped - 1, 1.0, 0, None).unwrap();
+        let shrunk = shrink(&history, clipped - 1, 1.0, 0, None, false).unwrap();
 
         assert_eq!(shrunk.level, ShrinkLevel::ToolOutputsOmitted);
     }
@@ -456,9 +463,11 @@ mod tests {
             history.push(user(&format!("question {turn} {}", "w ".repeat(2_000))));
             history.push(assistant_with_tool_result("ok"));
         }
-        let full = shrink(&history, usize::MAX, 1.0, 0, None).unwrap().tokens;
+        let full = shrink(&history, usize::MAX, 1.0, 0, None, false)
+            .unwrap()
+            .tokens;
 
-        let shrunk = shrink(&history, full / 3, 1.0, 0, None).unwrap();
+        let shrunk = shrink(&history, full / 3, 1.0, 0, None, false).unwrap();
 
         let ShrinkLevel::ExchangesDropped(dropped) = shrunk.level else {
             panic!("expected exchanges to be dropped, got {:?}", shrunk.level);
@@ -509,9 +518,11 @@ mod tests {
             )));
             history.push(assistant_with_tool_result("ok"));
         }
-        let full = shrink(&history, usize::MAX, 1.0, 0, None).unwrap().tokens;
+        let full = shrink(&history, usize::MAX, 1.0, 0, None, false)
+            .unwrap()
+            .tokens;
 
-        let shrunk = shrink(&history, full / 3, 1.0, 0, None).unwrap();
+        let shrunk = shrink(&history, full / 3, 1.0, 0, None, false).unwrap();
 
         assert!(
             matches!(shrunk.level, ShrinkLevel::ExchangesDropped(dropped) if dropped >= 1),
@@ -551,7 +562,7 @@ mod tests {
 
         // A short history that fits with its reply is sent as it is.
         let history = vec![user("hello"), assistant_with_tool_result("ok")];
-        let shrunk = shrink(&history, fit.prompt_target(), fit.margin, 100, None).unwrap();
+        let shrunk = shrink(&history, fit.prompt_target(), fit.margin, 100, None, false).unwrap();
         assert_eq!(shrunk.level, ShrinkLevel::Whole);
     }
 
@@ -572,7 +583,7 @@ mod tests {
     #[test]
     fn a_single_exchange_is_never_dropped() {
         let history = vec![user(&"w ".repeat(50_000)), assistant_with_tool_result("ok")];
-        let shrunk = shrink(&history, 10, 1.0, 0, None).unwrap();
+        let shrunk = shrink(&history, 10, 1.0, 0, None, false).unwrap();
         assert_eq!(shrunk.messages.len(), 2);
         assert!(shrunk.tokens > 10, "reports that it still does not fit");
     }
