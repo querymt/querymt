@@ -38,6 +38,8 @@ qmacp --quiet find --cwd "$PWD" --resolution resolved --archive only
 [live control](control.md). Keep the returned `sessionId`. If `find` returns
 multiple matches, inspect or ask rather than picking by list order. For early
 creation receipts, opt in to `new --stream`; see [CLI output](cli.md#output).
+`new` and `prompt --new` accept `--parent <session-id>` to create a child session.
+If the agent does not advertise explicit-parent support, the command rejects the request before creation.
 
 `find` reports `pagesScanned`, `truncated`, `pageCapReached`, and `stopReason`
 (`exhausted|limit|page_cap`). A truncated empty result is not exhaustive.

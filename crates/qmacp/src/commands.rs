@@ -139,6 +139,9 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         profile: Option<String>,
+        /// Create a child of this session; rejected unless the agent advertises explicit-parent support.
+        #[arg(long, value_name = "session-id")]
+        parent: Option<String>,
         #[arg(long)]
         mode: Option<String>,
         #[arg(long)]
@@ -241,6 +244,9 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         profile: Option<String>,
+        /// Create a child of this session (only with --new); rejected unless the agent advertises explicit-parent support.
+        #[arg(long, value_name = "session-id")]
+        parent: Option<String>,
         #[arg(long)]
         mode: Option<String>,
         #[arg(long)]
@@ -544,14 +550,20 @@ pub async fn run(
         Command::New {
             cwd,
             profile,
+            parent,
             mode,
             model,
             effort,
             stream,
-        } => write_ok(
-            pretty,
-            new_session(client, cwd, profile, mode, model, effort, stream).await?,
-        ),
+        } => {
+            let initialized = client.initialize().await.map_err(CliError::from_request)?;
+            let meta =
+                session::new_session_meta(&initialized, profile.as_deref(), parent.as_deref())?;
+            write_ok(
+                pretty,
+                new_session(client, cwd, meta, mode, model, effort, stream).await?,
+            )
+        }
         Command::Sessions {
             cwd,
             cursor,
@@ -646,6 +658,7 @@ pub async fn run(
             new,
             cwd,
             profile,
+            parent,
             mode,
             model,
             effort,
@@ -660,6 +673,7 @@ pub async fn run(
                     new,
                     cwd,
                     profile,
+                    parent,
                     mode,
                     model,
                     effort,
@@ -973,16 +987,15 @@ async fn models(
 async fn new_session(
     client: &AcpClient,
     cwd: Option<PathBuf>,
-    profile: Option<String>,
+    meta: Option<Map<String, Value>>,
     mode: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     stream: bool,
 ) -> Result<Value, CliError> {
-    client.initialize().await.map_err(CliError::from_request)?;
     let cwd = session::resolve_cwd(cwd).map_err(CliError::rpc)?;
     let (created, _) = client
-        .new_session(cwd.clone(), profile.as_deref())
+        .new_session_with_meta(cwd.clone(), meta)
         .await
         .map_err(|error| request_failure(error, json!({"stage": "create"})))?;
     let session_id = created.session_id.to_string();
@@ -1442,6 +1455,7 @@ struct PromptArgs {
     new: bool,
     cwd: Option<PathBuf>,
     profile: Option<String>,
+    parent: Option<String>,
     mode: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -1457,6 +1471,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
         new,
         cwd,
         profile,
+        parent,
         mode,
         model,
         effort,
@@ -1468,8 +1483,15 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
     } = args;
     let (session_id, text) = parse_prompt_args(new, args)?;
     let text = read_prompt_text(text)?;
-    session::validate_prompt(new, cwd.as_deref(), false, profile.as_deref(), delivery)
-        .map_err(|error| CliError::Usage(error.into()))?;
+    session::validate_prompt_with_parent(
+        new,
+        cwd.as_deref(),
+        false,
+        profile.as_deref(),
+        parent.as_deref(),
+        delivery,
+    )
+    .map_err(|error| CliError::Usage(error.into()))?;
     let cwd = if new {
         Some(session::resolve_cwd(cwd).map_err(CliError::rpc)?)
     } else {
@@ -1477,8 +1499,9 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
     };
     let initialized = client.initialize().await.map_err(CliError::from_request)?;
     let session_id = if new {
+        let meta = session::new_session_meta(&initialized, profile.as_deref(), parent.as_deref())?;
         let (created, _) = client
-            .new_session(cwd.clone().unwrap_or_default(), profile.as_deref())
+            .new_session_with_meta(cwd.clone().unwrap_or_default(), meta)
             .await
             .map_err(|error| request_failure(error, json!({"stage": "create"})))?;
         created.session_id.to_string()
@@ -1736,9 +1759,17 @@ fn validate_batch_command(command: &Command) -> Result<(), CliError> {
             new,
             cwd,
             profile,
+            parent,
             delivery,
             ..
-        } => session::validate_prompt(*new, cwd.as_deref(), false, profile.as_deref(), *delivery),
+        } => session::validate_prompt_with_parent(
+            *new,
+            cwd.as_deref(),
+            false,
+            profile.as_deref(),
+            parent.as_deref(),
+            *delivery,
+        ),
         Command::New { cwd, .. }
         | Command::Sessions { cwd, .. }
         | Command::Find { cwd, .. }

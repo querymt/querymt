@@ -42,10 +42,9 @@ impl AgentRuntime {
                     .delete(SessionDeleteCapabilities::new()),
             );
 
-        // Additive `_meta`: delegation targets, and workspace support when (and
-        // only when) this runtime or a profile enables managed worktrees. The
-        // worktree extension contributes the runtime's own `querymt.workspace`
-        // entry; `querymt` is the last key, after the extensions' entries.
+        // Additive `_meta`: explicit session parents, delegation targets, and
+        // workspace support when this runtime or a profile enables managed worktrees.
+        // `querymt` is the last key, after the extensions' entries.
         let mut meta = self.extension_report().initialize_meta;
         let mut namespace =
             match meta.shift_remove(querymt_agent_core::meta::QUERYMT_META_NAMESPACE) {
@@ -56,15 +55,16 @@ impl AgentRuntime {
         if let Some(workspace) = self.workspace_capability(contributed).await {
             namespace.insert("workspace".to_string(), workspace);
         }
-        if !namespace.is_empty() {
-            meta.insert(
-                querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
-                serde_json::Value::Object(namespace),
-            );
-        }
-        if !meta.is_empty() {
-            capabilities = capabilities.meta(meta);
-        }
+        // The kernel accepts the v1 `_meta.parent_session_id` on session/new.
+        namespace.insert(
+            "sessionNewParent".to_string(),
+            serde_json::Value::Bool(true),
+        );
+        meta.insert(
+            querymt_agent_core::meta::QUERYMT_META_NAMESPACE.to_string(),
+            serde_json::Value::Object(namespace),
+        );
+        capabilities = capabilities.meta(meta);
 
         Ok(InitializeResponse::new(protocol_version)
             .agent_capabilities(capabilities)
