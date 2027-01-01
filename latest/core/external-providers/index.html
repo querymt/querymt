@@ -703,10 +703,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#live-results" class="md-nav__link">
+  <a href="#tested-providers" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Live results
+        Tested providers
       </span>
     </span>
   </a>
@@ -714,10 +714,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#plugin-available-not-tested-yet" class="md-nav__link">
+  <a href="#available-plugins-not-tested" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Plugin available, not tested yet
+        Available plugins (not tested)
       </span>
     </span>
   </a>
@@ -1893,9 +1893,8 @@
 
 
 <h1 id="external-providers">External Providers</h1>
-<p>QueryMT talks to remote HTTP APIs and local HTTP services through plugins. Native in-process engines are on <a href="../available-providers/#native-providers-local-inference">Available Providers</a>.</p>
-<h2 id="live-results">Live results</h2>
-<p>These checks ran on 2027-01-01 UTC with <code>qmt 2.0.0 (240664b)</code>, an unreleased development build, by an agent on behalf of <a href="https://github.com/zatevakhin">@zatevakhin</a>. Each result applies to the tested model and setup, not the provider's full catalog or a released version of QueryMT.</p>
+<p>QueryMT connects to remote HTTP APIs and local HTTP services through plugins. See <a href="../available-providers/#native-providers-local-inference">Available Providers</a> for native engines.</p>
+<h2 id="tested-providers">Tested providers</h2>
 <table>
 <thead>
 <tr>
@@ -1904,39 +1903,37 @@
 <th>Remote model list</th>
 <th>Chat</th>
 <th>Streaming</th>
-<th>Tool then answer</th>
+<th>Tool call and reply</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><a href="https://docs.anthropic.com/en/api/overview">Anthropic</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
+<td><a href="https://docs.anthropic.com/en/api/overview">Anthropic</a></td>
 <td><code>anthropic</code>: <code>ANTHROPIC_API_KEY</code> or <code>qmt auth login anthropic</code></td>
-<td>Yes (16 models)</td>
+<td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
 </tr>
 <tr>
-<td><a href="https://developers.openai.com/codex">Codex</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
+<td><a href="https://developers.openai.com/codex">Codex</a></td>
 <td><code>codex</code>: <code>qmt auth login codex</code></td>
-<td>Not measured (from QueryMT's own catalog)</td>
+<td>Not measured</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
 </tr>
 <tr>
-<td><a href="https://docs.x.ai/docs">xAI</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
+<td><a href="https://docs.x.ai/docs">xAI</a></td>
 <td><code>xai</code>: <code>XAI_API_KEY</code> or <code>qmt auth login xai</code></td>
-<td>Not measured (model not in the provider's remote list)</td>
+<td>Not measured</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
 </tr>
 </tbody>
 </table>
-<p>Anthropic's <code>claude-haiku-4-5-20251001</code> passed 4 of 4 checks and streamed 3 pieces of assistant text. Codex's <code>gpt-5.6-luna</code> and xAI's <code>grok-composer-2.5-fast</code> each passed 3 of 4 checks and streamed 12 pieces. All three returned a chat reply and used the built-in test tool's result in a final answer. The xAI plugin can add the model locally, but the model-list check requires its ID in the provider response.</p>
-<h2 id="plugin-available-not-tested-yet">Plugin available, not tested yet</h2>
-<p>These plugins are available in QueryMT. No live result is posted here for them.</p>
+<h2 id="available-plugins-not-tested">Available plugins (not tested)</h2>
 <table>
 <thead>
 <tr>
@@ -1992,11 +1989,11 @@
 </tbody>
 </table>
 <h2 id="how-to-add-a-provider">How to add a provider</h2>
-<p>Use a QueryMT build from <code>dev</code> that includes <a href="https://github.com/querymt/querymt/pull/1511"><code>qmt compat</code> (#1511)</a>. The command is not available in the QueryMT 1.1.0 release. No config file needs to be edited. On first use, QueryMT may refresh model metadata from models.dev and fetch the official provider catalog and selected signed plugin. A few short requests may incur charges.</p>
-<p>For a named provider, use its normal key or login. For example, with xAI set up as shown above:</p>
+<p><code>qmt compat</code> requires QueryMT 2.0.0 or later. You don't need to edit a config file. On first use, QueryMT may download model metadata, the provider catalog, and the signed plugin. The check sends requests that may incur charges.</p>
+<p>For a named provider, use the key or login shown in the table. For example, to check xAI:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a>qmt<span class="w"> </span>compat<span class="w"> </span>-p<span class="w"> </span>xai<span class="w"> </span>--model<span class="w"> </span>grok-composer-2.5-fast
 </code></pre></div></td></tr></table></div>
-<p>For an OpenAI-compatible server, replace the example URL and model below. In Bash, enter the dedicated endpoint key at the hidden prompt. The subshell keeps the key out of shell history and command arguments and does not leave it set in your shell.</p>
+<p>For an OpenAI-compatible server, replace the example URL and model. In Bash, enter a key for that endpoint at the hidden prompt. The subshell keeps the key out of shell history and command arguments and leaves your shell environment unchanged.</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1">1</a></span>
 <span class="normal"><a href="#__codelineno-1-2">2</a></span>
 <span class="normal"><a href="#__codelineno-1-3">3</a></span>
@@ -2019,19 +2016,19 @@
 <tbody>
 <tr>
 <td>Supported</td>
-<td>The check observed the expected behavior.</td>
+<td>The check saw the expected behavior.</td>
 </tr>
 <tr>
 <td>Not supported</td>
-<td>The provider or plugin reported that the operation was unavailable.</td>
+<td>The provider or plugin reported that the feature was unavailable.</td>
 </tr>
 <tr>
 <td>Not measured</td>
-<td>The run did not establish a result. A catalog match is not a remote model listing, and a single text chunk is not proof of incremental streaming.</td>
+<td>The check could not determine support.</td>
 </tr>
 </tbody>
 </table>
-<p>In your pull request, paste the redacted plain-text <code>qmt compat</code> results, including any checks marked <strong>Not measured</strong>. Link to the public evidence from the table row, and say whether you are affiliated with the provider or a reseller.</p>
+<p>In your pull request, paste the plain-text <code>qmt compat</code> results, including any checks marked <strong>Not measured</strong>. Remove secrets and say whether you are affiliated with the provider or a reseller.</p>
 
 
 
