@@ -3375,14 +3375,17 @@
 <p>When <code>querymt/capabilities</code> lists <code>querymt/session/btw</code> and
 <code>querymt/session/btwCancel</code>, an attached client can ask a temporary question
 without interrupting the foreground run:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-21-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1"></a><span class="p">{</span><span class="nt">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="nt">"id"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"method"</span><span class="p">:</span><span class="s2">"_querymt/session/btw"</span><span class="p">,</span><span class="nt">"params"</span><span class="p">:{</span><span class="nt">"session_id"</span><span class="p">:</span><span class="s2">"s"</span><span class="p">,</span><span class="nt">"request_id"</span><span class="p">:</span><span class="s2">"q1"</span><span class="p">,</span><span class="nt">"prompt"</span><span class="p">:[{</span><span class="nt">"type"</span><span class="p">:</span><span class="s2">"text"</span><span class="p">,</span><span class="nt">"text"</span><span class="p">:</span><span class="s2">"Why two targets?"</span><span class="p">}]}}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-21-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1"></a><span class="p">{</span><span class="nt">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="nt">"id"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"method"</span><span class="p">:</span><span class="s2">"_querymt/session/btw"</span><span class="p">,</span><span class="nt">"params"</span><span class="p">:{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="s2">"s"</span><span class="p">,</span><span class="nt">"requestId"</span><span class="p">:</span><span class="s2">"q1"</span><span class="p">,</span><span class="nt">"prompt"</span><span class="p">:[{</span><span class="nt">"type"</span><span class="p">:</span><span class="s2">"text"</span><span class="p">,</span><span class="nt">"text"</span><span class="p">:</span><span class="s2">"Why two targets?"</span><span class="p">}]}}</span>
 </code></pre></div></td></tr></table></div>
 <p><code>prompt</code> is an ordinary ordered ACP block array. Acceptance returns
-<code>{"request_id":"q1"}</code>; it does not wait for inference. Only the submitting
-connection receives <code>_querymt/session/btwUpdate</code> with <code>session_id</code>, <code>request_id</code>
-and <code>kind</code>: <code>delta</code> carries <code>text</code>; exactly one of <code>done</code>, <code>failed</code> (with a
-<code>message</code>), or <code>cancelled</code> terminates the exchange while connected. Clients
-must tolerate updates arriving before acknowledgment and correlate both IDs.
+<code>{"requestId":"q1"}</code>; it does not wait for inference. Only the submitting
+connection receives <code>_querymt/session/btwUpdate</code> with <code>sessionId</code>, <code>requestId</code>
+and <code>update</code>. The <code>agent_message_chunk</code> updates carry text content and a stable
+<code>messageId</code> for the answer. The final update is <code>state_update</code> with <code>state: idle</code>
+and <code>stopReason</code> set to <code>end_turn</code>, <code>cancelled</code>, <code>max_tokens</code>, <code>refusal</code>, or
+<code>error</code>. Only <code>error</code> adds an <code>error</code> object with an integer <code>code</code> and a
+<code>message</code>. These private updates are not ordinary session state. Clients must
+tolerate updates arriving before acknowledgment and correlate both IDs.
 <code>_querymt/session/btwCancel</code> with those IDs cancels only the caller's matching
 question. A disconnect cancels outstanding work without a terminal notice.</p>
 <p>There is one pending or active question per session. A session attached through
