@@ -3346,6 +3346,12 @@ impl querymt::chat::ChatProvider for SideAnswerProvider {
         ]);
         if prompt.contains("hold-stream") {
             Ok(Box::pin(first.chain(stream::pending())))
+        } else if prompt.contains("cut-off-answer") {
+            Ok(Box::pin(first.chain(stream::iter([Ok(
+                StreamChunk::Done {
+                    finish_reason: FinishReason::Length,
+                },
+            )]))))
         } else {
             Ok(Box::pin(first.chain(stream::iter([
                 Ok(StreamChunk::Text("reply".into())),
@@ -3432,10 +3438,11 @@ fn structured_answer(lane: &str, deltas: [&str; 2]) -> Vec<querymt::chat::Stream
     chunks
 }
 
-const SIDE_WIRE_CASES: [(u64, &str, &[&str], &str); 3] = [
-    (2, "legacy-answer", &["held ", "reply"], "done"),
-    (40, "structured-answer", &["held ", "reply"], "done"),
-    (41, "refuse-answer", &[], "failed"),
+const SIDE_WIRE_CASES: [(u64, &str, &[&str], &str); 4] = [
+    (2, "legacy-answer", &["held ", "reply"], "end_turn"),
+    (40, "structured-answer", &["held ", "reply"], "end_turn"),
+    (41, "refuse-answer", &[], "error"),
+    (42, "cut-off-answer", &["held "], "max_tokens"),
 ];
 
 #[derive(Default)]
@@ -3443,6 +3450,7 @@ struct SideWireReply {
     accepted: bool,
     terminal: bool,
     deltas: Vec<String>,
+    message_id: Option<String>,
 }
 
 impl SideWireReply {
@@ -3454,27 +3462,41 @@ impl SideWireReply {
     ) {
         if message["id"] == id {
             assert!(!self.accepted);
-            assert_eq!(message["result"]["request_id"], request, "{message}");
+            assert_eq!(message["result"]["requestId"], request, "{message}");
             self.accepted = true;
         }
         if message["method"] != "_querymt/session/btwUpdate" {
             return;
         }
         let params = &message["params"];
-        assert_eq!(params["session_id"], session);
-        assert_eq!(params["request_id"], request);
+        assert_eq!(params["sessionId"], session);
+        assert_eq!(params["requestId"], request);
         assert!(!self.terminal, "extra update: {message}");
-        if params["kind"] == "delta" {
-            self.deltas.push(params["text"].as_str().unwrap().into());
+        let update = &params["update"];
+        if update["sessionUpdate"] == "agent_message_chunk" {
+            let id = update["messageId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .unwrap();
+            assert_ne!(id, request);
+            assert_eq!(self.message_id.get_or_insert_with(|| id.to_owned()), id);
+            assert_eq!(update["content"]["type"], "text");
+            self.deltas
+                .push(update["content"]["text"].as_str().unwrap().into());
             return;
         }
-        assert_eq!(params["kind"], terminal, "{message}");
+        assert_eq!(update["sessionUpdate"], "state_update", "{message}");
+        assert_eq!(update["state"], "idle");
+        assert_eq!(update["stopReason"], terminal);
         assert_eq!(self.deltas, deltas);
-        if terminal == "failed" {
+        if terminal == "error" {
+            assert_eq!(update["error"]["code"], -32603);
             assert_eq!(
-                params["message"],
+                update["error"]["message"],
                 querymt::error::LLMError::AuthError("fixture-secret-detail".into()).to_string()
             );
+        } else {
+            assert!(update.get("error").is_none());
         }
         self.terminal = true;
     }
@@ -3632,11 +3654,15 @@ async fn side_answer_stays_on_the_submitting_websocket() {
             break;
         }
     }
+    let mut message_ids = std::collections::HashSet::new();
     for case @ (id, request, _, _) in SIDE_WIRE_CASES {
-        send(&mut caller, id, "_querymt/session/btw", json!({"session_id":session,"request_id":request,"prompt":[{"type":"text","text":request}]})).await;
+        send(&mut caller, id, "_querymt/session/btw", json!({"sessionId":session,"requestId":request,"prompt":[{"type":"text","text":request}]})).await;
         let mut reply = SideWireReply::default();
         while !reply.accepted || !reply.terminal {
             reply.observe(&next(&mut caller).await, &session, case);
+        }
+        if let Some(message_id) = reply.message_id {
+            assert!(message_ids.insert(message_id));
         }
     }
     send(&mut observer, 3, "_querymt/capabilities", json!({})).await;
@@ -3647,7 +3673,7 @@ async fn side_answer_stays_on_the_submitting_websocket() {
             break;
         }
     }
-    let ask = |id: &str, text: &str| json!({"session_id":session,"request_id":id,"prompt":[{"type":"text","text":text}]});
+    let ask = |id: &str, text: &str| json!({"sessionId":session,"requestId":id,"prompt":[{"type":"text","text":text}]});
     let foreground = tokio_util::task::AbortOnDropHandle::new(tokio::spawn({
         let runtime = runtime.clone();
         let request = crate::acp::protocol::PromptRequest::new(
@@ -3672,10 +3698,11 @@ async fn side_answer_stays_on_the_submitting_websocket() {
         while !accepted || !delta {
             let msg = next(&mut caller).await;
             if msg["id"] == wire {
-                assert_eq!(msg["result"]["request_id"], id, "{msg}");
+                assert_eq!(msg["result"]["requestId"], id, "{msg}");
                 accepted = true;
             }
-            delta |= msg["params"]["request_id"] == id && msg["params"]["kind"] == "delta";
+            delta |= msg["params"]["requestId"] == id
+                && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk";
         }
         if id == "dismissed" {
             send(
@@ -3715,29 +3742,31 @@ async fn side_answer_stays_on_the_submitting_websocket() {
                     break;
                 }
             }
-            send(&mut observer, 21, "_querymt/session/btw", json!({"session_id":other,"request_id":"independent","prompt":[{"type":"text","text":"unrelated"}]})).await;
+            send(&mut observer, 21, "_querymt/session/btw", json!({"sessionId":other,"requestId":"independent","prompt":[{"type":"text","text":"unrelated"}]})).await;
             let (mut accepted, mut done) = (false, false);
             while !accepted || !done {
                 let msg = next(&mut observer).await;
                 if msg["id"] == 21 {
-                    assert_eq!(msg["result"]["request_id"], "independent", "{msg}");
+                    assert_eq!(msg["result"]["requestId"], "independent", "{msg}");
                     accepted = true;
                 }
                 if msg["method"] == "_querymt/session/btwUpdate" {
-                    assert_eq!(msg["params"]["request_id"], "independent");
-                    done |= msg["params"]["kind"] == "done";
+                    assert_eq!(msg["params"]["requestId"], "independent");
+                    done |= msg["params"]["update"]["stopReason"] == "end_turn";
                 }
             }
             send(
                 &mut caller,
                 5,
                 "_querymt/session/btwCancel",
-                json!({"session_id":session,"request_id":id}),
+                json!({"sessionId":session,"requestId":id}),
             )
             .await;
             loop {
                 let msg = next(&mut caller).await;
-                if msg["params"]["request_id"] == id && msg["params"]["kind"] == "cancelled" {
+                if msg["params"]["requestId"] == id
+                    && msg["params"]["update"]["stopReason"] == "cancelled"
+                {
                     break;
                 }
             }
@@ -3757,13 +3786,13 @@ async fn side_answer_stays_on_the_submitting_websocket() {
             .await;
             let msg = loop {
                 let msg = next(&mut observer).await;
-                done |= msg["params"]["request_id"] == "after-disconnect"
-                    && msg["params"]["kind"] == "done";
+                done |= msg["params"]["requestId"] == "after-disconnect"
+                    && msg["params"]["update"]["stopReason"] == "end_turn";
                 if msg["id"] == wire {
                     break msg;
                 }
             };
-            if msg["result"]["request_id"] == "after-disconnect" {
+            if msg["result"]["requestId"] == "after-disconnect" {
                 return;
             }
             assert_eq!(
@@ -3792,8 +3821,8 @@ async fn side_answer_stays_on_the_submitting_websocket() {
     );
     while !done {
         let event = next(&mut observer).await;
-        done = event["params"]["request_id"] == "after-disconnect"
-            && event["params"]["kind"] == "done";
+        done = event["params"]["requestId"] == "after-disconnect"
+            && event["params"]["update"]["stopReason"] == "end_turn";
     }
     let history = runtime
         .config
@@ -3824,7 +3853,7 @@ async fn side_answer_stays_on_the_submitting_websocket() {
             totals.tokens.output,
             totals.unresolved_attempts
         ),
-        (28, 8, 0)
+        (35, 10, 0)
     );
     use querymt_agent_services::accounting::{AttemptOutcome, AttemptPurpose};
     let events = runtime
@@ -3847,7 +3876,7 @@ async fn side_answer_stays_on_the_submitting_websocket() {
         .collect();
     assert_eq!(
         settled.len(),
-        6,
+        7,
         "competing pre-admission rejections must not create attempts"
     );
     let interrupted: Vec<_> = settled
@@ -3933,7 +3962,7 @@ async fn side_answer_stays_on_the_submitting_websocket() {
         )
         .await
         .unwrap();
-    let case = (60, "single", &["single reply"][..], "done");
+    let case = (60, "single", &["single reply"][..], "end_turn");
     send(
         &mut observer,
         case.0,

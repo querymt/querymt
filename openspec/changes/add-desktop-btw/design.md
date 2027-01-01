@@ -47,13 +47,13 @@ Until the first nonblank visible answer, retain the original submitted `/btw` te
 Use the existing session extension router (`crates/agent-kernel/src/extension/router.rs` `session_scoped`) and method discovery. Wire names have the ACP leading underscore; registration and capability names use the existing normalized form. The following lines illustrate one successful exchange; `prompt` is the ordinary ordered ACP block array without the command prefix.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"_querymt/session/btw","params":{"session_id":"s","request_id":"q1","prompt":[{"type":"text","text":"Why two targets?"}]}}
-{"jsonrpc":"2.0","id":1,"result":{"request_id":"q1"}}
-{"jsonrpc":"2.0","method":"_querymt/session/btwUpdate","params":{"session_id":"s","request_id":"q1","kind":"delta","text":"One is for the host."}}
-{"jsonrpc":"2.0","method":"_querymt/session/btwUpdate","params":{"session_id":"s","request_id":"q1","kind":"done"}}
+{"jsonrpc":"2.0","id":1,"method":"_querymt/session/btw","params":{"sessionId":"s","requestId":"q1","prompt":[{"type":"text","text":"Why two targets?"}]}}
+{"jsonrpc":"2.0","id":1,"result":{"requestId":"q1"}}
+{"jsonrpc":"2.0","method":"_querymt/session/btwUpdate","params":{"sessionId":"s","requestId":"q1","update":{"sessionUpdate":"agent_message_chunk","messageId":"019412c8-4c00-7000-8000-000000000001","content":{"type":"text","text":"One is for the host."}}}}
+{"jsonrpc":"2.0","method":"_querymt/session/btwUpdate","params":{"sessionId":"s","requestId":"q1","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}}
 ```
 
-`_querymt/session/btwCancel` takes `session_id` and `request_id`, acknowledging with an empty result. It cannot affect another connection or newer question. Rejections use existing ACP errors with useful, content-free messages. `failed` and `cancelled` replace `done` on the respective terminal paths. Only one terminal outcome wins. No notification is required after disconnection.
+`_querymt/session/btwCancel` takes `sessionId` and `requestId`, acknowledging with an empty result. It cannot affect another connection or newer question. Rejections use existing ACP errors with useful messages. After admission, `max_tokens`, `refusal`, `error` and `cancelled` distinguish other terminal paths from `end_turn`. Only `error` includes an error object; only one terminal outcome wins. No notification is required after disconnection.
 
 `crates/agent-acp/src/stdio.rs` `serve_stdio` has the connection's bridge, but `call_ext_method` normally drops call-specific extras. Both WebSocket dispatchers in `crates/agent/src/acp/websocket.rs` already give `crates/agent-acp/src/shared.rs` `dispatch_rpc_message_with_context` a `session_bridge`. Supply the bridge and connection lifetime for these calls through the existing `TypeMap` and `AgentRuntime::call_extension_method`, preserving session scoping. Do not reassign the session's main bridge. Use `crates/agent-kernel/src/acp/client_bridge.rs` `ClientBridgeSender::notify_ext` on this sender alone. The registered global notifier broadcasts, so it is not suitable. No event fanout, delivery cursor, normal `session/update` or persisted notification for text.
 

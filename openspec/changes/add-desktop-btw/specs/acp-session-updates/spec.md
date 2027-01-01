@@ -4,11 +4,13 @@
 
 ### Requirement: Private side request
 
-Agents supporting temporary questions SHALL advertise `querymt/session/btw` and `querymt/session/btwCancel`. On stdio and WebSocket, `_querymt/session/btw` takes `session_id`, a client-generated `request_id` and `prompt` (ACP blocks without the prefix). Allow one pending or active question per session, owned by its submitting connection. Acknowledge acceptance, not completion, or reject with a reason before dispatch.
+Agents SHALL advertise supported `querymt/session/btw` and `querymt/session/btwCancel` methods. Each session allows one pending or active question, owned by its submitting connection.
+
+ACP's draft `session/fork` is closest: it uses the conversation without extending the original history. A fork is a full, persisted, listed session with tools, not a private, tool-free temporary answer.
 
 #### Scenario: Accept privately without taking the foreground
-- **WHEN** one client asks a valid question while the session's agent is working and a second client observes the session
-- **THEN** the caller receives acceptance without waiting for the main run to finish, the other client receives no question or answer, and a competing question in that session is refused while the first is active
+- **WHEN** one client asks a valid question over stdio or WebSocket via `_querymt/session/btw` with `sessionId`, a client-generated `requestId` and `prompt` (ACP blocks without the prefix), while the agent is working and another client observes the session
+- **THEN** the caller receives acceptance without waiting for the main run to finish, the other client receives no question or answer, and a competing question in that session is refused with a reason before dispatch while the first is pending or active
 - **AND** no prompt, steering input, queued input or foreground state transition is produced by the side request
 
 #### Scenario: Honor the session owner and model
@@ -28,12 +30,13 @@ At acceptance the agent SHALL take a read-only snapshot of effective committed h
 
 ### Requirement: Stream and cancel independently
 
-Only the submitting connection SHALL receive `_querymt/session/btwUpdate` with `session_id`, `request_id` and `kind`. A `delta` carries visible `text`. While connected, each accepted request ends with exactly one `done`, `failed` (with a safe `message`) or `cancelled`. `_querymt/session/btwCancel` with both IDs SHALL stop only the matching caller's side work. Disconnect and session teardown release that work.
+Only the submitting connection SHALL receive `_querymt/session/btwUpdate` with `sessionId`, `requestId` and `update`. While connected, each accepted request ends with exactly one idle state update. `_querymt/session/btwCancel` with both IDs SHALL stop only the matching caller's side work. Disconnect and session teardown release that work.
 
 #### Scenario: Deliver visible text in order
 - **WHEN** a streaming provider returns multiple text chunks, or a non-streaming provider returns a complete answer
 - **THEN** the caller receives ordered visible deltas as available or one complete text delta, followed by completion; provider failure after acceptance terminates the exchange without falling back to chat
-- **AND** a refusal conveys the provider's reason in the failure message; thinking, tool arguments and ordinary assistant updates are not answer text and are not emitted for this request
+- **AND** following the ACP v2 shape, each `agent_message_chunk` carries visible text in an ACP content block and an opaque `messageId` shared by all chunks of the answer and unique within the session; thinking, tool arguments and ordinary assistant updates are not emitted
+- **AND** the terminal `state_update` uses `state: idle` and a `stopReason` of `end_turn`, `cancelled`, `max_tokens`, `refusal` or `error`; only `error` carries a sibling `error` object with an integer `code` and a `message`
 
 #### Scenario: Cancel only the matching question
 - **WHEN** the user dismisses a streaming answer, explicitly reloads the session or loses the connection

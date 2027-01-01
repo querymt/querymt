@@ -291,9 +291,9 @@ pub fn fixture_params(method: &str) -> Option<&'static str> {
         "querymt/session/setPinned" => r#"{"session_id":"no-such-session","pinned":true}"#,
         "querymt/session/setTitle" => r#"{"sessionId":"no-such-session","title":"t"}"#,
         "querymt/session/btw" => {
-            r#"{"session_id":"no-such-session","request_id":"q1","prompt":[{"type":"text","text":"question"}]}"#
+            r#"{"sessionId":"no-such-session","requestId":"q1","prompt":[{"type":"text","text":"question"}]}"#
         }
-        "querymt/session/btwCancel" => r#"{"session_id":"no-such-session","request_id":"q1"}"#,
+        "querymt/session/btwCancel" => r#"{"sessionId":"no-such-session","requestId":"q1"}"#,
         "querymt/session/steer" | "querymt/session/queue" => {
             r#"{"session_id":"no-such-session","prompt":[{"type":"text","text":"p"}]}"#
         }

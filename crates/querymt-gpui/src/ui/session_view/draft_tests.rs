@@ -169,7 +169,7 @@ fn explain_a_session_owned_elsewhere(cx: &mut TestAppContext) {
     render(cx, &rig);
     keys(cx, &rig, "enter");
     assert_eq!(
-        find_request(&rig, "_querymt/session/btw")["params"]["session_id"],
+        find_request(&rig, "_querymt/session/btw")["params"]["sessionId"],
         "s1"
     );
 }
@@ -206,17 +206,17 @@ fn switch_and_dismiss(cx: &mut TestAppContext) {
     type_text(cx, &rig, "/btw Just here");
     keys(cx, &rig, "enter");
     let ask = find_request(&rig, "_querymt/session/btw");
-    let id = ask["params"]["request_id"].clone();
+    let id = ask["params"]["requestId"].clone();
     rig.rpc
-        .handle(&json!({"id":ask["id"],"result":{"request_id":id}}).to_string());
+        .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
     render(cx, &rig);
-    let notify = |cx: &mut TestAppContext, kind: &str, text: &str| {
+    let notify = |cx: &mut TestAppContext, update: Value| {
         store.update(cx, |s, cx| {
             s.notify_for_test(
                 "test-agent",
                 "_querymt/session/btwUpdate",
                 json!({
-                    "session_id":"s1", "request_id":id, "kind":kind, "text":text
+                    "sessionId":"s1", "requestId":id, "update":update
                 }),
                 cx,
             )
@@ -224,7 +224,7 @@ fn switch_and_dismiss(cx: &mut TestAppContext) {
         render(cx, &rig);
     };
     open(cx, "s2");
-    notify(cx, "delta", "Only in A");
+    notify(cx, answer_chunk("Only in A"));
     assert!(row(cx).is_none());
     open(cx, "s1");
     assert!(row(cx).is_some());
@@ -232,7 +232,7 @@ fn switch_and_dismiss(cx: &mut TestAppContext) {
         assert_eq!(s.btw_visible(&key).unwrap().text, "Only in A")
     });
     open(cx, "s2");
-    notify(cx, "done", "");
+    notify(cx, answer_finished());
     assert!(row(cx).is_none());
     open(cx, "s1");
     let bounds = row(cx).unwrap();
@@ -263,9 +263,9 @@ fn keep_edits_across_a_delayed_reply(cx: &mut TestAppContext) {
     });
     let two = second_session(cx, &rig);
     show(cx, &rig, &two);
-    let id = &ask["params"]["request_id"];
+    let id = &ask["params"]["requestId"];
     rig.rpc
-        .handle(&json!({"id":ask["id"],"result":{"request_id":id}}).to_string());
+        .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
     render(cx, &rig);
     assert_eq!(text(cx, &rig), "");
     pane(cx, &rig).update(cx, |pane, cx| {
@@ -347,18 +347,18 @@ fn disconnect_keeps_visible_answers_and_restores_unanswered_input(cx: &mut TestA
         attach(cx, &rig);
         keys(cx, &rig, "enter");
         let ask = find_request(&rig, "_querymt/session/btw");
-        let id = ask["params"]["request_id"].clone();
+        let id = ask["params"]["requestId"].clone();
         rig.rpc
-            .handle(&json!({"id":ask["id"],"result":{"request_id":id}}).to_string());
+            .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
         render(cx, &rig);
         type_text(cx, &rig, "New draft");
         store.update(cx, |s, cx| {
-            for (kind, content) in [("delta", delta), (if done { "done" } else { "delta" }, "")] {
+            for update in std::iter::once(answer_chunk(delta)).chain(done.then(answer_finished)) {
                 s.notify_for_test(
                     "test-agent",
                     "_querymt/session/btwUpdate",
                     json!({
-                        "session_id":"s1", "request_id":id, "kind":kind, "text":content
+                        "sessionId":"s1", "requestId":id, "update":update
                     }),
                     cx,
                 );
@@ -451,26 +451,19 @@ fn restore_a_refused_question(cx: &mut TestAppContext) {
     assert_eq!(content[1]["resource"]["mimeType"], "application/pdf");
     assert_eq!(text(cx, &rig), "/btw What happened?");
     assert_eq!(store.read_with(cx, |s, _| s.quotes(&key)[0].id), quote);
-    let id = &request["params"]["request_id"];
+    let id = &request["params"]["requestId"];
     rig.rpc
-        .handle(&json!({"id":request["id"], "result":{"request_id": id}}).to_string());
+        .handle(&json!({"id":request["id"], "result":{"requestId": id}}).to_string());
     render(cx, &rig);
     assert_eq!(text(cx, &rig), "");
     type_text(cx, &rig, "intervening draft");
     attach(cx, &rig);
     store.update(cx, |s, cx| {
-        for (kind, detail) in [
-            ("delta", json!({"text":" \n"})),
-            (
-                "failed",
-                json!({"message":"PDF not supported by this adapter"}),
-            ),
+        for update in [
+            answer_chunk(" \n"),
+            answer_failed("PDF not supported by this adapter"),
         ] {
-            let mut params = json!({"session_id":"s1", "request_id":id, "kind":kind});
-            params
-                .as_object_mut()
-                .unwrap()
-                .extend(detail.as_object().unwrap().clone());
+            let params = json!({"sessionId":"s1", "requestId":id, "update":update});
             s.notify_for_test("test-agent", "_querymt/session/btwUpdate", params, cx);
         }
     });
@@ -488,21 +481,17 @@ fn restore_a_refused_question(cx: &mut TestAppContext) {
 
     keys(cx, &rig, "enter");
     let ask = find_request(&rig, "_querymt/session/btw");
-    let id = ask["params"]["request_id"].clone();
+    let id = ask["params"]["requestId"].clone();
     rig.rpc
-        .handle(&json!({"id":ask["id"],"result":{"request_id":id}}).to_string());
+        .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
     render(cx, &rig);
     type_text(cx, &rig, "new ordinary draft");
     store.update(cx, |s, cx| {
-        for (kind, detail) in [
-            ("delta", json!({"text":"Visible response"})),
-            ("failed", json!({"message":"Interrupted"})),
+        for update in [
+            answer_chunk("Visible response"),
+            answer_failed("Interrupted"),
         ] {
-            let mut params = json!({"session_id":"s1", "request_id":id, "kind":kind});
-            params
-                .as_object_mut()
-                .unwrap()
-                .extend(detail.as_object().unwrap().clone());
+            let params = json!({"sessionId":"s1", "requestId":id, "update":update});
             s.notify_for_test("test-agent", "_querymt/session/btwUpdate", params, cx);
         }
     });
@@ -514,6 +503,18 @@ fn restore_a_refused_question(cx: &mut TestAppContext) {
         assert_eq!(s.btw_visible(&key).unwrap().text, "Visible response");
     });
     assert!(rig.requests.try_recv().is_err());
+}
+
+fn answer_chunk(text: &str) -> Value {
+    json!({"sessionUpdate":"agent_message_chunk", "messageId":"fixture-answer", "content":{"type":"text", "text":text}})
+}
+
+fn answer_finished() -> Value {
+    json!({"sessionUpdate":"state_update", "state":"idle", "stopReason":"end_turn"})
+}
+
+fn answer_failed(message: &str) -> Value {
+    json!({"sessionUpdate":"state_update", "state":"idle", "stopReason":"error", "error":{"code":-32603, "message":message}})
 }
 
 fn pane(cx: &mut TestAppContext, rig: &Rig) -> Entity<SessionPane> {

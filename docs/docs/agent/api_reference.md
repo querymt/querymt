@@ -438,15 +438,18 @@ When `querymt/capabilities` lists `querymt/session/btw` and
 without interrupting the foreground run:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"_querymt/session/btw","params":{"session_id":"s","request_id":"q1","prompt":[{"type":"text","text":"Why two targets?"}]}}
+{"jsonrpc":"2.0","id":1,"method":"_querymt/session/btw","params":{"sessionId":"s","requestId":"q1","prompt":[{"type":"text","text":"Why two targets?"}]}}
 ```
 
 `prompt` is an ordinary ordered ACP block array. Acceptance returns
-`{"request_id":"q1"}`; it does not wait for inference. Only the submitting
-connection receives `_querymt/session/btwUpdate` with `session_id`, `request_id`
-and `kind`: `delta` carries `text`; exactly one of `done`, `failed` (with a
-`message`), or `cancelled` terminates the exchange while connected. Clients
-must tolerate updates arriving before acknowledgment and correlate both IDs.
+`{"requestId":"q1"}`; it does not wait for inference. Only the submitting
+connection receives `_querymt/session/btwUpdate` with `sessionId`, `requestId`
+and `update`. The `agent_message_chunk` updates carry text content and a stable
+`messageId` for the answer. The final update is `state_update` with `state: idle`
+and `stopReason` set to `end_turn`, `cancelled`, `max_tokens`, `refusal`, or
+`error`. Only `error` adds an `error` object with an integer `code` and a
+`message`. These private updates are not ordinary session state. Clients must
+tolerate updates arriving before acknowledgment and correlate both IDs.
 `_querymt/session/btwCancel` with those IDs cancels only the caller's matching
 question. A disconnect cancels outstanding work without a terminal notice.
 

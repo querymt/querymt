@@ -3421,9 +3421,11 @@ mod stdio_tests {
                 .unwrap();
             let request = next(wire);
             assert_eq!(request["method"], "session/request_permission");
-            for (kind, text) in [("delta", "visible side answer"), ("done", "")] {
-                let params =
-                    json!({"session_id":"session", "request_id":"side", "kind":kind,"text":text});
+            for update in [
+                json!({"sessionUpdate":"agent_message_chunk", "messageId":"answer", "content":{"type":"text", "text":"visible side answer"}}),
+                json!({"sessionUpdate":"state_update", "state":"idle", "stopReason":"end_turn"}),
+            ] {
+                let params = json!({"sessionId":"session", "requestId":"side", "update":update});
                 bridge
                     .notify_ext(ExtNotification::new(
                         "_querymt/session/btwUpdate",

@@ -131,12 +131,12 @@ impl AgentsStore {
             let result = rpc
                 .request_detailed(
                     "_querymt/session/btw",
-                    json!({"session_id": key.session.as_str(), "request_id": id, "prompt": prompt}),
+                    json!({"sessionId": key.session.as_str(), "requestId": id, "prompt": prompt}),
                 )
                 .await;
             let accepted = result
                 .as_ref()
-                .is_ok_and(|value| value["request_id"].as_str() == Some(&id));
+                .is_ok_and(|value| value["requestId"].as_str() == Some(&id));
             let present = this
                 .update(cx, |s, cx| {
                     if s.live(key.agent.as_str(), generation).is_none() {
@@ -206,7 +206,7 @@ impl AgentsStore {
         params: &Value,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = params["request_id"].as_str() else {
+        let Some(id) = params["requestId"].as_str() else {
             return;
         };
         let Some(entry) = self.btw.0.get_mut(key) else {
@@ -316,7 +316,7 @@ impl AgentsStore {
 }
 
 fn ids(key: &SessionKey, id: &str) -> Value {
-    json!({"session_id": key.session.as_str(), "request_id": id})
+    json!({"sessionId": key.session.as_str(), "requestId": id})
 }
 
 fn outgoing_files(files: &[Attachment]) -> Option<Vec<Attachment>> {
@@ -334,22 +334,29 @@ fn outgoing_files(files: &[Attachment]) -> Option<Vec<Attachment>> {
 }
 
 fn apply_update(exchange: &mut Exchange, params: &Value) {
-    match params["kind"].as_str() {
-        Some("delta") => {
-            if let Some(text) = params["text"].as_str() {
+    let update = &params["update"];
+    match update["sessionUpdate"].as_str() {
+        Some("agent_message_chunk") if update["content"]["type"] == "text" => {
+            if let Some(text) = update["content"]["text"].as_str() {
                 exchange.text.push_str(text);
             }
         }
-        Some("done") => exchange.terminal = Some(Terminal::Done),
-        Some("failed") => {
-            exchange.terminal = Some(Terminal::Failed(
-                params["message"]
-                    .as_str()
-                    .unwrap_or("The provider could not answer /btw.")
-                    .into(),
-            ))
+        Some("state_update") if update["state"] == "idle" => {
+            exchange.terminal = Some(match update["stopReason"].as_str() {
+                Some("end_turn") => Terminal::Done,
+                Some("cancelled") => Terminal::Cancelled,
+                Some("max_tokens") => Terminal::Failed("Answer cut off at the token limit".into()),
+                Some("refusal") => {
+                    Terminal::Failed("The provider refused the /btw question.".into())
+                }
+                _ => Terminal::Failed(
+                    update["error"]["message"]
+                        .as_str()
+                        .unwrap_or("The provider could not answer /btw.")
+                        .into(),
+                ),
+            });
         }
-        Some("cancelled") => exchange.terminal = Some(Terminal::Cancelled),
         _ => {}
     }
 }

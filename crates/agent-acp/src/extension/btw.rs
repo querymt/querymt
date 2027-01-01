@@ -88,11 +88,10 @@ async fn ask(_: &Acp, cx: CallCx<'_>, question: Question) -> Result<Value, Error
             other => denied(other.to_string()),
         })?;
     admission.disarm();
-    let response = json!({"request_id": key.request_id});
+    let response = json!({"requestId": key.request_id});
     tokio::spawn(async move {
         request
-            .run(reservation, caller.closed(), |kind, detail| {
-                let payload = key.update(kind, detail);
+            .run(reservation, caller.closed(), key, |payload| {
                 let caller = caller.clone();
                 async move {
                     if let Ok(params) = serde_json::value::to_raw_value(&payload) {

@@ -12,13 +12,15 @@ use querymt::error::LLMError;
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_core::model::{OutputTarget, PromptContentError};
 use querymt_agent_core::projection::{RequestTarget, project_request};
-use querymt_agent_core::protocol::ContentBlock;
+use querymt_agent_core::protocol::{ContentBlock, Error};
+use serde_json::{Value, json};
 use std::future::Future;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// Correlation data used for both submission and cancellation.
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Key {
     pub session_id: String,
     pub request_id: String,
@@ -39,17 +41,6 @@ impl Question {
             && self.prompt.iter().any(
                 |block| matches!(block, ContentBlock::Text(text) if !text.text.trim().is_empty()),
             )
-    }
-}
-
-impl Key {
-    /// Encode a private result for the adapter's connection-local sender.
-    pub fn update(&self, kind: &str, detail: Option<(&str, String)>) -> serde_json::Value {
-        let mut payload = serde_json::json!({"session_id": self.session_id, "request_id": self.request_id, "kind": kind});
-        if let Some((field, value)) = detail {
-            payload[field] = value.into();
-        }
-        payload
     }
 }
 
@@ -284,7 +275,8 @@ impl Request {
         self,
         reservation: Reservation<C>,
         disconnected: D,
-        mut update: impl FnMut(&'static str, Option<(&'static str, String)>) -> F + Send,
+        key: Key,
+        mut send: impl FnMut(Value) -> F + Send,
     ) where
         C: Send + Sync,
         D: Future<Output = ()> + Send,
@@ -293,6 +285,12 @@ impl Request {
         use futures_util::FutureExt as _;
         let token = reservation.exchange.cancel.clone();
         let call = ChatCall::new(&self.messages).options(self.options);
+        let message_id = uuid::Uuid::now_v7().to_string();
+        let mut update = |update| {
+            send(
+                json!({"sessionId": key.session_id, "requestId": key.request_id, "update": update}),
+            )
+        };
         let outcome = {
             let work = answer(
                 &self.accounting,
@@ -301,7 +299,9 @@ impl Request {
                 call,
                 &token,
                 |text| {
-                    let send = update("delta", Some(("text", text)));
+                    let send = update(
+                        json!({"sessionUpdate": "agent_message_chunk", "messageId": message_id, "content": ContentBlock::from(text)}),
+                    );
                     let cancel = token.clone();
                     async move {
                         tokio::select! { biased; () = cancel.cancelled() => {}, () = send => {} }
@@ -317,11 +317,19 @@ impl Request {
             }
         };
         drop(reservation);
-        match outcome {
-            Outcome::Done => update("done", None).await,
-            Outcome::Failed(reason) => update("failed", Some(("message", reason))).await,
-            Outcome::Cancelled => update("cancelled", None).await,
+        let reason = match &outcome {
+            Outcome::Done => "end_turn",
+            Outcome::MaxTokens => "max_tokens",
+            Outcome::Refusal => "refusal",
+            Outcome::Cancelled => "cancelled",
+            Outcome::Failed(_) => "error",
+        };
+        let mut terminal =
+            json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": reason});
+        if let Outcome::Failed(message) = outcome {
+            terminal["error"] = json!(Error::new(-32603, message));
         }
+        update(terminal).await;
     }
 }
 
@@ -384,6 +392,8 @@ pub fn committed_context(mut history: Vec<AgentMessage>) -> Vec<AgentMessage> {
 /// The private terminal status; only the requester receives the failure message.
 pub enum Outcome {
     Done,
+    MaxTokens,
+    Refusal,
     Failed(String),
     Cancelled,
 }
@@ -450,11 +460,14 @@ pub async fn answer<F: Future<Output = ()> + Send>(
             {
                 (Outcome::Done, attempt.settle_output(&output).await)
             } else {
-                let reason = refusal
-                    .filter(|reason| !reason.trim().is_empty())
-                    .unwrap_or_else(|| "The provider did not complete the /btw answer.".into());
+                let outcome = match output.finish_reason {
+                    _ if refusal.is_some() => Outcome::Refusal,
+                    Some(FinishReason::ContentFilter) => Outcome::Refusal,
+                    Some(FinishReason::Length) => Outcome::MaxTokens,
+                    _ => Outcome::Failed("The provider did not complete the /btw answer.".into()),
+                };
                 (
-                    Outcome::Failed(reason),
+                    outcome,
                     attempt.settle_rejected_output(&output, !complete).await,
                 )
             }
