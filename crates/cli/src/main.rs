@@ -19,6 +19,7 @@ use std::time::Duration;
 mod auth;
 mod chat;
 mod cli_args;
+mod compat;
 mod embed;
 mod provider;
 mod recipes;
@@ -391,9 +392,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn run(
     hf_download_config: querymt_provider_common::HfDownloadConcurrencyConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let args = CliArgs::try_parse().unwrap_or_else(|error| {
+        use clap::error::ErrorKind;
+        if !matches!(
+            error.kind(),
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+        ) && std::env::args_os().skip(1).any(|arg| arg == "compat")
+        {
+            eprintln!("Invalid compat arguments; see qmt compat --help.");
+            std::process::exit(2);
+        }
+        error.exit();
+    });
+    // Compatibility probes never install the CLI log or trace sinks.
+    if let Some(Commands::Compat(options)) = &args.command {
+        std::panic::set_hook(Box::new(|_| eprintln!("A compatibility probe panicked")));
+        return compat::run(&args, options).await;
+    }
     setup_logging();
     querymt_provider_common::log_hf_download_concurrency(&hf_download_config);
-    let args = CliArgs::parse();
 
     // Handle completion generation and exit early.
     if let Some(Commands::Completion { shell }) = &args.command {
@@ -727,7 +744,7 @@ async fn run(
                 unreachable!("Service commands are handled before plugin loading")
             }
             // This command is handled before the match statement
-            Commands::Completion { .. } => unreachable!(),
+            Commands::Completion { .. } | Commands::Compat(_) => unreachable!(),
         }
     }
 

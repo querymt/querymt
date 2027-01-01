@@ -128,6 +128,8 @@ pub enum Commands {
     Providers,
     /// List available models for providers
     Models,
+    /// Check model lookup, chat, incremental streaming and tool calling
+    Compat(crate::compat::Options),
     /// Get or set the default provider
     Default {
         #[arg()]
