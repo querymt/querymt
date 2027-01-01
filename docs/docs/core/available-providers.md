@@ -166,19 +166,20 @@ model = "accounts/fireworks/models/glm-5p3-flash"
 api_key = "<Fireworks key>"
 
 [[providers]]
-name = "deftrouter"
+name = "custom-chat"
 path = "oci://ghcr.io/querymt/openai:stable"
 [providers.config]
-base_url = "https://api.deftrouter.com/v1"
-model = "gpt-6.3-astra"
-api_key = "<Deftrouter key>"
+base_url = "https://api.example.com/v1"
+model = "example-model"
+api_key = "<dedicated endpoint key>"
 ```
 
 Select the instance and model with `-p fireworks --model accounts/fireworks/models/glm-5p3-flash`
-or `-p deftrouter --model gpt-6.3-astra`. Use the exact model ID
+or `-p custom-chat --model example-model`. Use the exact model ID
 available to your account. For example, [Fireworks](https://docs.fireworks.ai/getting-started/quickstart)
 uses a namespaced ID and an `/inference/v1` root, while the
-[Deftrouter example](https://deftrouter.com/help) uses a bare chat ID and `/v1`.
+second entry illustrates a plain model ID and `/v1`. Replace the reserved
+example URL, model and key with values for your server.
 The plugin appends `chat/completions` for chat and `models` for discovery.
 If you see a 404, check for a missing path prefix or a duplicated suffix before
 changing the model. Chat compatibility alone does not imply Responses support.
