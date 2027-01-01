@@ -44,7 +44,7 @@ On ACP stdio and WebSocket `speech` SHALL register `transcribe` and `synthesize`
 
 ### Requirement: Transcription accepts one recording at a time
 
-`transcribe` input SHALL be `{data,mimeType,segment}`. `data` is standard base64 of one complete nonempty PCM WAV recording, `mimeType` is `audio/wav`, and `segment` is a nonnegative integer starting at zero, optional and defaulting to zero for a single recording. The service MUST reject invalid base64, empty or mismatched media, incomplete WAVs, more than 10 MiB decoded, unknown fields and invalid numbers before provider dispatch. Output SHALL be `{segment,text,final:true}`.
+`transcribe` SHALL accept `{data,mimeType,segment}`. Require standard base64 of one nonempty PCM WAV with `mimeType: audio/wav`, up to 10 MiB decoded. Use the `querymt-agent-core` WAV check shared with chat admission. `segment` is a nonnegative integer and defaults to zero. Reject invalid input and unknown fields before provider dispatch. Return `{segment,text,final:true}`.
 
 #### Scenario: One recording in one reply
 - **WHEN** a client sends a valid recording, then tries malformed, oversized and mislabelled inputs

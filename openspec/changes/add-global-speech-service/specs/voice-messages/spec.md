@@ -8,7 +8,7 @@ Let a user send sound as a chat message, ask follow-up questions of the selected
 
 ### Requirement: Audio belongs to the prompt
 
-On ACP stdio and WebSocket the agent SHALL advertise `promptCapabilities.audio` and accept `session/prompt` with an ordered `audio` block containing `data` (standard base64) and `mimeType` (`audio/wav`, complete nonempty PCM WAV). The existing 10 MiB per attachment and 20 MiB combined decoded prompt limits SHALL include audio. Invalid or oversized input MUST fail before storage or inference. Speech service activation is not required.
+On ACP stdio and WebSocket, advertise `promptCapabilities.audio` and accept ordered `session/prompt` audio blocks without requiring the speech service. Each block MUST carry `mimeType: audio/wav` and standard base64 `data` containing a complete nonempty PCM WAV. Audio counts toward the 10 MiB per-attachment and 20 MiB combined decoded limits. Use the same `querymt-agent-core` WAV check as `speech.transcribe`; reject invalid or oversized input before storage or inference.
 
 #### Scenario: Send sound with or without text
 - **WHEN** a client sends a voice-only prompt or interleaves audio and text to a supported model while speech is disabled
@@ -21,7 +21,7 @@ On ACP stdio and WebSocket the agent SHALL advertise `promptCapabilities.audio` 
 
 ### Requirement: Acceptance depends on the selected chat target
 
-The agent MUST check the currently selected model and adapter for audio input before admitting a new voice prompt, not infer it from provider name, image support, transcription or ACP. Queued audio follows ordinary image routing and MUST be checked again against the actual selected target at dispatch. If capability is unknown or unsupported, refuse the entire prompt with a reason; never send only its text or substitute transcription. Reject active-turn audio steering before acceptance.
+Use one `audio_input` capability, defaulting to false. llama.cpp SHALL use the loaded projector's `support_audio()` without a model-name allowlist. Check audio at turn start and steering as for images, with no extra enqueue check. Accept it at capable targets, including in steering. At unsupported or unknown targets, reject the entire new input with a reason before accepting it for the turn. Do not send a text-only substitute or transcribe it implicitly.
 
 #### Scenario: Prove a model hears the recording
 - **WHEN** a verified model with its required audio components receives a question whose answer depends on the sound
@@ -31,21 +31,17 @@ The agent MUST check the currently selected model and adapter for audio input be
 - **WHEN** a user attaches sound to a text-only model, an image-only projector, an undeclared plugin or an adapter that would drop audio
 - **THEN** the agent explains that the selected target cannot take sound and offers explicit transcription or a capable model; it sends neither the recording nor just the remaining text
 
-#### Scenario: Queued sound follows the selected capable target
-- **WHEN** a queued voice prompt reaches dispatch at a capable target, whether unchanged or selected after submission
-- **THEN** that target receives the complete ordered prompt, with the original recordings
+#### Scenario: Queued sound follows ordinary turn admission
+- **WHEN** a queued prompt with audio starts a turn, including after a selection change
+- **THEN** the current capable target receives the complete ordered prompt; an unsupported or unknown target gets no part of the prompt
 
-#### Scenario: Queued sound is refused at an unavailable target
-- **WHEN** the current target cannot accept audio or has unknown audio support at dispatch of a queued voice prompt
-- **THEN** the agent reports why and forwards no part of the prompt
-
-#### Scenario: Reject audio steering
-- **WHEN** a client tries to steer an active turn with audio, alone or with text
-- **THEN** the agent rejects the submission before acceptance without inserting a marker or creating a queued turn; text-only steering still works
+#### Scenario: Audio steering uses the selected target's capability
+- **WHEN** a client steers an active turn with audio, alone or with text
+- **THEN** a capable target receives the original ordered blocks through ordinary steering; at an unsupported or unknown target the agent rejects the steering input before acceptance, without changing text-only steering
 
 ### Requirement: Earlier sound follows effective context
 
-Later chat requests MUST include original ordered recordings still in effective context if the current target accepts audio, including after switches and reopen. An incapable or unknown target receives a short request-only omission note. Disclose that later requests can resend earlier recordings to a different capable provider or model, including a cloud chat target. Do not rewrite stored recordings or revive inactive history.
+One audio flag on `RequestTarget` SHALL control projection. A capable target receives original ordered effective recordings, including after switches or reopen. An incapable or unknown target gets a short request-only note instead. Disclose that switching providers or models can resend earlier recordings still in effective context, including to a capable cloud chat target. Do not rewrite stored recordings or revive inactive history.
 
 #### Scenario: Same-target text follow-up hears earlier sound
 - **WHEN** the user sends a recording saying "My dog is called Rex", the first answer does not reveal the name, and the user asks by text "What is my dog called?" at the same resolved provider and model
@@ -73,24 +69,23 @@ Later chat requests MUST include original ordered recordings still in effective 
 
 ### Requirement: Included recordings count before dispatch
 
-Request fit MUST count every included recording as audio using the target's media cost or a conservative duration-based estimate, in addition to the non-audio context and output reserve. Apply this accounting before dispatch and automatic compaction decisions, and recompute it on rebuild. Do not budget included audio as text markers or encoded text.
+The existing request-fit path SHALL count every included WAV using the existing duration estimate of 32 tokens per second, in addition to non-audio context and output reserve. Do not add a provider cost API or budget included sound as encoded text.
 
 #### Scenario: Multiple recordings trigger timely compaction
 - **WHEN** a follow-up would fit without recordings, but multiple earlier recordings and a current recording that the target would receive push it over the automatic compaction ceiling
-- **THEN** the agent accounts for each recording and compacts before sending the over-limit chat request; after rebuilding, it rechecks fit and fails clearly if the retained current prompt still does not fit
+- **THEN** ordinary request fit counts each included recording and triggers compaction before an oversized dispatch
 
-### Requirement: Compaction does not summarize sound
+### Requirement: Summaries use the summarizer's audio capability
 
-No audio SHALL be forwarded to a summarizer, hidden transcription or title model. Compaction MUST retain original recorded bytes and media type for replay and preserve a summary notice identifying that spoken content was not summarized. The current ordered prompt MUST survive early automatic compaction for its live turn at the selected capable target without restoring older cut prompts.
+Compaction and handoff summaries SHALL project effective audio using the summary target's own capability. Capable summary targets include sound; a separate model without audio support omits the recordings and cannot summarize their spoken content. Document that limitation without adding a durable disclosure marker. Keep original bytes and media type for explicit replay, without implicit transcription or reintroducing cut audio to later chat.
 
 #### Scenario: Compact before first dispatch
-- **WHEN** automatic compaction removes the current voice prompt from effective history before the first chat call
-- **THEN** the summary receives no sound and the selected capable target receives the complete current prompt once in the rebuilt request; if the prompt or a capable target is unavailable the turn fails clearly instead of continuing without it
+- **WHEN** a real audio-capable model handles a recording and automatic compaction runs immediately before the first chat call with a capable summary target
+- **THEN** the answer reflects what was spoken using the ordinary attachment and compaction paths, not a supplied transcript
 
-#### Scenario: Compaction discloses that speech was not summarized
-- **WHEN** manual or automatic compaction cuts a voice prompt, even if the summarizer is the original chat target
-- **THEN** summaries and handoffs receive no audio or automatic transcript, the summary retains the explicit coverage notice, and later chat does not get the cut recording
-- **AND** replay still yields the exact bytes and media type; the notice does not claim the spoken words were preserved in the summary
+#### Scenario: A separate summarizer cannot hear
+- **WHEN** a separate summary target cannot accept audio, even though chat can
+- **THEN** the summary request omits recordings and does not receive an implicit transcript; original recordings remain available for explicit replay
 
 ### Requirement: Stored sound remains available for explicit transcription
 
@@ -100,12 +95,3 @@ Admitted sound SHALL remain a structured replay block. Reopening, paging, model 
 - **WHEN** a client reopens a session, selects one audio block and explicitly sends that block to `speech` for transcription
 - **THEN** the configured recognizer receives exactly the selected recording and the client receives text without adding a chat turn or overwriting the recording
 - **AND** older stored audio remains replayable; a historical text marker alone stays text and is never presented as playable audio
-
-### Requirement: Titles use eligible text only
-
-Automatic and explicit title generation SHALL NOT send sound, encoded bytes, audio markers or an automatic transcript. A voice-only prompt and its answer SHALL NOT supply a title turn or consume the automatic attempt. A mixed prompt follows the existing visible text, eligibility and manual-name rules. Explicit transcription alone MUST NOT trigger generation.
-
-#### Scenario: Voice is not a title prompt
-- **WHEN** a new session opens with only audio and the user asks to regenerate its title
-- **THEN** no title request runs, regeneration reports insufficient text and the next eligible completed textual turn can still supply the automatic title
-- **AND** with mixed prompts, both automatic and explicit requests contain only eligible visible text and no sound or audio marker
