@@ -700,7 +700,7 @@ pub(crate) async fn run(args: &CliArgs, opts: &Options) -> Result<(), Box<dyn st
         .map_or(address.as_str(), |(_, host)| host);
     let meta = format!(
         "{host} {} {}",
-        env!("QMT_BUILD_VERSION"),
+        querymt_utils::CLI_VERSION,
         utc_date(SystemTime::now())
     );
     println!("{}\n", style(&meta, "2", styled));
