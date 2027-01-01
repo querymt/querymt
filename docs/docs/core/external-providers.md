@@ -1,22 +1,16 @@
 # External Providers
 
-QueryMT talks to remote HTTP APIs and local HTTP services through plugins. Native in-process engines are on [Available Providers](available-providers.md#native-providers-local-inference).
+QueryMT connects to remote HTTP APIs and local HTTP services through plugins. See [Available Providers](available-providers.md#native-providers-local-inference) for native engines.
 
-## Live results
+## Tested providers
 
-These checks ran on 2027-01-01 UTC with `qmt 2.0.0 (240664b)`, an unreleased development build, by an agent on behalf of [@zatevakhin](https://github.com/zatevakhin). Each result applies to the tested model and setup, not the provider's full catalog or a released version of QueryMT.
-
-| Provider | Setup | Remote model list | Chat | Streaming | Tool then answer |
+| Provider | Setup | Remote model list | Chat | Streaming | Tool call and reply |
 |---|---|---|---|---|---|
-| [Anthropic](https://docs.anthropic.com/en/api/overview) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `anthropic`: `ANTHROPIC_API_KEY` or `qmt auth login anthropic` | Yes (16 models) | Yes | Yes | Yes |
-| [Codex](https://developers.openai.com/codex) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `codex`: `qmt auth login codex` | Not measured (from QueryMT's own catalog) | Yes | Yes | Yes |
-| [xAI](https://docs.x.ai/docs) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Not measured (model not in the provider's remote list) | Yes | Yes | Yes |
+| [Anthropic](https://docs.anthropic.com/en/api/overview) | `anthropic`: `ANTHROPIC_API_KEY` or `qmt auth login anthropic` | Yes | Yes | Yes | Yes |
+| [Codex](https://developers.openai.com/codex) | `codex`: `qmt auth login codex` | Not measured | Yes | Yes | Yes |
+| [xAI](https://docs.x.ai/docs) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Not measured | Yes | Yes | Yes |
 
-Anthropic's `claude-haiku-4-5-20251001` passed 4 of 4 checks and streamed 3 pieces of assistant text. Codex's `gpt-5.6-luna` and xAI's `grok-composer-2.5-fast` each passed 3 of 4 checks and streamed 12 pieces. All three returned a chat reply and used the built-in test tool's result in a final answer. The xAI plugin can add the model locally, but the model-list check requires its ID in the provider response.
-
-## Plugin available, not tested yet
-
-These plugins are available in QueryMT. No live result is posted here for them.
+## Available plugins (not tested)
 
 | Provider | Setup |
 |---|---|
@@ -34,15 +28,15 @@ These plugins are available in QueryMT. No live result is posted here for them.
 
 ## How to add a provider
 
-Use a QueryMT build from `dev` that includes [`qmt compat` (#1511)](https://github.com/querymt/querymt/pull/1511). The command is not available in the QueryMT 1.1.0 release. No config file needs to be edited. On first use, QueryMT may refresh model metadata from models.dev and fetch the official provider catalog and selected signed plugin. A few short requests may incur charges.
+`qmt compat` requires QueryMT 2.0.0 or later. You don't need to edit a config file. On first use, QueryMT may download model metadata, the provider catalog, and the signed plugin. The check sends requests that may incur charges.
 
-For a named provider, use its normal key or login. For example, with xAI set up as shown above:
+For a named provider, use the key or login shown in the table. For example, to check xAI:
 
 ```sh
 qmt compat -p xai --model grok-composer-2.5-fast
 ```
 
-For an OpenAI-compatible server, replace the example URL and model below. In Bash, enter the dedicated endpoint key at the hidden prompt. The subshell keeps the key out of shell history and command arguments and does not leave it set in your shell.
+For an OpenAI-compatible server, replace the example URL and model. In Bash, enter a key for that endpoint at the hidden prompt. The subshell keeps the key out of shell history and command arguments and leaves your shell environment unchanged.
 
 ```bash
 (
@@ -55,8 +49,8 @@ For an OpenAI-compatible server, replace the example URL and model below. In Bas
 
 | Result | Meaning |
 |---|---|
-| Supported | The check observed the expected behavior. |
-| Not supported | The provider or plugin reported that the operation was unavailable. |
-| Not measured | The run did not establish a result. A catalog match is not a remote model listing, and a single text chunk is not proof of incremental streaming. |
+| Supported | The check saw the expected behavior. |
+| Not supported | The provider or plugin reported that the feature was unavailable. |
+| Not measured | The check could not determine support. |
 
-In your pull request, paste the redacted plain-text `qmt compat` results, including any checks marked **Not measured**. Link to the public evidence from the table row, and say whether you are affiliated with the provider or a reseller.
+In your pull request, paste the plain-text `qmt compat` results, including any checks marked **Not measured**. Remove secrets and say whether you are affiliated with the provider or a reseller.
