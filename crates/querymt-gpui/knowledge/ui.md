@@ -331,6 +331,16 @@ open. Settings → Keybindings, the main part's tooltip and the menu's hint read
 
 ## Drafts
 
+The exact `/btw` token sends a temporary question on a supporting, directly connected
+session. It uses the same composer and pending quotes, but not the ordinary prompt,
+steer, or queue path. The whole draft is prefixed when picked from the palette; inline
+completion replaces only the command token. Acceptance clears the unchanged revision
+and matching quotes. A refusal before visible text returns missing input alongside newer
+edits. The transcript list uses a separate auxiliary row, cleared by dismissal or explicit
+reload, with copy feedback for just the side answer. Start refuses the exact token without
+launching or consuming its draft. Session input validation is scoped to the current draft
+revision, while connection readiness is derived from the current session.
+
 A draft (text and attachments) belongs to a session, like its quotes: `AgentsStore` keeps it in
 memory per `SessionKey` (`store/drafts.rs`: `draft`, `edit_draft`; dropped by `forget_draft`
 when the session is deleted), so it outlives the pane and every window shows the same one.

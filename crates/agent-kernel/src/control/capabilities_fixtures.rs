@@ -290,6 +290,10 @@ pub fn fixture_params(method: &str) -> Option<&'static str> {
         "querymt/session/setLifecycle" => r#"{"session_id":"no-such-session","resolved":true}"#,
         "querymt/session/setPinned" => r#"{"session_id":"no-such-session","pinned":true}"#,
         "querymt/session/setTitle" => r#"{"sessionId":"no-such-session","title":"t"}"#,
+        "querymt/session/btw" => {
+            r#"{"session_id":"no-such-session","request_id":"q1","prompt":[{"type":"text","text":"question"}]}"#
+        }
+        "querymt/session/btwCancel" => r#"{"session_id":"no-such-session","request_id":"q1"}"#,
         "querymt/session/steer" | "querymt/session/queue" => {
             r#"{"session_id":"no-such-session","prompt":[{"type":"text","text":"p"}]}"#
         }
@@ -424,15 +428,30 @@ pub async fn assert_case_report_is_otherwise_unchanged(
     let label = format!("{build}-{state_name}");
     super::capabilities_ownership::without_extracted(&mut baseline);
 
-    // The worktree methods are the worktree package's: its composition test
-    // lists them (`crates/agent/tests/it/capabilities_golden.rs`).
-    let accepted_methods: BTreeSet<String> = BTreeSet::new();
-
-    for list in ["methods", "notifications"] {
+    // The ACP extension advertises recovery and the private side-question methods.
+    let has_acp = report
+        .get("elicitation_recovery")
+        .is_some_and(|part| !part.is_null());
+    let additions = [
+        (
+            "methods",
+            &["querymt/session/btw", "querymt/session/btwCancel"][..],
+        ),
+        ("notifications", &["querymt/session/btwUpdate"][..]),
+    ];
+    for (list, additions) in additions {
         let listed = names(&report, list);
         let now: BTreeSet<String> = listed.iter().cloned().collect();
         assert_eq!(now.len(), listed.len(), "{label} {list} lists a name twice");
-        let before: BTreeSet<String> = names(&baseline, list).into_iter().collect();
+        let before: BTreeSet<String> = names(&baseline, list)
+            .into_iter()
+            .chain(
+                additions
+                    .iter()
+                    .filter(|_| has_acp)
+                    .map(|name| (*name).to_owned()),
+            )
+            .collect();
         let removed: Vec<_> = before
             .difference(&now)
             .filter(|name| {
@@ -440,24 +459,11 @@ pub async fn assert_case_report_is_otherwise_unchanged(
             })
             .collect();
         assert!(removed.is_empty(), "{label} {list} lost {removed:?}");
-        let added: Vec<_> = now
-            .difference(&before)
-            .filter(|name| list == "methods" && accepted_methods.contains(*name))
-            .collect();
-        let unexpected: Vec<_> = now
-            .difference(&before)
-            .filter(|name| !added.contains(name))
-            .collect();
+        let unexpected: Vec<_> = now.difference(&before).collect();
         assert!(
             unexpected.is_empty(),
             "{label} {list} gained {unexpected:?}"
         );
-        if list == "methods" {
-            // Everything that is accepted is also listed: the differences
-            // are the whole set, not a subset of it.
-            let missing: Vec<_> = accepted_methods.difference(&now).collect();
-            assert!(missing.is_empty(), "{label} does not list {missing:?}");
-        }
     }
 
     for value in [&mut report, &mut baseline] {

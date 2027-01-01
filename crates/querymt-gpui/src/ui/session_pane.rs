@@ -242,6 +242,9 @@ pub(crate) enum Blocked {
     Loading,
     LoadFailed,
     TurnRunning,
+    BtwUnsupported,
+    BtwElsewhere,
+    BtwBusy,
 }
 
 impl Blocked {
@@ -253,6 +256,9 @@ impl Blocked {
             Blocked::Loading => "Session is loading",
             Blocked::LoadFailed => "Session could not be loaded",
             Blocked::TurnRunning => "Available when the turn ends",
+            Blocked::BtwUnsupported => "This agent does not support /btw.",
+            Blocked::BtwElsewhere => crate::store::btw::ELSEWHERE,
+            Blocked::BtwBusy => "A /btw question is already active in this session.",
         }
     }
 }
@@ -667,6 +673,10 @@ impl SessionPane {
 
     /// The pane shows a session another surface also holds: reload it.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(key) = self.key(cx) {
+            self.store
+                .update(cx, |store, cx| store.retire_btw(&key, cx));
+        }
         if let Some(session) = &self.session {
             session.update(cx, |o, cx| o.reload(cx));
         }

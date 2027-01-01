@@ -25,3 +25,39 @@ pub use pruning::{
 };
 pub use runtime::{RuntimeContext, SessionForkHelper};
 pub use task_service::TaskService;
+
+/// The session's immutable model and request settings as read at admission.
+pub struct ModelSelectionSnapshot {
+    pub llm_config: Option<store::LLMConfig>,
+    pub provider_node_id: Option<String>,
+    pub execution_config: Option<store::SessionExecutionConfig>,
+}
+
+impl ModelSelectionSnapshot {
+    /// Resolve the model and route from the same control record where present.
+    pub async fn read(
+        store: &dyn store::SessionStore,
+        session: &store::Session,
+    ) -> SessionResult<Self> {
+        let id = &session.public_id;
+        let (config_id, provider_node_id) = match store.get_session_control(id).await? {
+            Some(state) => (
+                Some(state.effective_model.llm_config_id),
+                state.effective_model.provider_node_id,
+            ),
+            None => (
+                session.llm_config_id,
+                store.get_session_provider_node_id(id).await?,
+            ),
+        };
+        let llm_config = match config_id {
+            Some(config_id) => store.get_llm_config(config_id).await?,
+            None => None,
+        };
+        Ok(Self {
+            llm_config,
+            provider_node_id,
+            execution_config: store.get_session_execution_config(id).await?,
+        })
+    }
+}

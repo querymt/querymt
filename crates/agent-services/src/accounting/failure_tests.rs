@@ -103,6 +103,149 @@ async fn ledger(journal: &Arc<dyn EventJournal>) -> Vec<&'static str> {
         .collect()
 }
 
+struct SideStream {
+    chunks: Vec<querymt::chat::StreamChunk>,
+    wait: bool,
+    single: Option<ChatOutput>,
+}
+
+#[async_trait::async_trait]
+impl querymt::chat::ChatProvider for SideStream {
+    fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+        querymt::chat::ChatCapabilities::NONE.with_streaming(self.single.is_none())
+    }
+
+    async fn chat(&self, call: &querymt::chat::ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+        assert_eq!(call.tools, Some(&[][..]));
+        Ok(self
+            .single
+            .clone()
+            .expect("a streaming provider must not receive a fallback call"))
+    }
+
+    async fn chat_stream(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatStream, LLMError> {
+        use futures_util::{StreamExt, stream};
+        assert_eq!(call.tools, Some(&[][..]));
+        let finite = stream::iter(self.chunks.clone().into_iter().map(Ok));
+        if self.wait {
+            Ok(Box::pin(finite.chain(stream::pending())))
+        } else if self
+            .chunks
+            .iter()
+            .any(|chunk| matches!(chunk, querymt::chat::StreamChunk::Done { .. }))
+        {
+            Ok(Box::pin(finite))
+        } else {
+            Ok(Box::pin(finite.chain(stream::iter([Err(
+                LLMError::ProviderError("PRIVATE-DETAIL".into()),
+            )]))))
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::completion::CompletionProvider for SideStream {
+    async fn complete(
+        &self,
+        _: &querymt::completion::CompletionRequest,
+    ) -> Result<querymt::completion::CompletionResponse, LLMError> {
+        unreachable!()
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::embedding::EmbeddingProvider for SideStream {
+    async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
+        unreachable!()
+    }
+}
+
+impl querymt::LLMProvider for SideStream {}
+
+#[tokio::test]
+async fn count_a_concurrent_answer_once() {
+    use crate::btw::{self, Outcome};
+    use querymt::chat::{ChatCall, FinishReason, StreamChunk};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("side-ledger.db");
+    let storage = SqliteStorage::connect(path.clone()).await.unwrap();
+    let sink = EventSink::new(storage.event_journal(), Arc::new(EventFanout::new()));
+    let accounting = sink.session_accounting(SESSION).await.unwrap();
+    let cycle = CycleAccounting::with_id(accounting.clone(), "foreground");
+    let recorder = Arc::new(AttemptRecorder::with_projection(
+        sink.session_stream(SESSION),
+        accounting.clone(),
+    ));
+    let main = AttemptOperation::new(recorder, &cycle, AttemptPurpose::MainResponse, "p", "m");
+    let active = main
+        .begin(crate::accounting::DispatchMode::NonStreaming, basis())
+        .await
+        .unwrap();
+    let op = btw::operation(&sink, SESSION, "p", "m").await.unwrap();
+    let trailing = querymt::Usage {
+        input_tokens: 90,
+        output_tokens: 2,
+        ..Default::default()
+    };
+    let provider = SideStream {
+        wait: false,
+        single: None,
+        chunks: vec![
+            StreamChunk::Text("temporary answer".into()),
+            StreamChunk::Done {
+                finish_reason: FinishReason::Stop,
+            },
+            StreamChunk::Usage(trailing.clone()),
+        ],
+    };
+    let mut visible = String::new();
+    let outcome = btw::answer(
+        &op,
+        basis(),
+        &provider,
+        ChatCall::new(&[]),
+        &CancellationToken::new(),
+        |delta| {
+            visible.push_str(&delta);
+            std::future::ready(())
+        },
+    )
+    .await;
+    assert!(matches!(outcome, Outcome::Done));
+    assert_eq!(visible, "temporary answer");
+    assert_eq!(accounting.read(|r| r.session().unresolved_attempts), 1);
+    active.settle_output(&output()).await.unwrap();
+    let expected = accounting.read(|r| r.session().clone());
+    assert_eq!(accounting.read(|r| r.attempt_count()), 2);
+    drop((op, main, cycle, accounting, sink, storage));
+
+    let reopened = SqliteStorage::connect(path).await.unwrap();
+    let journal = reopened.event_journal();
+    let events = journal
+        .load_session_stream(SESSION, None, None)
+        .await
+        .unwrap();
+    let side: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            AgentEventKind::LlmAttemptSettled { settlement }
+                if settlement.attempt.purpose == AttemptPurpose::Btw =>
+            {
+                Some(settlement)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(side.len(), 1);
+    assert_eq!(side[0].usage.as_ref(), Some(&trailing));
+    let after = SessionAccounting::hydrate(SESSION, journal).await.unwrap();
+    assert_eq!(after.read(|r| r.attempt_count()), 2);
+    assert_eq!(after.read(|r| r.session().clone()), expected);
+}
+
 #[tokio::test]
 async fn cancellation_settles_the_attempt_instead_of_leaving_it_unresolved() {
     let f = fixture().await;

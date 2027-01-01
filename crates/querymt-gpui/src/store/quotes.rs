@@ -88,6 +88,24 @@ impl AgentsStore {
         taken
     }
 
+    pub(super) fn restore_btw_quotes(
+        &mut self,
+        key: &SessionKey,
+        sent: Vec<PendingQuote>,
+        cx: &mut Context<Self>,
+    ) {
+        if sent.is_empty() {
+            return;
+        }
+        let current = self.quotes.by_session.entry(key.clone()).or_default();
+        for quote in sent {
+            if let Err(index) = current.binary_search_by_key(&quote.id, |other| other.id) {
+                current.insert(index, quote);
+            }
+        }
+        cx.notify();
+    }
+
     /// The session was deleted: its quotes go with it.
     pub(super) fn forget_quotes(&mut self, key: &SessionKey) {
         self.quotes.by_session.remove(key);
@@ -121,6 +139,25 @@ mod tests {
         let taken = store.update(cx, |s, cx| s.take_quotes(&a, cx));
         assert_eq!(taken.len(), 2);
         store.read_with(cx, |s, _| assert!(s.quotes(&a).is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn refused_side_question_restores_quotes_in_added_order(cx: &mut TestAppContext) {
+        let store = cx.new(|_| crate::store::automations::schedule_ui_fixture());
+        let key = SessionKey::new("ag", "a");
+        store.update(cx, |s, cx| {
+            let first = s.add_quote(&key, "First".into(), cx);
+            let second = s.add_quote(&key, "Second".into(), cx);
+            let submitted = s.quotes(&key).to_vec();
+            s.set_quote_comment(&key, first, "Newer edit".into(), cx);
+            let third = s.add_quote(&key, "Third".into(), cx);
+            s.remove_quote(&key, second, cx);
+            s.restore_btw_quotes(&key, submitted.clone(), cx);
+            s.restore_btw_quotes(&key, submitted, cx);
+            let ids: Vec<_> = s.quotes(&key).iter().map(|quote| quote.id).collect();
+            assert_eq!(ids, [first, second, third]);
+            assert_eq!(s.quotes(&key)[0].comment, "Newer edit");
+        });
     }
 
     #[gpui_kit::test]

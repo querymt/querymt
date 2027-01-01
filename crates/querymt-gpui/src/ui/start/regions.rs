@@ -307,7 +307,11 @@ impl QmtApp {
         #[cfg(test)]
         let prompt = {
             use gpui_kit::test::TestSupportExt as _;
-            div().id("start-prompt").test_support().child(prompt)
+            div()
+                .id("start-prompt")
+                .debug_selector(|| "start-prompt".into())
+                .test_support()
+                .child(prompt)
         };
         prompt
     }
@@ -335,7 +339,11 @@ impl QmtApp {
         #[cfg(test)]
         let start = {
             use gpui_kit::test::TestSupportExt as _;
-            div().id("start-launch").test_support().child(start)
+            div()
+                .id("start-launch")
+                .debug_selector(|| "start-launch".into())
+                .test_support()
+                .child(start)
         };
         h_flex()
             .flex_wrap()

@@ -114,6 +114,12 @@ reference metadata; it does not attach to a session or read its history.
 
 ## Providers
 
+`ModelSelectionSnapshot::read` (`src/session/mod.rs`) reads the effective model and
+inference route from the same control record when available. `/btw` uses the session's
+in-flight selection if pinned and captures committed history through the last complete
+step without repairing unfinished exchanges. Its independent accounting cycle records
+usage, not side-question or answer content.
+
 `SessionProvider` (`crates/agent-kernel/src/session/provider.rs`) builds the model provider.
 Each `SessionHandle` builds its provider once, on first use, through `snapshot()` and
 `build_provider_snapshot`, and shares the result across its clones. Nothing is cached across

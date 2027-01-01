@@ -431,6 +431,36 @@ This repository defines the payload only. The desktop client must be updated tog
 - Existing sessions keep their history. Local generation recorded before accounting has no basis and is reported as `unaccountedGenerations`, so such a session never claims a complete total, and no historical rates are applied.
 - Rollback needs matching binaries and a database copy taken before the upgrade. Do not run an older event decoder against a journal containing the new events, and do not delete accounting events to make a rollback succeed.
 
+### Temporary questions (ACP)
+
+When `querymt/capabilities` lists `querymt/session/btw` and
+`querymt/session/btwCancel`, an attached client can ask a temporary question
+without interrupting the foreground run:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"_querymt/session/btw","params":{"session_id":"s","request_id":"q1","prompt":[{"type":"text","text":"Why two targets?"}]}}
+```
+
+`prompt` is an ordinary ordered ACP block array. Acceptance returns
+`{"request_id":"q1"}`; it does not wait for inference. Only the submitting
+connection receives `_querymt/session/btwUpdate` with `session_id`, `request_id`
+and `kind`: `delta` carries `text`; exactly one of `done`, `failed` (with a
+`message`), or `cancelled` terminates the exchange while connected. Clients
+must tolerate updates arriving before acknowledgment and correlate both IDs.
+`_querymt/session/btwCancel` with those IDs cancels only the caller's matching
+question. A disconnect cancels outstanding work without a terminal notice.
+
+There is one pending or active question per session. A session attached through
+mesh must be asked on a direct connection to its owner. Remote model inference
+on an owned session is distinct. The single tool-free request uses the selected
+model and a read-only snapshot of committed history through the last complete
+step at acceptance. This can include the current stored user prompt, but not
+uncommitted text, incomplete tool batches or unfinished compaction. The side
+request does not repair or write history. Its content never enters chat history,
+replay or subsequent model input. Usage goes to a
+separate maintenance cycle (`purpose: "compaction", service: "btw"` on the
+wire), not the foreground cycle or prompt-response usage metadata.
+
 ### Provider accounts (ACP)
 
 `querymt/auth/account` reports what each provider says about the credential QueryMT uses for it: an optional plan, usage limits and credits. This is provider-reported data (for example a subscription's weekly window), not QueryMT's own cost accounting. Servers that support it list the method under `methods` in `querymt/capabilities` and set `features.auth_account: true`.

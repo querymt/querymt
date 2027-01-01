@@ -23,9 +23,7 @@ use crate::extension::hook_stages::HookNotice;
 use crate::session::provider::ResolvedModel;
 use crate::session::run_lease::{RunLease, RunLeaseRoot};
 use querymt_agent_core::events::{AgentEventKind, RunOutcome};
-use querymt_agent_core::model::{
-    AgentMessage, MessagePart, prompt_contains_images, validate_prompt_blocks,
-};
+use querymt_agent_core::model::{AgentMessage, MessagePart, validate_prompt_blocks};
 use querymt_agent_core::session::projection::SelectionRepeat;
 
 /// How long a run start waits for a momentarily held run lease (a reconciler
@@ -235,6 +233,9 @@ async fn maybe_update_session_intent(
     Ok(())
 }
 
+#[path = "../session/btw.rs"]
+pub(crate) mod btw;
+
 /// Per-session actor. Each session gets its own actor with isolated state.
 pub struct SessionActor {
     // ── Shared config (read at turn start) ───────────────────────
@@ -275,6 +276,8 @@ pub struct SessionActor {
     run_tasks: Vec<tokio::task::JoinHandle<()>>,
     queued_prompts: VecDeque<QueuedPrompt>,
     submit_receipts: VecDeque<SubmitInputReceipt>,
+    btw: btw::Slot,
+    run_selection: btw::RunSelection,
 }
 
 impl Actor for SessionActor {
@@ -313,6 +316,7 @@ impl Actor for SessionActor {
         // itself is dropped) means it is free once `shutdown()` returns; an
         // unmatched `run_started` is then closed by reconciliation.
         self.run.cancel();
+        self.btw.cancel(|_| true);
         // The stream receivers this session created for hosted provider
         // streams end with it. A stream still in progress ends from both
         // sides: the cancelled run drops it, and the host's next relay to the
@@ -549,6 +553,8 @@ impl SessionActor {
             run_tasks: Vec::new(),
             queued_prompts: VecDeque::new(),
             submit_receipts: VecDeque::new(),
+            btw: btw::Slot::default(),
+            run_selection: Default::default(),
         }
     }
 
@@ -764,6 +770,7 @@ impl SessionActor {
         let steering = active_run.steering.clone();
         let cancel_token = active_run.cancellation.clone();
         self.run = RunSlot::Running(active_run, authority.clone());
+        self.run_selection = Default::default();
         self.emit_runtime_changed(0);
 
         // After the lease is held and before any other event of the run.
@@ -804,6 +811,7 @@ impl SessionActor {
             turn_id,
             steering,
             phase_reporter: phase_tx,
+            run_selection: self.run_selection.clone(),
         };
         let config = self.config.clone();
         let session_id = self.session_id.clone();
@@ -1094,6 +1102,7 @@ impl Message<PromptFinished> for SessionActor {
         }
 
         self.run = RunSlot::Idle;
+        self.run_selection.lock().take();
 
         // Hand the lease over to the next queued prompt instead of releasing
         // it, so no other owner can start a run between two queued turns.
@@ -2996,6 +3005,7 @@ struct DetachedPromptExecution {
     turn_id: querymt_agent_core::model::TurnId,
     steering: Arc<crate::agent::turn_control::SteeringInbox>,
     phase_reporter: tokio::sync::watch::Sender<RunSignal>,
+    run_selection: btw::RunSelection,
 }
 
 enum PermitWaitOutcome {
@@ -3051,37 +3061,12 @@ fn validate_model_image_support(
     prompt: &[crate::acp::protocol::ContentBlock],
     llm_config: Option<&LLMConfig>,
 ) -> Result<(), AgentError> {
-    if !prompt_contains_images(prompt) {
-        return Ok(());
-    }
-    let Some(llm_config) = llm_config else {
-        return Ok(());
-    };
-    if !model_supports_images(
-        querymt_agent_services::model_info::get_model_info(&llm_config.provider, &llm_config.model)
-            .as_ref(),
-    ) {
-        return Err(AgentError::InvalidPromptContent {
-            message: format!(
-                "selected model {}/{} does not support image attachments",
-                llm_config.provider, llm_config.model
-            ),
-        });
-    }
-    Ok(())
+    querymt_agent_services::model_info::validate_prompt_images(prompt, llm_config)
+        .map_err(|message| AgentError::InvalidPromptContent { message })
 }
 
-fn model_supports_images(model_info: Option<&querymt::providers::ModelInfo>) -> bool {
-    model_info.is_none_or(|info| {
-        info.capabilities.attachment
-            || info
-                .capabilities
-                .modalities
-                .input
-                .iter()
-                .any(|modality| modality == "image")
-    })
-}
+#[cfg(test)]
+use querymt_agent_services::model_info::model_supports_images;
 
 async fn validate_execution_task(
     store: &dyn crate::session::store::SessionStore,
@@ -3415,6 +3400,7 @@ async fn execute_prompt_inner_unboxed(
         turn_id,
         steering,
         phase_reporter,
+        run_selection,
     } = exec;
     let run_id = turn_id;
     debug!(
@@ -3540,6 +3526,9 @@ async fn execute_prompt_inner_unboxed(
             .map_err(|e| AgentError::Internal(e.to_string()))?,
     };
 
+    // A separate local ACP request can see this selection, not the turn's
+    // private principal, objects, or writable execution context.
+    *run_selection.lock() = Some(session_handle.clone());
     let session_handle = if let Some(principal) = principal {
         Arc::clone(principal).admit_session(session_handle, config.fallback_context_tokens())?
     } else {
@@ -5031,6 +5020,7 @@ mod tests {
                     trace_turn_id,
                 )),
                 phase_reporter: tokio::sync::watch::channel(RunSignal::starting()).0,
+                run_selection: Default::default(),
             };
             if cancelled {
                 exec.cancel_token.cancel();

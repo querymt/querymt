@@ -762,6 +762,7 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
         early_commands: Default::default(),
         quotes: Default::default(),
         drafts: Default::default(),
+        btw: Default::default(),
         #[cfg(not(target_family = "wasm"))]
         updates: Default::default(),
         #[cfg(not(target_family = "wasm"))]

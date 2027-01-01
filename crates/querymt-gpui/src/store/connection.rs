@@ -110,6 +110,7 @@ impl AgentsStore {
         let telemetry = self.telemetry_enabled();
         let target = config.target(telemetry);
         // A new connection generation: what the old one advertised is stale.
+        self.disconnect_btw(id, cx);
         self.early_commands.clear_agent(id);
         let rt = self.runtime.entry(id.to_string()).or_default();
         rt.connection.wire.set_enabled(developer);
@@ -364,6 +365,7 @@ impl AgentsStore {
     }
 
     pub fn disconnect(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.disconnect_btw(id, cx);
         self.early_commands.clear_agent(id);
         if let Some(rt) = self.runtime.get_mut(id) {
             rt.connection.generation += 1;
@@ -440,6 +442,7 @@ impl AgentsStore {
         rt.log_error(format!("Error: {reason}"));
         rt.connection.state = ConnState::Failed(reason);
         rt.connection.busy = false;
+        self.disconnect_btw(id, cx);
         self.retire_requests(id);
         self.rebind_sessions(id, false, cx);
         self.schedule_reconnect(id, generation, cx);
@@ -513,6 +516,14 @@ impl AgentsStore {
                 }
             }
             Incoming::Notification { method, params } => {
+                if method.trim_start_matches('_') == super::btw::UPDATE {
+                    if self.live(id, generation).is_some()
+                        && let Some(key) = SessionKey::from_update(id, &params)
+                    {
+                        self.receive_btw(&key, generation, &params, cx);
+                    }
+                    return;
+                }
                 // The open session an input is addressed to; inputs for a
                 // session no surface holds change no transcript.
                 let key = SessionKey::from_update(id, &params);

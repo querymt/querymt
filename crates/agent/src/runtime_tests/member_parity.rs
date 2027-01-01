@@ -308,6 +308,12 @@ fn accepted_differences() -> Vec<(String, &'static str)> {
         format!("port:{}", PortId::ScheduleControl),
         "a member has no scheduler: only the root's extensions list one",
     ));
+    for method in ["querymt/session/btw", "querymt/session/btwCancel"] {
+        accepted.push((
+            format!("method:{method}"),
+            "the root ACP adapter owns the submitting client's private bridge and calls the owning session actor; a derived member has no ACP adapter",
+        ));
+    }
     accepted
 }
 

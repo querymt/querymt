@@ -538,10 +538,16 @@ async fn run_bridge_task(
             } => {
                 let _span = info_span!("acp.permission_request").entered();
                 log::debug!("Bridge: forwarding permission request");
-                let result = connection.send_request(request).block_task().await;
-
-                if response_tx.send(result).is_err() {
-                    log::error!("Bridge: failed to send permission response (receiver dropped)");
+                // Enqueue in bridge order, but let the connection own the response wait.
+                let request = connection.send_request(request);
+                if let Err(error) = connection.spawn(async move {
+                    let result = request.block_task().await;
+                    if response_tx.send(result).is_err() {
+                        log::debug!("Bridge: permission response receiver dropped");
+                    }
+                    Ok(())
+                }) {
+                    log::error!("Bridge: could not spawn permission response task: {error}");
                 }
             }
             ClientBridgeMessage::Elicit {
@@ -1619,8 +1625,11 @@ pub async fn serve_stdio(
                             let method = req.method.to_string();
                             let params: serde_json::Value =
                                 serde_json::from_str(req.params.get()).unwrap_or_default();
-                            let mut ext_value: Result<serde_json::Value, acp::Error> =
-                                call_ext_method(agent.as_ref(), req).await;
+                            let mut ext_value = if crate::shared::is_btw_method(&method) {
+                                crate::shared::call_btw_method(&agent, &bridge_sender, &method, &req.params).await
+                            } else {
+                                call_ext_method(agent.as_ref(), req).await
+                            };
                             if let Ok(value) = ext_value.as_mut() {
                                 let capabilities = translator
                                     .lock()
@@ -3361,6 +3370,98 @@ mod stdio_tests {
 
         client_task.abort();
         let _ = client_task.await;
+    }
+
+    #[tokio::test]
+    async fn private_answer_passes_pending_stdio_permission() {
+        use querymt_agent_kernel::acp::protocol::{
+            ExtNotification, PermissionOption, PermissionOptionKind, RequestPermissionOutcome,
+            RequestPermissionRequest, ToolCallUpdate, ToolCallUpdateFields,
+        };
+        use serde_json::{Value, json, value::to_raw_value};
+
+        let (client, server) = tokio::io::duplex(8192);
+        let (client_read, mut client_write) = split(client);
+        let (server_read, server_write) = split(server);
+        let (tx, rx) = mpsc::channel(4);
+        let bridge = ClientBridgeSender::new(tx);
+        let server = Agent.v1().connect_with(
+            ByteStreams::new(server_write.compat_write(), server_read.compat()),
+            async move |cx| {
+                run_bridge_task(rx, cx).await;
+                Ok(())
+            },
+        );
+        let client = async move {
+            let mut reader = BufReader::new(client_read).lines();
+            let mut foreground = tokio::spawn({
+                let bridge = bridge.clone();
+                async move {
+                    bridge
+                        .request_permission(RequestPermissionRequest::new(
+                            "session",
+                            ToolCallUpdate::new(
+                                "tool",
+                                ToolCallUpdateFields::new().title("Hold foreground"),
+                            ),
+                            vec![PermissionOption::new(
+                                "allow",
+                                "Allow once",
+                                PermissionOptionKind::AllowOnce,
+                            )],
+                        ))
+                        .await
+                }
+            });
+            let next = |line: String| serde_json::from_str::<Value>(&line).unwrap();
+            let wire = timeout(Duration::from_secs(2), reader.next_line())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let request = next(wire);
+            assert_eq!(request["method"], "session/request_permission");
+            for (kind, text) in [("delta", "visible side answer"), ("done", "")] {
+                let params =
+                    json!({"session_id":"session", "request_id":"side", "kind":kind,"text":text});
+                bridge
+                    .notify_ext(ExtNotification::new(
+                        "_querymt/session/btwUpdate",
+                        to_raw_value(&params).unwrap().into(),
+                    ))
+                    .await
+                    .unwrap();
+                let wire = timeout(Duration::from_secs(2), reader.next_line())
+                    .await
+                    .expect("private update before permission answer")
+                    .unwrap()
+                    .unwrap();
+                let update = next(wire);
+                assert_eq!(update["method"], "_querymt/session/btwUpdate");
+                assert_eq!(update["params"], params);
+            }
+            assert!(!foreground.is_finished());
+            let response = json!({"jsonrpc":"2.0","id":request["id"],"result":{"outcome":{"outcome":"selected","optionId":"allow"}}});
+            client_write
+                .write_all(format!("{response}\n").as_bytes())
+                .await
+                .unwrap();
+            let response = timeout(Duration::from_secs(2), &mut foreground)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(response.outcome, RequestPermissionOutcome::Selected(selected) if selected.option_id == querymt_agent_kernel::acp::protocol::PermissionOptionId::from("allow"))
+            );
+            drop(client_write);
+        };
+        let (result, ()) = timeout(Duration::from_secs(8), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+        result.unwrap();
     }
 
     /// A client that goes away (its app quit: stdin reaches EOF) ends the

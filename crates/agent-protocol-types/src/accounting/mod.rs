@@ -39,6 +39,9 @@ pub enum AttemptPurpose {
     /// because earlier readers reject a purpose they do not know.
     #[typeshare(skip)]
     SessionTitle,
+    /// A temporary side question. Stored as `compaction` with `service: "btw"`.
+    #[typeshare(skip)]
+    Btw,
 }
 
 /// How the attempt was dispatched.
@@ -87,12 +90,13 @@ struct AttemptRefWire {
     /// Why the attempt was dispatched. If `service` is set, this is only the
     /// closest purpose that readers without `service` know.
     purpose: AttemptPurpose,
-    /// The global service that dispatched the attempt: `session_title`.
+    /// Optional attribution for a maintenance attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     service: Option<String>,
 }
 
 const SESSION_TITLE_SERVICE: &str = "session_title";
+const BTW_SERVICE: &str = "btw";
 
 impl From<AttemptRef> for AttemptRefWire {
     fn from(attempt: AttemptRef) -> Self {
@@ -103,6 +107,7 @@ impl From<AttemptRef> for AttemptRefWire {
                 AttemptPurpose::Compaction,
                 Some(SESSION_TITLE_SERVICE.to_owned()),
             ),
+            AttemptPurpose::Btw => (AttemptPurpose::Compaction, Some(BTW_SERVICE.to_owned())),
             purpose => (purpose, None),
         };
         Self {
@@ -121,6 +126,7 @@ impl From<AttemptRefWire> for AttemptRef {
     fn from(attempt: AttemptRefWire) -> Self {
         let purpose = match attempt.service.as_deref() {
             Some(SESSION_TITLE_SERVICE) => AttemptPurpose::SessionTitle,
+            Some(BTW_SERVICE) => AttemptPurpose::Btw,
             _ => attempt.purpose,
         };
         Self {
@@ -304,6 +310,33 @@ pub enum AccountingReason {
     /// agent yet, so the totals cover only the events held locally. Never
     /// produced by the reducer; added to a load snapshot while history fills.
     UntransferredHistory,
+}
+
+#[cfg(test)]
+#[test]
+fn count_a_concurrent_answer_once() {
+    #[derive(Deserialize)]
+    struct EarlierRef {
+        #[serde(rename = "purpose")]
+        purpose: EarlierPurpose,
+    }
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum EarlierPurpose {
+        MainResponse,
+        Compaction,
+        DelegationSummary,
+    }
+    let mut attempt = samples::sample_ref();
+    attempt.purpose = AttemptPurpose::Btw;
+    let encoded = serde_json::to_value(&attempt).unwrap();
+    let old: EarlierRef = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(old.purpose, EarlierPurpose::Compaction);
+    assert_eq!(encoded["service"], "btw");
+    assert_eq!(
+        serde_json::from_value::<AttemptRef>(encoded).unwrap(),
+        attempt
+    );
 }
 
 /// Sample values for tests in this layer and the layers above it.

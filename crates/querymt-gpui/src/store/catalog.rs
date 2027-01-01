@@ -97,6 +97,7 @@ impl AgentsStore {
                         s.save();
                     }
                     let key = SessionKey::new(&agent_id, &session_id);
+                    s.retire_btw(&key, cx);
                     s.forget_quotes(&key);
                     s.forget_draft(&key);
                 }

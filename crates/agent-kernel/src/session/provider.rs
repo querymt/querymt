@@ -14,6 +14,7 @@ use querymt::{
     plugin::LLMProviderFactory,
 };
 use querymt_agent_core::model::AgentMessage;
+use querymt_agent_core::projection::complete_output_target;
 use querymt_agent_services::accounting::{
     BillingBasis, is_non_billable_oauth_provider, pricing_for, resolve_billing_basis,
 };
@@ -1175,40 +1176,17 @@ impl Clone for SessionHandle {
 
 impl SessionHandle {
     pub async fn new(provider: Arc<SessionProvider>, session: Session) -> SessionResult<Self> {
-        // Initialized sessions expose the effective config and route in one atomic snapshot.
-        let control_state = provider
-            .history_store
-            .get_session_control(&session.public_id)
-            .await?;
-        let (config_id, provider_node_id) = match control_state {
-            Some(state) => (
-                Some(state.effective_model.llm_config_id),
-                state.effective_model.provider_node_id,
-            ),
-            None => (
-                session.llm_config_id,
-                provider
-                    .history_store
-                    .get_session_provider_node_id(&session.public_id)
-                    .await?,
-            ),
-        };
-        // Eagerly resolve the LLM config so callers never need a separate DB fetch.
-        let llm_config = if let Some(config_id) = config_id {
-            provider.get_llm_config(config_id).await?
-        } else {
-            None
-        };
-        let execution_config = provider
-            .history_store
-            .get_session_execution_config(&session.public_id)
-            .await?;
+        let selection = querymt_agent_services::session::ModelSelectionSnapshot::read(
+            &*provider.history_store,
+            &session,
+        )
+        .await?;
         Ok(Self {
             provider,
             session,
-            llm_config,
-            provider_node_id,
-            execution_config,
+            llm_config: selection.llm_config,
+            provider_node_id: selection.provider_node_id,
+            execution_config: selection.execution_config,
             cached_llm_provider: Arc::new(tokio::sync::OnceCell::new()),
             principal: None,
         })
@@ -1800,61 +1778,6 @@ impl From<AuthMethod> for AuthSource {
 /// kind is recorded, never the credential.
 pub(crate) fn record_auth_source(source: AuthSource) {
     tracing::Span::current().record("auth.source", source.as_str());
-}
-
-/// The replay identity of `llm`.
-///
-/// When the provider states its provenance (`provenance`), that is the
-/// identity, all four fields of it: provider, protocol, model and endpoint are
-/// exactly what it stamps on its own output, whatever name the session
-/// configuration gives the provider (a logical alias) or the model. Without a
-/// stated identity, the session's provider and model are used and the
-/// protocol and endpoint, which the store does not record, are taken from the
-/// latest output of the same provider and model in `history` (see
-/// [`SessionHandle::output_target`]).
-fn complete_output_target(
-    llm: &LLMConfig,
-    provenance: Option<&querymt::chat::ChatOutputProvenance>,
-    history: &[AgentMessage],
-) -> querymt_agent_core::model::OutputTarget {
-    use querymt_agent_core::model::{MessagePart, OutputTarget};
-    if let Some(stated) = provenance {
-        let mut target = OutputTarget::new(stated.provider.clone(), stated.model.clone())
-            .with_protocol(stated.protocol.clone())
-            .with_endpoint(stated.endpoint.clone());
-        // `fallback_provider_model` lets stored output that carries no
-        // provenance replay natively when only its provider and model match
-        // the target. That is a guess about an origin nobody recorded. A
-        // provider that states its full identity is the case where the guess
-        // is not needed and not safe: output without provenance may come from
-        // any endpoint, so it is replayed in portable form (no encrypted
-        // reasoning or signatures), and only output stamped with exactly this
-        // identity replays natively.
-        target.fallback_provider_model = false;
-        return target;
-    }
-    let mut target = OutputTarget::new(llm.provider.clone(), llm.model.clone());
-    target.protocol.clone_from(&llm.protocol);
-    target.endpoint.clone_from(&llm.endpoint);
-    if target.endpoint.is_empty() {
-        let own = history
-            .iter()
-            .rev()
-            .flat_map(|message| message.parts.iter().rev())
-            .find_map(|part| match part {
-                MessagePart::Output { output } => output.provenance.as_ref().filter(|origin| {
-                    !origin.endpoint.is_empty()
-                        && origin.provider == llm.provider
-                        && origin.model == llm.model
-                }),
-                _ => None,
-            });
-        if let Some(origin) = own {
-            target.protocol.clone_from(&origin.protocol);
-            target.endpoint.clone_from(&origin.endpoint);
-        }
-    }
-    target
 }
 
 /// True when `error` means stored OAuth tokens could not be refreshed.

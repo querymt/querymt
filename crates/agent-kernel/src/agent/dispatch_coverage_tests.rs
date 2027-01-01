@@ -24,6 +24,7 @@ const SITES: &[(&str, usize, Class)] = &[
     ("session/compaction.rs", 2, Class::Recorded),
     ("summarizer.rs", 2, Class::Recorded),
     ("session_title/request.rs", 2, Class::Recorded),
+    ("btw.rs", 2, Class::Recorded),
     // `Agent::chat` / `AgentRunner::chat` run a normal prompt cycle.
     ("runner.rs", 1, Class::AgentApi),
 ];
@@ -123,6 +124,8 @@ fn recorded_sites_require_a_ledger_by_signature() {
     // only accept a ledger / operation.
     let compaction = include_str!("../session/compaction.rs");
     assert!(compaction.contains("ledger: &DispatchLedger"));
+    let side = include_str!("../../../agent-services/src/btw.rs");
+    assert!(side.contains("op: &AttemptOperation"));
     let summarizer = include_str!("../../../agent-delegation/src/summarizer.rs");
     assert!(summarizer.contains("operation: &AttemptOperation"));
 }

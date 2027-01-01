@@ -1,6 +1,36 @@
 use log::warn;
 use querymt::providers::{ModelInfo, ModelPricing, PricingSource, providers_registry};
 
+/// Validate image admission for ordinary and temporary prompts identically.
+pub fn validate_prompt_images(
+    prompt: &[querymt_agent_core::protocol::ContentBlock],
+    selected: Option<&querymt_agent_core::session::store::LLMConfig>,
+) -> Result<(), String> {
+    if let Some(selected) = selected
+        && querymt_agent_core::model::prompt_contains_images(prompt)
+        && !model_supports_images(get_model_info(&selected.provider, &selected.model).as_ref())
+    {
+        return Err(format!(
+            "selected model {}/{} does not support image attachments",
+            selected.provider, selected.model
+        ));
+    }
+    Ok(())
+}
+
+/// Unknown models are admitted; known models must declare image inputs.
+pub fn model_supports_images(model_info: Option<&ModelInfo>) -> bool {
+    model_info.is_none_or(|info| {
+        info.capabilities.attachment
+            || info
+                .capabilities
+                .modalities
+                .input
+                .iter()
+                .any(|modality| modality == "image")
+    })
+}
+
 /// A manual pricing rate that is negative or not finite.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("invalid manual pricing: {field} = {value} (must be finite and nonnegative)")]

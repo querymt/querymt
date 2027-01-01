@@ -259,6 +259,23 @@ impl SessionPane {
         if view.error.is_some() {
             return Err(Blocked::LoadFailed);
         }
+        if command.is_some_and(|c| c.name.trim_start_matches('/') == "btw") {
+            let store = self.store.read(cx);
+            let runtime = store.runtime(&view.agent_id);
+            if view.remote_link.is_some() {
+                return Err(Blocked::BtwElsewhere);
+            }
+            if !runtime.is_some_and(|rt| {
+                rt.supports_method(crate::store::btw::ASK)
+                    && rt.supports_method(crate::store::btw::CANCEL)
+            }) {
+                return Err(Blocked::BtwUnsupported);
+            }
+            if store.btw_active(&open.key) {
+                return Err(Blocked::BtwBusy);
+            }
+            return Ok(());
+        }
         if view.running() {
             let queues = command.is_none_or(|c| CommandTraits::of(c).accepts_queue);
             if !open.can_control_run() || !queues {
@@ -294,6 +311,16 @@ impl SessionPane {
     ) {
         self.sync_draft(window, cx);
         let text = self.composer.prompt.read(cx).value().trim().to_string();
+        if crate::store::btw::question(&text).is_some() {
+            let Some(key) = self.key(cx) else { return };
+            if self
+                .readiness(Some(&crate::ui::slash::btw_command()), cx)
+                .is_ok()
+            {
+                self.store.update(cx, |store, cx| store.send_btw(&key, cx));
+            }
+            return;
+        }
         let has_quotes = self.has_quotes(cx);
         if text.is_empty() && self.composer.attachments.is_empty() && !has_quotes {
             return;
@@ -444,7 +471,9 @@ impl SessionPane {
             .map(|(name, hint)| self.render_slash_hint(name, hint, p, cx));
         let running = view.running();
         let loading = view.loading;
-        let has_text = !self.composer.prompt.read(cx).value().trim().is_empty();
+        let text = self.composer.prompt.read(cx).value();
+        let has_text = !text.trim().is_empty();
+        let side = crate::store::btw::question(&text);
         let has_draft = has_text || !self.composer.attachments.is_empty() || self.has_quotes(cx);
         let connected = self
             .store
@@ -489,7 +518,17 @@ impl SessionPane {
         // window has the keyboard is not seen: no override sticks).
         let alt =
             running && control && has_draft && window.is_window_active() && window.modifiers().alt;
-        let actions = self.composer_actions((running, control, has_draft), (blocked, alt), p, cx);
+        let actions = if side.is_some() {
+            self.btw_actions(running, cx)
+        } else {
+            self.composer_actions((running, control, has_draft), (blocked, alt), p, cx)
+        };
+        let btw_error = side.and_then(|_| self.key(cx)).and_then(|key| {
+            self.readiness(Some(&crate::ui::slash::btw_command()), cx)
+                .err()
+                .map(|blocked| blocked.reason().to_owned())
+                .or_else(|| self.store.read(cx).btw_error(&key).map(str::to_owned))
+        });
 
         // While the command list shows, its keys come first (`slash_keys`).
         let input = self
@@ -600,6 +639,9 @@ impl SessionPane {
             // No shadow on a material: it would lie on the glass as a dark smudge.
             .when(!(compact && self.glass), |el| el.shadow_md())
             .children(slash_hint)
+            .when_some(btw_error, |el, reason| {
+                el.child(div().px_1().text_xs().text_color(p.muted).child(reason))
+            })
             .when_some(self.composer.attach_error.clone(), |el, err| {
                 el.child(
                     h_flex()
@@ -829,6 +871,38 @@ impl SessionPane {
     /// Stop / send (steer / queue while a run is active) at the composer's end.
     /// `alt`: Alt (Option) is held in the active window, so the split shows
     /// the other delivery.
+    fn btw_actions(&self, running: bool, cx: &mut Context<Self>) -> AnyElement {
+        let stop = div()
+            .id("btw-main-stop")
+            .debug_selector(|| "btw-main-stop".into())
+            .test_support()
+            .child(
+                kit::button("stop-turn")
+                    .ghost()
+                    .icon(IconName::Square)
+                    .tooltip("Stop agent")
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+            );
+        let send = div()
+            .id("composer-send")
+            .debug_selector(|| "composer-send".into())
+            .test_support()
+            .child(
+                kit::button("send-turn")
+                    .primary()
+                    .icon(IconName::SendHorizontal)
+                    .tooltip("Send /btw question")
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.send_session_prompt(window, cx)),
+                    ),
+            );
+        h_flex()
+            .gap_1p5()
+            .when(running, |el| el.child(stop))
+            .child(send)
+            .into_any_element()
+    }
+
     fn composer_actions(
         &self,
         (running, control, has_draft): (bool, bool, bool),

@@ -147,6 +147,11 @@ mark, which a disconnect does not clear.
   session (`src/ui/inbox.rs`). An elicitation card's Copy button puts
   `store::request_help::request_text(&req)` on the clipboard: the request as plain text
   (title, detail, each field with what it takes and its options); a permission has none.
+- **Temporary side answers** (`_querymt/session/btwUpdate`) go directly to the transient
+  `AgentsStore` entry for the session key and request ID on the current generation. They
+  do not need an open session entity and never reach history or replay. On connection loss
+  finished answers stay, partial ones are marked interrupted, and an unanswered submission
+  is restored to the draft. Explicit reload or dismissal clears the answer.
 - **Session notifications** are addressed with `SessionKey::from_update(agent, params)`. A
   live `OpenSession` queues its inputs (`session/update`, `stateUpdate`, `runtimeChanged`,
   `inputState`) and schedules its own flush. Updates for a session no surface holds change

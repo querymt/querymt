@@ -689,6 +689,11 @@ impl QmtApp {
 
     fn start_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = self.start.prompt.read(cx).value().trim().to_string();
+        if crate::store::btw::question(&prompt).is_some() {
+            self.start.launch.error = Some("Open a session before using /btw.".into());
+            cx.notify();
+            return;
+        }
         let cwd = self.start.cwd.read(cx).value().trim().to_string();
         let Some(agent) = self.store.read(cx).primary_agent() else {
             return;
