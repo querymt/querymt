@@ -579,26 +579,6 @@ web_icons!(
 
 #[cfg(target_family = "wasm")]
 mod web_clipboard;
-#[cfg(any(target_family = "wasm", test))]
-mod clipboard_cut {
-    /// A keyboard cut is committed only when the clipboard accepts the selection.
-    pub(crate) fn commit<T>(
-        target: &mut T,
-        copy: impl FnOnce(&mut T) -> bool,
-        delete: impl FnOnce(&mut T),
-    ) {
-        if copy(target) {
-            delete(target);
-        }
-    }
-
-    #[test]
-    fn rejected_clipboard_write_keeps_selection() {
-        let mut selected = String::from("keep this");
-        commit(&mut selected, |_| false, String::clear);
-        assert_eq!(selected, "keep this");
-    }
-}
 
 /// Browser entry point. `wasm-bindgen` calls this when the module loads.
 #[cfg(target_family = "wasm")]

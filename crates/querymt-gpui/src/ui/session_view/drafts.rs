@@ -58,10 +58,6 @@ impl SessionPane {
 
     /// Empty the composer and the draft it shows.
     pub(crate) fn clear_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(any(target_family = "wasm", test))]
-        {
-            self.composer.browser_paste_epoch += 1;
-        }
         self.composer.attachments.clear();
         self.composer.attach_error = None;
         self.composer

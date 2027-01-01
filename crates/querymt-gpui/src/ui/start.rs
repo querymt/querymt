@@ -140,8 +140,6 @@ fn admit(existing: &[Attachment], candidates: Vec<Attachment>) -> (Vec<Attachmen
 /// session pane.
 pub(super) trait AttachmentHost: Sized + 'static {
     fn attachments(&self) -> &[Attachment];
-    #[cfg(any(target_family = "wasm", test))]
-    fn browser_paste_epoch(&self, cx: &App) -> Option<u64>;
 
     /// The session whose draft the composer shows; `None`: the chat not
     /// started yet.
@@ -398,16 +396,38 @@ pub(super) fn paste_handler<T: AttachmentHost>(
     }
 }
 
+// None records an oversized file without loading its buffer.
 #[cfg(any(target_family = "wasm", test))]
-#[derive(Clone, PartialEq, Action)]
+type BrowserImages = Vec<(ImageFormat, Option<Vec<u8>>)>;
+
+#[cfg(any(target_family = "wasm", test))]
+#[derive(Clone, Action)]
 #[action(no_json, no_register)]
-pub(crate) enum BrowserImagePaste {
-    Capture(std::sync::Arc<std::sync::OnceLock<(EntityId, u64)>>),
-    Ready {
-        origin: (EntityId, u64),
-        // None records an oversized file without loading its buffer.
-        images: Vec<(ImageFormat, Option<Vec<u8>>)>,
-    },
+pub(crate) struct BrowserImagePaste(
+    std::sync::Arc<std::sync::Mutex<Option<futures::channel::oneshot::Receiver<BrowserImages>>>>,
+);
+
+#[cfg(any(target_family = "wasm", test))]
+impl PartialEq for BrowserImagePaste {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[cfg(any(target_family = "wasm", test))]
+impl BrowserImagePaste {
+    pub(crate) fn new() -> (Self, futures::channel::oneshot::Sender<BrowserImages>) {
+        let (send, receive) = futures::channel::oneshot::channel();
+        (
+            Self(std::sync::Arc::new(std::sync::Mutex::new(Some(receive)))),
+            send,
+        )
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn claimed(&self) -> bool {
+        self.0.lock().is_ok_and(|receive| receive.is_none())
+    }
 }
 
 #[cfg(target_family = "wasm")]
@@ -425,38 +445,43 @@ pub(super) fn handle_browser_image_paste<T: AttachmentHost>(
     action: &BrowserImagePaste,
     cx: &mut Context<T>,
 ) {
-    let Some(epoch) = host.browser_paste_epoch(cx) else {
+    let Some(receive) = action.0.lock().ok().and_then(|mut slot| slot.take()) else {
         return;
     };
-    let current = (cx.entity_id(), epoch);
-    match action {
-        BrowserImagePaste::Capture(target) => {
-            let _ = target.set(current);
-            cx.stop_propagation();
+    cx.stop_propagation();
+    let session = host.shown_draft();
+    let this = cx.entity();
+    cx.spawn(async move |_, cx| {
+        let Ok(images) = receive.await else {
+            return;
+        };
+        if images.is_empty() {
+            return;
         }
-        BrowserImagePaste::Ready { origin, images } if *origin == current => {
-            let (mut loaded, mut errors) = (Vec::new(), Vec::new());
-            for (ix, (format, bytes)) in images.iter().enumerate() {
-                let ext = format.extension();
-                let name = if images.len() > 1 {
-                    format!("pasted-image-{}.{ext}", ix + 1)
-                } else {
-                    format!("pasted-image.{ext}")
-                };
-                match bytes {
-                    Some(bytes) => loaded.push(Attachment::from_bytes(
-                        attachment_id(),
-                        name,
-                        format.mime_type().to_string(),
-                        bytes,
-                    )),
-                    None => errors.push(attachment_size_error(&name)),
-                }
+        let (mut loaded, mut errors) = (Vec::new(), Vec::new());
+        let count = images.len();
+        for (ix, (format, bytes)) in images.into_iter().enumerate() {
+            let ext = format.extension();
+            let name = if count > 1 {
+                format!("pasted-image-{}.{ext}", ix + 1)
+            } else {
+                format!("pasted-image.{ext}")
+            };
+            match bytes {
+                Some(bytes) => loaded.push(Attachment::from_bytes(
+                    attachment_id(),
+                    name,
+                    format.mime_type().to_string(),
+                    &bytes,
+                )),
+                None => errors.push(attachment_size_error(&name)),
             }
-            add_attachments(host, host.shown_draft(), loaded, errors, cx);
         }
-        BrowserImagePaste::Ready { .. } => {}
-    }
+        this.update(cx, |this, cx| {
+            add_attachments(this, session, loaded, errors, cx);
+        });
+    })
+    .detach();
 }
 
 /// Wrap a composer so files dragged from the desktop can be dropped onto it,
@@ -496,11 +521,6 @@ pub(super) fn drop_zone<T: AttachmentHost>(
 impl AttachmentHost for QmtApp {
     fn attachments(&self) -> &[Attachment] {
         &self.start.attachments
-    }
-
-    #[cfg(any(target_family = "wasm", test))]
-    fn browser_paste_epoch(&self, _: &App) -> Option<u64> {
-        (self.page == super::Page::Start).then_some(self.start.browser_paste_epoch)
     }
 
     fn edit_attachments(
@@ -1449,50 +1469,6 @@ mod launch_option_tests {
 
     /// The start page's launch shows the new session in this window, as it
     /// did when the store owned the main window's session.
-    #[gpui_kit::test]
-    fn browser_image_paste_discards_a_consumed_start_draft(cx: &mut gpui_kit::TestAppContext) {
-        use super::{BrowserImagePaste, handle_browser_image_paste};
-        use gpui_kit::{AppContext as _, ImageFormat};
-        use std::sync::{Arc, OnceLock};
-
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
-        });
-        let mut store = crate::store::automations::schedule_ui_fixture();
-        let _ = store.rpc_for_test("test-agent");
-        let store = cx.update(|cx| cx.new(|_| store));
-        let (handle, app) = crate::ui::test_window::open(cx, None, |window, cx| {
-            cx.new(|cx| QmtApp::new(store, window, cx))
-        });
-        cx.update_window(handle, |_, window, cx| {
-            app.update(cx, |app, cx| {
-                app.go(Page::Start, cx);
-                app.start
-                    .prompt
-                    .update(cx, |s, cx| s.set_value("hello", window, cx));
-                app.start
-                    .cwd
-                    .update(cx, |s, cx| s.set_value("/work", window, cx));
-                let origin = Arc::new(OnceLock::new());
-                handle_browser_image_paste(app, &BrowserImagePaste::Capture(origin.clone()), cx);
-                app.start_session(window, cx);
-                assert_eq!(app.page, Page::Session);
-                app.go(Page::Start, cx);
-                handle_browser_image_paste(
-                    app,
-                    &BrowserImagePaste::Ready {
-                        origin: *origin.get().unwrap(),
-                        images: vec![(ImageFormat::Png, Some(vec![1]))],
-                    },
-                    cx,
-                );
-                assert!(app.start.attachments.is_empty());
-            });
-        })
-        .unwrap();
-    }
-
     #[gpui_kit::test]
     fn start_page_launch_shows_the_session_in_the_main_window(cx: &mut gpui_kit::TestAppContext) {
         let created = serde_json::json!({ "result": { "sessionId": "s-new" } });

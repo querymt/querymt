@@ -125,17 +125,13 @@ impl BrowserClipboard {
                     // Upstream Cut always deletes after calling the void platform
                     // writer. Copy first, and only run Cut if setData succeeded.
                     // Both actions use the same rendered focus and selection.
-                    crate::clipboard_cut::commit(
-                        &mut (window, cx),
-                        |(window, cx)| {
-                            focus.dispatch_action(&Copy, window, cx);
-                            matches!(
-                                clipboard.0.replace(ClipboardWrite::Suppressed),
-                                ClipboardWrite::Native { written: true, .. }
-                            )
-                        },
-                        |(window, cx)| focus.dispatch_action(&Cut, window, cx),
-                    );
+                    focus.dispatch_action(&Copy, window, cx);
+                    if matches!(
+                        clipboard.0.replace(ClipboardWrite::Suppressed),
+                        ClipboardWrite::Native { written: true, .. }
+                    ) {
+                        focus.dispatch_action(&Cut, window, cx);
+                    }
                 } else {
                     // This dispatch still runs before the DOM event returns.
                     window.dispatch_action(Box::new(Copy), cx);
@@ -185,18 +181,16 @@ fn listen_image_paste(mirror: &HtmlTextAreaElement, window: AnyWindowHandle, cx:
             return;
         }
         let mut app = app.clone();
-        let Ok(Some((focus, origin))) = window.update(&mut app, |_, window, cx| {
-            let focus = window.focused(cx)?;
-            let target = Arc::new(std::sync::OnceLock::new());
-            let capture = BrowserImagePaste::Capture(target.clone());
-            if !window.is_action_available_in(&capture, &focus, cx) {
-                return None;
+        let (paste, send) = BrowserImagePaste::new();
+        let claimed = window.update(&mut app, |_, window, cx| {
+            if let Some(focus) = window.focused(cx) {
+                focus.dispatch_action(&paste, window, cx);
             }
-            focus.dispatch_action(&capture, window, cx);
-            Some((focus, *target.get()?))
-        }) else {
+            paste.claimed()
+        });
+        if !matches!(claimed, Ok(true)) {
             return;
-        };
+        }
         // Only a composer claims this event. Stop the upstream listener from
         // inserting a text representation of the same clipboard contents.
         event.prevent_default();
@@ -215,17 +209,7 @@ fn listen_image_paste(mirror: &HtmlTextAreaElement, window: AnyWindowHandle, cx:
                     Err(error) => tracing::warn!(?error, "could not read pasted browser image"),
                 }
             }
-            if !images.is_empty() {
-                let _ = window.update(&mut app, |_, window, cx| {
-                    if focus.is_focused(window) {
-                        focus.dispatch_action(
-                            &BrowserImagePaste::Ready { origin, images },
-                            window,
-                            cx,
-                        );
-                    }
-                });
-            }
+            let _ = send.send(images);
         });
     });
     match mirror.add_event_listener_with_callback_and_bool(

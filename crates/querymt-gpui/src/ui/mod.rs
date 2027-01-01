@@ -708,10 +708,6 @@ impl QmtApp {
             cx.notify();
             return;
         }
-        #[cfg(any(target_family = "wasm", test))]
-        {
-            self.start.browser_paste_epoch += 1;
-        }
         let attachments = std::mem::take(&mut self.start.attachments);
         self.start.attach_error = None;
         let placement = self.store.read(cx).placement();
