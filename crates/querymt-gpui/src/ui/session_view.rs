@@ -225,6 +225,7 @@ impl SessionPane {
 
     /// Show the first pending request from its top.
     fn scroll_to_request(&mut self, cx: &mut Context<Self>) {
+        self.transcript.cancel_restore();
         self.transcript.list.scroll_to(ListOffset {
             item_ix: self.transcript.first_request(),
             offset_in_item: px(0.),
@@ -233,6 +234,7 @@ impl SessionPane {
     }
 
     fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
+        self.transcript.cancel_restore();
         self.transcript.list.set_follow_mode(FollowMode::Tail);
         self.transcript.list.scroll_to_end();
         cx.notify();

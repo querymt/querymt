@@ -200,6 +200,7 @@ impl SessionPane {
         if matches!(motion, crate::ui::keys::ListMotion::End) {
             self.scroll_to_latest(cx);
         } else {
+            self.transcript.cancel_restore();
             crate::ui::keys::page_list(
                 &self.transcript.list,
                 px(self.transcript.composer_h.get()),
@@ -799,7 +800,6 @@ impl SessionPane {
         let open = session.read(cx);
         let view = &open.view;
 
-        let key = format!("{}/{}", view.agent_id, view.session_id);
         let (agent_id, session_id) = (view.agent_id.clone(), view.session_id.clone());
         let control = open.can_control_run();
         let can_discard = control && open.can_discard_queued();
@@ -832,12 +832,35 @@ impl SessionPane {
             _ => None,
         };
 
-        self.transcript.sync(&key, &view.items, &rc);
+        let can_page = open.has_older_history();
+        let view_snapshot = view.shallow();
+        self.transcript.sync(
+            &open.key,
+            &view.items,
+            loading || history_loading || can_page,
+            &rc,
+        );
+        if self.transcript.restoring_place() && can_page && !loading && !history_loading {
+            let pane = cx.entity().downgrade();
+            let target = session.downgrade();
+            // Make the next request outside render, only for the pane still seeking this row.
+            cx.defer(move |cx| {
+                let _ = pane.update(cx, |pane, cx| {
+                    if pane.transcript.restoring_place()
+                        && let Some(session) = &pane.session
+                        && session.downgrade() == target
+                    {
+                        session.update(cx, |open, cx| open.load_older_for_restore(cx));
+                    }
+                });
+            });
+        }
         if !self.transcript.scroll_hooked {
             self.transcript.scroll_hooked = true;
             let weak = cx.entity().downgrade();
             self.transcript.list.set_scroll_handler(move |ev, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
+                    this.transcript.cancel_restore();
                     // Near the top: fetch the preceding turns (no-op when none are left).
                     if ev.visible_range.start <= 2 {
                         this.load_older(cx);
@@ -851,6 +874,7 @@ impl SessionPane {
         // scroll handler never fires: keep pulling older pages while the first
         // item is on screen (after layout; deferred out of render).
         if history_more
+            && !self.transcript.restoring_place()
             && !history_loading
             && history_error.is_none()
             && self.transcript.list.item_is_above_viewport(0) == Some(false)
@@ -858,8 +882,6 @@ impl SessionPane {
             cx.on_next_frame(window, |this, _, cx| this.load_older(cx));
         }
 
-        // Snapshot what the composer/header need before borrowing self mutably.
-        let view_snapshot = view.shallow();
         self.transcript.sync_requests(&requests, cx);
 
         // Title, status, and actions live in the title bar (`session_chrome`);

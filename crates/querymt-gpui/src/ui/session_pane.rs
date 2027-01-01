@@ -545,6 +545,7 @@ impl SessionPane {
 
     /// Show nothing; the session closes when no other surface holds it.
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
+        self.transcript.leave_session();
         self.close_panels();
         self.close_find(cx);
         self._session = None;

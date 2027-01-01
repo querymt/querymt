@@ -12,7 +12,9 @@ pub struct Transcript {
     /// of that row: the list keeps drawing a row with the keyboard in it, so
     /// typing goes on while it is scrolled away.
     pub(super) requests: Vec<(String, FocusHandle)>,
-    session: String,
+    session: Option<SessionKey>,
+    places: HashMap<SessionKey, ScrollAnchor>,
+    pending_place: Option<ScrollAnchor>,
     pub(super) scroll_hooked: bool,
     /// Scroll positions of the fixed-height tool blocks, by block key. They
     /// outlive re-renders (the list re-creates items) so the scrollbars can
@@ -27,6 +29,13 @@ pub struct Transcript {
     pub(super) probe: Rc<RefCell<ScrollProbe>>,
     /// Parsed Markdown of the rows, kept while they are off screen.
     pub(crate) md: md::Kept,
+}
+
+/// The first visible transcript row, including how far it was clipped.
+/// Tail-following needs no anchor: a freshly opened transcript follows by default.
+struct ScrollAnchor {
+    row: String,
+    offset: Pixels,
 }
 
 /// Last transcript frame seen by the telemetry sampler.
@@ -211,7 +220,9 @@ impl Transcript {
             sigs: vec![],
             keys: vec![],
             requests: vec![],
-            session: String::new(),
+            session: None,
+            places: HashMap::new(),
+            pending_place: None,
             scroll_hooked: false,
             block_scrolls: Rc::default(),
             composer_h: Rc::new(Cell::new(0.)),
@@ -221,7 +232,58 @@ impl Transcript {
         }
     }
 
-    pub(super) fn sync(&mut self, session: &str, view: &[Item], rc: &RenderCtx) {
+    /// Save the rendered session's position, not the pane's possibly unrendered target.
+    pub(in crate::ui) fn leave_session(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        let anchor = self.pending_place.take().or_else(|| {
+            if self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true) {
+                return None;
+            }
+            let top = self.list.logical_scroll_top();
+            Some(ScrollAnchor {
+                row: self.keys.get(top.item_ix)?.clone(),
+                offset: top.offset_in_item,
+            })
+        });
+        if let Some(anchor) = anchor {
+            self.places.insert(session, anchor);
+        }
+    }
+
+    pub(in crate::ui) fn cancel_restore(&mut self) {
+        self.pending_place = None;
+    }
+
+    pub(super) fn restoring_place(&self) -> bool {
+        self.pending_place.is_some()
+    }
+
+    fn restore_place(&mut self, more_expected: bool) {
+        let Some(place) = &self.pending_place else {
+            return;
+        };
+        if let Some(item_ix) = self.keys.iter().position(|key| *key == place.row) {
+            // scroll_to pauses follow, but lets scrolling back to the end re-engage it.
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: place.offset,
+            });
+        } else if more_expected {
+            return;
+        }
+        // If the available history has no such row, leave the list at the latest.
+        self.pending_place = None;
+    }
+
+    pub(super) fn sync(
+        &mut self,
+        session: &SessionKey,
+        view: &[Item],
+        more_expected: bool,
+        rc: &RenderCtx,
+    ) {
         let specs = transcript_rows(view, rc);
         let sigs: Vec<u64> = specs.iter().map(|r| rc.row_sig(&view[r.ix], r)).collect();
         // One snapshot per item, shared by its rows; taken only for rows
@@ -240,8 +302,10 @@ impl Transcript {
             })
         };
         let keys: Vec<String> = specs.iter().map(|r| r.key.clone()).collect();
-        if session != self.session {
-            self.session = session.to_string();
+        if self.session.as_ref() != Some(session) {
+            self.leave_session();
+            self.session = Some(session.clone());
+            self.pending_place = self.places.remove(session);
             if crate::telemetry::enabled() {
                 let mut probe = self.probe.borrow_mut();
                 *probe = ScrollProbe {
@@ -259,7 +323,7 @@ impl Transcript {
             self.sigs = sigs;
             self.keys = keys;
             self.list.set_follow_mode(FollowMode::Tail);
-            self.list.scroll_to_end();
+            self.restore_place(more_expected);
             return;
         }
         // Rows kept at both ends (same key) update in place; the rows between
@@ -306,8 +370,10 @@ impl Transcript {
                 tracing::debug!(rows = new_mid.len(), "older history rows prepended");
             }
         }
+        drop(items);
         self.sigs = sigs;
         self.keys = keys;
+        self.restore_place(more_expected);
     }
 
     /// End the list with a row for each of the pending `requests`, after
