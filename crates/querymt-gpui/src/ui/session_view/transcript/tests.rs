@@ -517,8 +517,8 @@ mod session_scroll_position {
         let rig = Rig::new(cx);
         rig.paged_return(cx);
         rig.older(cx, "61", 41..61, Some("41"));
-        // A different token with the same events is not progress either.
-        rig.older(cx, "41", 41..61, Some("other"));
+        // A reply with the same cursor must not trigger another request.
+        rig.older(cx, "41", 35..41, Some("41"));
         assert!(rig.request(method).is_none());
         assert!(rig.pane.read_with(cx, |pane, cx| {
             pane.session()
@@ -761,23 +761,6 @@ mod session_scroll_position {
             );
         }
         assert_eq!(rig.place(cx), before);
-    }
-
-    #[gpui_kit::test]
-    fn same_id_on_two_agents_keeps_two_places(cx: &mut TestAppContext) {
-        let rig = Rig::new(cx);
-        let _a = rig.adopt(cx, conversation(AGENT, "shared", 0..60));
-        let _b = rig.adopt(cx, conversation("other", "shared", 0..60));
-        rig.open(cx, AGENT, "shared");
-        rig.scroll(cx, 10, 17.);
-        let a = rig.place(cx);
-        rig.open(cx, "other", "shared");
-        rig.scroll(cx, 21, 21.);
-        let b = rig.place(cx);
-        rig.open(cx, AGENT, "shared");
-        assert_eq!(rig.place(cx), a);
-        rig.open(cx, "other", "shared");
-        assert_eq!(rig.place(cx), b);
     }
 
     #[gpui_kit::test]

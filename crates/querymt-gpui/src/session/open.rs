@@ -249,8 +249,6 @@ pub(crate) struct OpenSession {
     /// Bumped by every load: a load whose servers were still being built
     /// when a newer one started (a reload, a reconnect) sends nothing.
     load_seq: u64,
-    /// Oldest sequence returned by paging this snapshot, independent of its opaque cursor.
-    history_floor: Option<i64>,
     title_patch_seq: u64,
     /// `view.running()` at the last [`Self::note_run_state`].
     was_running: bool,
@@ -337,7 +335,6 @@ impl OpenSession {
             link,
             mcp,
             load_seq: 0,
-            history_floor: None,
             title_patch_seq: 0,
             mode_models: HashMap::new(),
             model_wanted: None,
@@ -536,7 +533,6 @@ impl OpenSession {
         }
         let mcp = self.mcp.clone();
         self.load_seq += 1;
-        self.history_floor = None;
         self.view.history_loading = false;
         let load_seq = self.load_seq;
         let title_patch_seq = self.title_patch_seq;
@@ -879,25 +875,16 @@ impl OpenSession {
                 match result {
                     Ok(page) => {
                         let events = page["events"].as_array();
-                        let floor = events
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|event| event["seq"].as_i64())
-                            .min();
-                        let repeats_events =
-                            !floor.is_some_and(|seq| o.history_floor.is_none_or(|old| seq < old));
-                        // The core merges the page and moves the cursor. A restore
-                        // may keep asking, so require progress even on a bad peer.
+                        // The core merges the page and updates the cursor.
                         o.view.history_page(&page);
                         if restoring
                             && o.view.history_more
-                            && (repeats_events || o.view.history_before.as_deref() == Some(&before))
+                            && o.view.history_before.as_deref() == Some(&before)
                         {
                             o.view.history_error =
                                 Some("The older history page did not advance.".into());
                             crate::telemetry::record_history_load("error");
                         } else {
-                            o.history_floor = o.history_floor.into_iter().chain(floor).min();
                             crate::telemetry::record_history_load("ok");
                             tracing::info!(
                                 events = events.map_or(0, Vec::len),
