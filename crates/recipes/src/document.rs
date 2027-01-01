@@ -13,6 +13,8 @@ pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024;
 pub const FORMAT: i64 = 1;
 /// The only provider base recipes are defined for.
 pub const PROVIDER: &str = "llama_cpp";
+/// The format 1 snapshot and standalone GGUF factory.
+pub const VLLM_PROVIDER: &str = "vllm_cpp";
 /// Prefix of the model part of a recipe model id: `<provider>/recipe:<id>[@<variant>]`.
 pub const MODEL_PREFIX: &str = "recipe:";
 
@@ -93,15 +95,7 @@ impl HfFile {
         let Some((repo, path)) = rest.split_once(':') else {
             return Err(RecipeError::new(key, wanted));
         };
-        let repo_ok = repo.split_once('/').is_some_and(|(owner, name)| {
-            let part = |s: &str| {
-                !s.is_empty()
-                    && s.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-            };
-            part(owner) && part(name)
-        });
-        if !repo_ok
+        if !valid_hf_repo(repo)
             || path.is_empty()
             || path.starts_with('/')
             || path.ends_with('/')
@@ -133,6 +127,58 @@ impl HfFile {
         match revision {
             Some(revision) => file.with_revision(revision),
             None => file,
+        }
+    }
+}
+
+fn valid_hf_repo(repo: &str) -> bool {
+    repo.split_once('/').is_some_and(|(owner, name)| {
+        let part = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        };
+        part(owner) && part(name)
+    })
+}
+
+/// The primary model artifact of a recipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelArtifact {
+    File(HfFile),
+    Snapshot(String),
+}
+
+impl ModelArtifact {
+    /// A file reference, if this is not a snapshot.
+    pub fn file(&self) -> Option<&HfFile> {
+        match self {
+            Self::File(file) => Some(file),
+            Self::Snapshot(_) => None,
+        }
+    }
+
+    /// The repository, for either model form.
+    pub fn repo(&self) -> &str {
+        match self {
+            Self::File(file) => &file.repo,
+            Self::Snapshot(repo) => repo,
+        }
+    }
+
+    /// The file path or, for a snapshot, the repository itself.
+    pub fn display_name(&self) -> &str {
+        match self {
+            Self::File(file) => &file.path,
+            Self::Snapshot(repo) => repo,
+        }
+    }
+
+    /// The canonical recipe reference including its `hf:` prefix.
+    pub fn canonical(&self) -> String {
+        match self {
+            Self::File(file) => file.canonical(),
+            Self::Snapshot(repo) => format!("hf:{repo}"),
         }
     }
 }
@@ -190,7 +236,7 @@ impl ProviderSpec {
 /// The `[model]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelSpec {
-    pub model: HfFile,
+    pub model: ModelArtifact,
     pub mmproj: Option<HfFile>,
     pub shards: Vec<HfFile>,
     pub draft: Option<HfFile>,
@@ -406,7 +452,7 @@ fn take_options(
     table: &mut Table,
     path: &str,
     key: &str,
-    build: bool,
+    provider: &ProviderSpec,
 ) -> Result<Option<Map<String, Value>>, RecipeError> {
     let Some(config) = take_table(table, path, key)? else {
         return Ok(None);
@@ -417,7 +463,11 @@ fn take_options(
     let Value::Object(map) = value else {
         return Err(RecipeError::new(full, "must be a table"));
     };
-    allowed::check_options(&full, &map, build)?;
+    if provider.base() == VLLM_PROVIDER {
+        allowed::check_vllm_options(&full, &map)?;
+    } else {
+        allowed::check_options(&full, &map, provider.build().is_some())?;
+    }
     Ok(Some(map))
 }
 
@@ -441,11 +491,11 @@ fn parse_provider(table: &mut Table) -> Result<ProviderSpec, RecipeError> {
             ),
         )
     })?;
-    if parsed.base != PROVIDER {
+    if !matches!(parsed.base, PROVIDER | VLLM_PROVIDER) {
         return Err(RecipeError::new(
             "provider.factory",
             format!(
-                "base `{}` is not supported; only `{PROVIDER}` is",
+                "base `{}` is not supported; use `{PROVIDER}` or `{VLLM_PROVIDER}`",
                 parsed.base
             ),
         ));
@@ -550,7 +600,7 @@ fn check_pinned_artifact(artifact: &str) -> Result<(), RecipeError> {
     Err(RecipeError::new("provider.artifact", message))
 }
 
-fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
+fn parse_model(table: &mut Table, vllm: bool) -> Result<ModelSpec, RecipeError> {
     let mut model = take_table(table, "", "model")?
         .ok_or_else(|| RecipeError::new("model", "is required: a [model] table with `ref`"))?;
     let reference = require(
@@ -558,7 +608,46 @@ fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
         "model",
         "ref",
     )?;
-    let model_file = HfFile::parse("model.ref", &reference, true)?;
+    let artifact = if vllm {
+        let invalid = || {
+            RecipeError::new(
+                "model.ref",
+                "must be a Hugging Face snapshot `hf:<owner>/<repo>` or a standalone GGUF `hf:<owner>/<repo>:<path>.gguf`",
+            )
+        };
+        let rest = reference.strip_prefix("hf:").ok_or_else(invalid)?;
+        let repo = rest.split_once(':').map_or(rest, |(repo, _)| repo);
+        if !valid_hf_repo(repo) || repo.split('/').any(|part| matches!(part, "." | "..")) {
+            return Err(invalid());
+        }
+        if rest.contains(':') {
+            let file = HfFile::parse("model.ref", &reference, true)?;
+            if file.path.contains(['\\', '\0', '?', '#'])
+                || file
+                    .path
+                    .split('/')
+                    .any(|part| part.trim().is_empty() || part == ".")
+                || querymt_provider_common::is_split_gguf(&file.path)
+            {
+                return Err(invalid());
+            }
+            ModelArtifact::File(file)
+        } else {
+            ModelArtifact::Snapshot(rest.to_owned())
+        }
+    } else {
+        ModelArtifact::File(HfFile::parse("model.ref", &reference, true)?)
+    };
+    if vllm {
+        for key in ["mmproj", "shards", "draft"] {
+            if model.contains_key(key) {
+                return Err(RecipeError::new(
+                    format!("model.{key}"),
+                    "vllm_cpp recipes cannot set this option",
+                ));
+            }
+        }
+    }
     let mmproj = take_string(&mut model, "model", "mmproj", 1, 1024)?
         .map(|v| HfFile::parse("model.mmproj", &v, true))
         .transpose()?;
@@ -594,7 +683,7 @@ fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
     let size_bytes = take_positive_int(&mut model, "model", "size_bytes")?;
     expect_no_keys(&model, "model")?;
     Ok(ModelSpec {
-        model: model_file,
+        model: artifact,
         mmproj,
         shards,
         draft,
@@ -603,7 +692,7 @@ fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
     })
 }
 
-fn parse_variants(table: &mut Table, build: bool) -> Result<Vec<Variant>, RecipeError> {
+fn parse_variants(table: &mut Table, provider: &ProviderSpec) -> Result<Vec<Variant>, RecipeError> {
     let mut variants: Vec<Variant> = Vec::new();
     for (i, mut entry) in take_tables(table, "variant")?.into_iter().enumerate() {
         let path = format!("variant[{i}]");
@@ -623,7 +712,7 @@ fn parse_variants(table: &mut Table, build: bool) -> Result<Vec<Variant>, Recipe
             "name",
         )?;
         let config = require(
-            take_options(&mut entry, &path, "config", build)?,
+            take_options(&mut entry, &path, "config", provider)?,
             &path,
             "config",
         )?;
@@ -786,16 +875,15 @@ impl Recipe {
         }
 
         let provider = parse_provider(&mut table)?;
-        let build = provider.build().is_some();
-        let model = parse_model(&mut table)?;
-        let config = take_options(&mut table, "", "config", build)?.unwrap_or_default();
+        let model = parse_model(&mut table, provider.base() == VLLM_PROVIDER)?;
+        let config = take_options(&mut table, "", "config", &provider)?.unwrap_or_default();
         if model.draft.is_some() && !config.contains_key("speculative") {
             return Err(RecipeError::new(
                 "model.draft",
                 "needs `config.speculative` to be set",
             ));
         }
-        let variants = parse_variants(&mut table, build)?;
+        let variants = parse_variants(&mut table, &provider)?;
         let requires = parse_requires(&mut table)?;
         let measured = parse_measured(&mut table)?;
         debug_assert!(TOP_KEYS.len() == 14);
@@ -832,7 +920,8 @@ impl Recipe {
 
     /// Every file the recipe names, in load order: model, projector, shards, draft.
     pub fn file_refs(&self) -> Vec<&HfFile> {
-        let mut files = vec![&self.model.model];
+        let mut files = Vec::new();
+        files.extend(self.model.model.file());
         files.extend(self.model.mmproj.as_ref());
         files.extend(&self.model.shards);
         files.extend(self.model.draft.as_ref());
@@ -914,6 +1003,114 @@ mod tests {
 
     fn err(text: &str) -> RecipeError {
         Recipe::parse(text).unwrap_err()
+    }
+
+    fn vllm_doc(factory: &str, reference: &str, extra: &str) -> String {
+        format!(
+            "format = 1\nid = 'r'\ntitle = 'R'\n[provider]\nfactory = '{factory}'\n[model]\nref = '{reference}'\n{extra}"
+        )
+    }
+
+    #[test]
+    fn vllm_model_references_are_factory_specific() {
+        for factory in ["vllm_cpp", "vllm_cpp+test"] {
+            for reference in ["hf:o/r", "hf:o/r:sub/model.gguf"] {
+                let recipe = Recipe::parse(&vllm_doc(
+                    factory,
+                    reference,
+                    "revision = 'main'\nsize_bytes = 12",
+                ))
+                .unwrap();
+                assert_eq!(recipe.provider.base(), "vllm_cpp");
+                assert_eq!(recipe.effective_options(None).unwrap()["model"], reference);
+                assert_eq!(
+                    recipe.file_refs().len(),
+                    usize::from(reference.ends_with(".gguf"))
+                );
+            }
+            for reference in [
+                "/model.gguf",
+                "https://example.com/model.gguf",
+                "hf:o/r:m.safetensors",
+                "hf:o/r:m-00002-of-00002.gguf",
+                "hf:o/r:m-00001-of-00002.gguf",
+                "hf:o/r:q4",
+                "hf:o/r/extra",
+            ] {
+                assert_eq!(
+                    err(&vllm_doc(factory, reference, "")).key,
+                    "model.ref",
+                    "{reference}"
+                );
+            }
+            for extra in [
+                "mmproj = 'hf:o/r:p.gguf'",
+                "shards = []",
+                "draft = 'hf:o/r:d.gguf'",
+            ] {
+                assert_eq!(
+                    err(&vllm_doc(factory, "hf:o/r", extra)).key,
+                    format!("model.{}", extra.split_whitespace().next().unwrap())
+                );
+            }
+        }
+        assert_eq!(
+            err(&vllm_doc("llama_cpp", "hf:o/r", "")).to_string(),
+            "`model.ref`: must be a Hugging Face file `hf:<owner>/<repo>:<path>`"
+        );
+    }
+
+    #[test]
+    fn vllm_options_stay_separate() {
+        let config = "[config]\ntemperature = 0.7\ntop_p = 0.9\ntop_k = 20\nmin_p = 0.1\nrepeat_penalty = 1.1\npresence_penalty = -1\nfrequency_penalty = 1\nmax_tokens = 512\nenable_thinking = false\nmax_model_len = 4096\nnum_blocks = 129\nprefix_caching = true\ntool_parser = 'hermes'\nreasoning_parser = 'qwen3'\n[[variant]]\nid = 'test'\nname = 'Test'\n[variant.config]\ntemperature = 0.1\n";
+        let recipe = Recipe::parse(&vllm_doc("vllm_cpp", "hf:o/r", config)).unwrap();
+        let mut effective = recipe.effective_options(None).unwrap();
+        effective.insert("temperature".into(), serde_json::json!(0.1));
+        assert_eq!(recipe.effective_options(Some("test")).unwrap(), effective);
+        assert!(
+            Recipe::parse(&vllm_doc(
+                "llama_cpp",
+                "hf:o/r:m.gguf",
+                "[config]\nn_ctx = 4096"
+            ))
+            .is_ok()
+        );
+        for factory in ["vllm_cpp", "vllm_cpp+test"] {
+            for (key, value) in [
+                ("n_ctx", "20"),
+                ("n_threads", "2"),
+                ("device", "'cpu'"),
+                ("seed", "10"),
+                ("kv_cache_memory_bytes", "100"),
+                ("max_num_seqs", "2"),
+                ("hf_file", "'x'"),
+                ("hf_cache_dir", "'x'"),
+                ("revision", "'x'"),
+                ("hf_revision", "'x'"),
+                ("offline", "true"),
+                ("num_blocks", "1"),
+                ("num_blocks", "2147483648"),
+                ("num_blocks", "2.0"),
+                ("max_model_len", "0"),
+                ("top_k", "-1"),
+                ("temperature", "3"),
+                ("tool_parser", "''"),
+            ] {
+                for (table, prefix) in [
+                    ("[config]", "config"),
+                    (
+                        "[[variant]]\nid = 'v'\nname = 'V'\n[variant.config]",
+                        "variant[0].config",
+                    ),
+                ] {
+                    let extra = format!("{table}\n{key} = {value}");
+                    assert_eq!(
+                        err(&vllm_doc(factory, "hf:o/r", &extra)).key,
+                        format!("{prefix}.{key}")
+                    );
+                }
+            }
+        }
     }
 
     #[test]

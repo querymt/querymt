@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use querymt_utils::provider_type::split_provider_type;
 use serde_json::Value;
 
-use crate::document::{Pin, Recipe, RecipeError};
+use crate::document::{Pin, Recipe, RecipeError, VLLM_PROVIDER};
 
 // ---- which providers run a recipe ------------------------------------------------------------
 
@@ -224,7 +224,10 @@ fn provider_options_warning(
     warned: &AtomicBool,
 ) -> Result<serde_json::Map<String, Value>, RecipeError> {
     let mut options = recipe.effective_options(variant)?;
-    if options.contains_key(REVISION) && rejects(schema, &options, REVISION) {
+    if recipe.provider.base() == VLLM_PROVIDER {
+        // These files are selected by the recipe, not by the factory.
+        options.remove(REVISION);
+    } else if options.contains_key(REVISION) && rejects(schema, &options, REVISION) {
         options.remove(REVISION);
         warn_unpinned(recipe, provider, warned);
     }
@@ -250,6 +253,9 @@ fn fetch_revision_warning<'r>(
     warned: &AtomicBool,
 ) -> Option<&'r str> {
     let revision = recipe.model.revision.as_deref()?;
+    if recipe.provider.base() == VLLM_PROVIDER {
+        return Some(revision);
+    }
     let Ok(options) = recipe.effective_options(None) else {
         return Some(revision);
     };

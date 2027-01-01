@@ -80,6 +80,92 @@ fn fresh_empty_catalog(fx: &Fx) {
     fx.catalog_copy("querymt", EMPTY_CATALOG);
 }
 
+#[tokio::test]
+async fn list_show_and_pull_both_model_forms() {
+    let fx = Fx::new();
+    fresh_empty_catalog(&fx);
+    let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let root = fx.cache.path().join("models--o--r");
+    let snapshot = root.join("snapshots").join(sha);
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::create_dir_all(root.join("refs")).unwrap();
+    for (id, model) in [("snapshot", "hf:o/r"), ("gguf", "hf:o/r:small.gguf")] {
+        fx.save(&format!("format = 1\nid = '{id}'\ntitle = 'V'\n[provider]\nfactory = 'vllm_cpp'\n[model]\nref = '{model}'\n"));
+    }
+    assert!(
+        run_list(
+            &fx,
+            ListArgs {
+                json: true,
+                ..ListArgs::default()
+            }
+        )
+        .await
+        .out
+        .contains("not downloaded")
+    );
+    for file in [
+        "config.json",
+        "tokenizer.json",
+        "model.safetensors",
+        "small.gguf",
+    ] {
+        std::fs::write(snapshot.join(file), "fixture").unwrap();
+    }
+    std::fs::write(root.join("refs/main"), sha).unwrap();
+    let listed = run_list(
+        &fx,
+        ListArgs {
+            json: true,
+            ..ListArgs::default()
+        },
+    )
+    .await;
+    listed.result.unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&listed.out).unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["provider_type"], "vllm_cpp");
+        assert_eq!(row["state"], "ready");
+        if row["id"] == "snapshot" {
+            assert_eq!(row["model"], "o/r");
+            assert_eq!(row["revision"], "main");
+        } else {
+            assert_eq!(row["model"], "small.gguf");
+        }
+    }
+    for (id, text) in [
+        ("snapshot", "hf:o/r at main"),
+        ("gguf", "small.gguf from o/r"),
+    ] {
+        let mut out = Vec::new();
+        show(&fx.env, id, None, false, None, &mut out)
+            .await
+            .unwrap();
+        assert!(String::from_utf8(out).unwrap().contains(text));
+        let mut out = Vec::new();
+        show(&fx.env, id, None, true, None, &mut out).await.unwrap();
+        let details: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(details["state"], "ready");
+        if id == "snapshot" {
+            assert_eq!(
+                details["model"],
+                json!({"ref":"hf:o/r", "repo":"o/r", "revision":"main"})
+            );
+        } else {
+            assert_eq!(
+                details["files"],
+                json!([{"path":"small.gguf", "repo":"o/r"}])
+            );
+        }
+        let pulled = run_ask(&fx, id, false, false, true).await;
+        pulled.result.unwrap();
+        assert_eq!(pulled.downloads, 0);
+        assert_eq!(pulled.asked, 0);
+        assert!(pulled.out.contains("is ready"));
+    }
+}
+
 fn three_recipes() -> Fx {
     let fx = Fx::new();
     fresh_empty_catalog(&fx);

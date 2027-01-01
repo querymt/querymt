@@ -1,0 +1,51 @@
+[package]
+name = "qmt-vllm-cpp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[package.metadata.qmt]
+type = "native"
+
+[lints]
+workspace = true
+
+# CPU is the build without a backend feature. `--all-features` cannot build this
+# crate: the bindings assert on feature combinations, and `cuda` needs
+# `VLLM_CPP_CUDA_ARCHITECTURES` at build time. Name the features on every command.
+[features]
+default = ["native"]
+api = ["querymt", "querymt/tracing"]
+native = ["api", "querymt/native-plugin"]
+cuda = ["api", "vllm-cpp/cuda"]
+cuda-cutlass = ["cuda", "vllm-cpp/cuda-cutlass"]
+vulkan = ["api", "vllm-cpp/vulkan"]
+metal = ["api", "vllm-cpp/metal"]
+rocm = ["api", "vllm-cpp/rocm"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+# Do not add querymt-provider-common: hf-hub 1.x pulls in a BLAKE3
+# implementation whose symbols collide with the native engine on aarch64.
+log.workspace = true
+querymt = { path = "../../querymt", default-features = false, optional = true }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Names the offending key in a configuration error.
+serde_path_to_error = "0.1"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+tokio = { version = "1", features = ["sync"] }
+# Bundled ABI 30. GPU backends are enabled only by the features above.
+vllm-cpp = { git = "https://github.com/querymt/vllm-cpp-rs.git", rev = "c381a530abdb4ce8ecb0d0ec69d03782432430ee", default-features = false, features = ["bundled", "hf"] }
+
+[dev-dependencies]
+# `native`: the host loader for tests/native_plugin.rs and `provider_config` for the host-JSON test.
+querymt = { path = "../../querymt", default-features = false, features = ["native"] }
+tempfile = "3"
+toml.workspace = true
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }

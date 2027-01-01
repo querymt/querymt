@@ -76,8 +76,11 @@ impl RecipeSet {
             .into_iter()
             .filter(|found| {
                 let recipe = found.recipe;
-                recipe.model.model.repo == repo
-                    && recipe.model.model.path == path
+                recipe
+                    .model
+                    .model
+                    .file()
+                    .is_some_and(|file| file.repo == repo && file.path == path)
                     && runs(&recipe.provider.factory, provider.provider_type)
                     && !support(recipe, None, provider.schema, provider.provider_type)
                         .is_unsupported()

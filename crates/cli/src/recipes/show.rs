@@ -23,10 +23,16 @@ pub fn human_bytes(bytes: u64) -> String {
 
 /// The file's repository, as `<repo>` and `<path>`.
 fn model_line(recipe: &Recipe) -> String {
-    format!(
-        "{} from {}",
-        recipe.model.model.path, recipe.model.model.repo
-    )
+    let artifact = &recipe.model.model;
+    if let Some(file) = artifact.file() {
+        format!("{} from {}", file.path, file.repo)
+    } else {
+        format!(
+            "{} at {} (safetensors snapshot)",
+            artifact.canonical(),
+            recipe.model.revision.as_deref().unwrap_or("main")
+        )
+    }
 }
 
 /// What is printed before the one question: title, origin, model file and repository, the
@@ -99,6 +105,9 @@ pub fn details(
         out.push_str(&format!("License:  {license}\n"));
     }
     out.push_str("\nFiles:\n");
+    if recipe.model.model.file().is_none() {
+        out.push_str(&format!("  {}\n", model_line(recipe)));
+    }
     for file in recipe.file_refs() {
         out.push_str(&format!("  {} from {}\n", file.path, file.repo));
     }
@@ -177,7 +186,7 @@ pub fn details_json(
 ) -> Value {
     let state = files::state(recipe, cache_root);
     let fit = fit(recipe.requires.as_ref(), facts);
-    json!({
+    let mut result = json!({
         "id": recipe.id,
         "title": recipe.title,
         "status": recipe.status.as_str(),
@@ -198,7 +207,15 @@ pub fn details_json(
             "hardware": m.hardware, "date": m.date, "vram_mib": m.vram_mib,
             "tokens_per_second": m.tokens_per_second, "note": m.note,
         })).collect::<Vec<_>>(),
-    })
+    });
+    if recipe.model.model.file().is_none() {
+        result["model"] = json!({
+            "ref": recipe.model.model.canonical(),
+            "repo": recipe.model.model.repo(),
+            "revision": recipe.model.revision.as_deref().unwrap_or("main"),
+        });
+    }
+    result
 }
 
 /// One provider that runs a recipe, and whether its build supports the recipe.

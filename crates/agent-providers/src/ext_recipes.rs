@@ -91,13 +91,13 @@ fn recipe_json(recipe: &Recipe) -> Value {
         },
         "model": {
             "provider": recipe.provider.factory,
-            "ref": hf(&model.model),
-            "repo": model.model.repo,
-            "file": model.model.path,
+            "ref": model.model.canonical(),
+            "repo": model.model.repo(),
+            "file": model.model.display_name(),
             "mmproj": model.mmproj.as_ref().map(hf),
             "shards": model.shards.iter().map(hf).collect::<Vec<_>>(),
             "draft": model.draft.as_ref().map(hf),
-            "revision": model.revision,
+            "revision": if model.model.file().is_none() { Some(model.revision.as_deref().unwrap_or("main")) } else { model.revision.as_deref() },
             "size_bytes": model.size_bytes,
         },
         "sets": recipe.config,
@@ -201,6 +201,9 @@ pub(crate) fn resolve_peer_recipe(
     let Ok(found) = snapshot.set.find(id) else {
         return unknown();
     };
+    if found.recipe.provider.base() == querymt_recipes::document::VLLM_PROVIDER {
+        return unknown();
+    }
     let params = recipes
         .provider_for_peer(&config.provider.plugin_registry(), provider, id)
         .and_then(|fact| recipes.resolve_for_peer(&snapshot, &fact, id, variant))
@@ -757,6 +760,18 @@ mod tests {
     use querymt_agent_kernel::test_utils::TestAgent;
 
     const URL: &str = "https://example.com/qwen4.toml";
+
+    #[test]
+    fn snapshot_preview_identifies_the_repository() {
+        let recipe = querymt_recipes::document::Recipe::parse("format = 1\nid = 'v'\ntitle = 'V'\n[provider]\nfactory = 'vllm_cpp'\n[model]\nref = 'hf:o/r'\nrevision = 'release/test'").unwrap();
+        let preview = super::recipe_json(&recipe);
+        assert_eq!(preview["provider"]["factory"], "vllm_cpp");
+        assert_eq!(preview["model"]["ref"], "hf:o/r");
+        assert_eq!(preview["model"]["repo"], "o/r");
+        assert_eq!(preview["model"]["file"], "o/r");
+        assert_eq!(preview["model"]["revision"], "release/test");
+        assert!(preview["model"]["mmproj"].is_null());
+    }
 
     struct Rig {
         agent: TestAgent,

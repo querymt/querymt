@@ -146,13 +146,14 @@ You only need to specify a provider if you want to override defaults or pin a ve
 
 Native providers run LLMs **locally on your machine**. They are distributed as platform-specific shared libraries (`.so` / `.dylib` / `.dll`) packaged into OCI images. Unlike WASM providers, QueryMT resolves native providers at download time by inspecting the OCI image index for a manifest that matches your OS and architecture. If a match is found, the native library is downloaded; if not, QueryMT falls back to the WASM variant if one exists.
 
-There are three native providers:
+There are four native providers:
 
 | Name | Underlying engine | Description |
 |---|---|---|
 | `llama-cpp` | [llama.cpp](https://github.com/ggerganov/llama.cpp) | GGUF models, vision support, broad hardware compatibility |
 | `izwi` | [izwi-core](https://github.com/agentem-ai/izwi) | Efficient local inference with Flash Attention |
 | `mrs` | [mistral.rs](https://github.com/EricLBuehler/mistral.rs) | High-performance inference for Mistral and compatible architectures |
+| `vllm_cpp` | [vllm.cpp](https://github.com/localai-org/vllm.cpp) | vLLM-style scheduler for safetensors and GGUF models; built from source, no image yet ([details](#vllm_cpp)) |
 
 !!! warning "Native providers must be configured manually"
     Native providers are not included in the `repo.query.mt` provider repository. You must add them to your `~/.qmt/providers.toml` explicitly.
@@ -960,6 +961,175 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     [providers.config]
     model = "/path/to/model"
     ```
+
+### vllm_cpp
+
+Wraps [vllm.cpp](https://github.com/localai-org/vllm.cpp) through the [`vllm-cpp`](https://github.com/querymt/vllm-cpp-rs) bindings: a vLLM-style scheduler (continuous batching, prefix caching) that loads safetensors snapshots and GGUF files. The provider supports text chat, streaming, tool calls, cancellation, token usage and a reported context window. Text completion, embeddings, transcription, speech and image, audio or file input are not supported.
+
+There is no published image yet: build the plugin from a checkout and register the library. No native runtime variables are needed.
+
+**Example:**
+
+```toml
+[[providers]]
+name = "vllm_cpp"
+path = "/path/to/libqmt_vllm_cpp.so"
+
+[providers.config]
+model = "Qwen/Qwen3-0.6B"
+```
+
+```sh
+# CPU (the build without a backend feature)
+cargo build --release -p qmt-vllm-cpp --features native
+# NVIDIA (needs the CUDA toolkit; one SM per build)
+VLLM_CPP_CUDA_ARCHITECTURES=86 cargo build --release -p qmt-vllm-cpp --features native,cuda
+```
+
+The library is `target/release/libqmt_vllm_cpp.so` (`.dylib` on macOS). Register it in your `providers.toml` as shown above. The plugin build does not produce `qmt`; use an installed QueryMT CLI or build it separately with `cargo build --release -p querymt-cli --bin qmt` and use `target/release/qmt`.
+
+```sh
+qmt --provider vllm_cpp 'What is 17 plus 25?'
+```
+
+**Local model recipes:** Pull a format 1 recipe to cache it, then use it from the CLI or a local agent session without contacting the Hub. vLLM recipes are not offered to peers. This recipe pins a safetensors snapshot:
+
+```toml
+format = 1
+id = "qwen3-06b-vllm"
+title = "Qwen3 0.6B"
+[provider]
+factory = "vllm_cpp"
+[model]
+ref = "hf:Qwen/Qwen3-0.6B"
+revision = "c1899de289a04d12100db370d81485cdf75e47ca"
+[config]
+max_model_len = 8192
+max_tokens = 512
+enable_thinking = false
+```
+
+Save the example as `qwen3-06b-vllm.toml`, then pull by path and run by id:
+
+```sh
+qmt recipes pull ./qwen3-06b-vllm.toml
+qmt --recipe qwen3-06b-vllm 'What is 17 plus 25?'
+```
+
+For one standalone GGUF, use `ref = "hf:Qwen/Qwen3-0.6B-GGUF:Qwen3-0.6B-Q8_0.gguf"` in `[model]` and omit the snapshot's revision (or pin the GGUF repository's revision instead). Do not use a split GGUF or a projector file.
+
+On CUDA, the provider rejects GGUF files containing IQ3_S, IQ1_M, or MXFP4, except in `token_embd.weight` when `output.weight` is separate. The missing kernels were identified from source, not by running CUDA tests. This check can reject a file the loader would have expanded and run; use another quantization or safetensors.
+
+**Build features and devices:**
+
+| Feature | Backend | Status |
+|---|---|---|
+| none | CPU | Linux x86_64 verified |
+| `cuda` | NVIDIA CUDA | Checked on an RTX 3090 (SM 86); needs `VLLM_CPP_CUDA_ARCHITECTURES` at build time |
+| `vulkan` | Vulkan | Qwen3-0.6B exercised on an AMD integrated GPU. Requires Vulkan SDK, an eligible Vulkan 1.1 compute device and 16-bit storage |
+| `metal` | Apple Metal | Qwen3-0.6B exercised on Apple silicon. This native pin accepts `OPTForCausalLM` and `Qwen3ForCausalLM` only |
+| `rocm` | AMD ROCm | Qwen3-0.6B exercised on gfx1152. Requires a usable HIP runtime and matching `VLLM_CPP_HIP_ARCHITECTURES` |
+
+Never build this crate with `--all-features`: the bindings refuse some combinations and each backend needs its SDK. `mlx` and `triton-aot` are not offered.
+
+For NVIDIA cards, prefer `cuda-cutlass`: the engine builds its CUDA FlashAttention-2 kernels only with the CUTLASS headers. On an RTX 3090 with Qwen3 4B and a 4,000-token context, decode rose from 4.5 to 68 tokens/s. Point `VLLM_CPP_CUTLASS_DIR` at CUTLASS 4.5.0 or newer (4.6.1 tested):
+
+```sh
+VLLM_CPP_CUTLASS_DIR=/path/to/cutlass VLLM_CPP_CUDA_ARCHITECTURES=86 \
+  cargo build --release -p qmt-vllm-cpp --no-default-features --features native,cuda-cutlass
+```
+
+Generated text can differ from a build without CUTLASS and between parallel and single requests. CUTLASS headers are [BSD-3-Clause](https://raw.githubusercontent.com/NVIDIA/cutlass/v4.6.1/LICENSE.txt); binary redistribution must reproduce the copyright notice, conditions, and disclaimer.
+
+`device = "auto"` (the default) is required for Vulkan, Metal and ROCm. An unavailable accelerator, unsupported architecture or failed queue creation can select CPU. The provider logs which device was requested, which backends were built, and the predicted selection when known. A prediction or a correct reply alone does not establish accelerator execution. `device = "cpu"` requires CPU. `device = "cuda"` requires a CUDA build for the device architecture and a working device; it refuses fallback.
+
+On Jetson Orin, build with NVIDIA's Jetson CUDA 12.6 packages and `VLLM_CPP_CUDA_ARCHITECTURES=87` (compute capability 8.7). The CUDA packages for ARM servers fail on Jetson at the first request.
+
+This Vulkan backend has no sampling kernels: at nonzero temperature each token is sent to the CPU for sampling. On one RTX 3090, the same short reply took 1.5 s at temperature 0 versus 57 s at 0.6. Prefer CUDA on NVIDIA cards, or configure `temperature = 0` if greedy decoding suits the task. The provider never changes the configured temperature.
+
+**Configuration options:**
+
+| Key | Type | Default | Range / values | Meaning |
+|---|---|---|---|---|
+| `model` | string | required | existing path, `owner/repo`, `hf:owner/repo`, `hf:owner/repo:file.gguf` | An existing path takes precedence and needs no Hub access |
+| `hf_file` | string | unset | non-empty | Select a GGUF file instead of the safetensors snapshot; it must agree with any filename in `model` |
+| `revision` | string | `main` | branch, tag or commit | Recipe-compatible Hugging Face revision, resolved once per engine load. Pin a commit for reproducible loads |
+| `hf_revision` | refused | unset | not accepted | Use `revision`; the draft spelling is rejected |
+| `hf_cache_dir` | path | default hub cache | | The Hugging Face cache to use |
+| `offline` | bool | `false` | | Skip the Hub entirely; a cache miss is an error naming `offline` |
+| `device` | string | `auto` | `auto`, `cpu`, `cuda` | See above |
+| `n_threads` | integer | native default | 1 to 512 | Shared CPU thread setting |
+| `max_model_len` | integer | fitted when estimable | 1 to 2147483647 | Context limit in tokens; reported to the agent as the context window |
+| `n_ctx` | refused | unset | not accepted | Use `max_model_len`; this spelling is retained only to report the error |
+| `max_num_seqs` | integer | `1` | 1 to 64 | Generations that run at the same time; further requests wait for a free slot |
+| `num_blocks` | integer | derived | at least 2 | Size of the KV block pool in blocks, passed to native unchanged |
+| `kv_cache_memory_bytes` | integer | unset | at least 1 | Memory budget from which native sizes the KV block pool |
+| `prefix_caching` | bool | native default | | Reuse cached prompt prefixes. Native default: on for ordinary models, off for hybrid ones such as Qwen3.5 |
+| `tool_parser` | string | detected | a native parser name | See "Tool calls" below |
+| `reasoning_parser` | string | detected | a native parser name | Native reasoning parser |
+| `system` | string or list | none | | System prompts, joined with a blank line into one system message |
+| `max_tokens` | integer | `4096` | at least 1 | Output-token cap of a reply; a per-request value replaces it |
+| `temperature` | number | native default | 0 to 2 | Sampling temperature |
+| `top_p` | number | native default | greater than 0, at most 1 | Nucleus sampling |
+| `top_k` | integer | native default | 0 to 2147483647 | Number of candidates; zero disables |
+| `min_p` | number | native default | 0 to 1 | Minimum relative probability |
+| `seed` | integer | native default | 0 to 4294967295 | Sampling seed |
+| `repeat_penalty` | number | native default | finite, positive | Sent as `repetition_penalty` |
+| `presence_penalty` | number | native default | -2 to 2 | Penalize previously seen tokens |
+| `frequency_penalty` | number | native default | -2 to 2 | Penalize tokens by frequency |
+| `enable_thinking` | bool | unset | true or false | Shorthand for `chat_template_kwargs.enable_thinking`; conflicting values are an error |
+| `chat_template_kwargs` | table | unset | not `messages`, `tools`, `chat_template`, `tokenize` | Extra chat-template variables sent with every request, for example `{ enable_thinking = false }` |
+
+The bindings use `HF_ENDPOINT` for online lookup. Revision checks allow two seconds if the requested snapshot or GGUF is fully cached, or 60 seconds otherwise; these deadlines do not apply to downloads. If the Hub is unreachable, the provider warns and uses the complete cached revision. HTTP errors and wrong-commit responses do not fall back.
+
+**Coming from llama.cpp:**
+
+| Setting | `llama_cpp` | `vllm_cpp` |
+|---|---|---|
+| Checkpoint | `model` (GGUF) | `model` (GGUF or safetensors snapshot) |
+| Hub revision | `revision` | `revision` |
+| CPU threads | `n_threads` | `n_threads` (shared by the native CPU pools) |
+| Context window | `n_ctx` | `max_model_len` |
+| Prompt reuse | `cache_prompt` | `prefix_caching` (reuse cached prefixes) |
+| System prompts | `system` | `system` |
+| Reply token limit | `max_tokens` | `max_tokens` |
+| Temperature | `temperature` | `temperature` |
+| Sampling controls | `top_p`, `top_k`, `min_p`, `seed`, `repeat_penalty` | Same keys; defaults and ranges can differ |
+| Thinking toggle | `enable_thinking` | `enable_thinking` |
+
+Do not copy `devices`, `n_gpu_layers`, or KV cache types into the `vllm_cpp` configuration.
+
+`gpu_memory_utilization` is not a key: native accepts the value and sizes nothing with it. Like every provider, the QueryMT host removes keys the schema does not name before the provider sees them, so a misspelled key in `[providers.config]` is dropped, not reported. A program that opens the provider directly gets an error naming the key.
+
+**Context size and the KV pool.** `model` alone is enough only when the provider can estimate memory. For GGUF, automatic sizing covers Qwen3 (`qwen3`), Muse Glimmer (`muse-glimmer`), Laguna (`laguna`), Kolibri1 (`kolibri1`), and Flint (`flint`) with supported tensor encodings and known KV geometry. It does not cover Qwen3.5 (`qwen35`), Qwen3.5 MoE (`qwen35moe`), Qwen3-Next (`qwen3next`), or Qwen4 (`qwen4exp`). Safetensors fitting also excludes hybrid/recurrent cache layouts such as Qwen3.5, Qwen3.5 MoE, and Qwen3-Next; the bundled Qwen4 loader does not support safetensors.
+
+When fitting is available, the provider tries the trained length capped at 32,768, then strictly smaller 16,384 and 8,192 candidates. It checks weights, KV storage (BF16 by default), and a 1 GiB reserve against available memory, counting shared RAM once. These are estimates, not reservations. When device memory is unreadable, it checks weights and reserve against system RAM and uses 8,192 tokens or the trained length if shorter, warning that device fit is unverified. GGUF weights can partly expand in memory: an 8B Q4_K checkpoint can need about 11 GiB for weights alone.
+
+For an unknown cache layout, set both `max_model_len` and `kv_cache_memory_bytes`. For example, MiMo 9B Q8_0 (`qwen35` GGUF) on a 24 GB card uses `max_model_len = 32768` and `kv_cache_memory_bytes = 2415919104`. An explicit context bypasses fitting but does not guarantee a fit; exceeding the trained length can degrade results.
+
+**Chats with hybrid models.** For Qwen3.5 and other hybrid or recurrent models, set `prefix_caching = true`. Native leaves it off for them and then reads the whole conversation again for every request. With MiMo 9B Q8_0 on an RTX 3090, a 14-turn agent session took 263 seconds with it and 2,040 without. New text is still read slowly there, about 28 seconds for 4,300 tokens. The usage counter reports no cached tokens even when they are reused.
+
+Unless either pool override is set, `num_blocks = max_num_seqs × ceil(max_model_len / 32) + 1` (including native's null block). `8192` with one sequence gives 257 blocks. A model with multiple cache groups may need more blocks; increase `num_blocks` if the load error names the KV capacity. Do not combine `num_blocks` and `kv_cache_memory_bytes`. The native warning about `gpu_memory_utilization` does not mean the provider used that setting.
+
+A prompt that reaches the context limit is refused by native and reported as `context_window_exceeded`, so the agent's compaction can act.
+
+**Tool calls.** No parser setting is needed for Qwen3. If native detects Hermes and the raw template includes the literal `<tool_call>` marker, the provider selects `kolibri1`, which parses Hermes calls without the auto-call constraint that can cause repeated calls. Otherwise native selects the parser. An explicit `tool_parser` wins, including `hermes` and `qwen3`, which can repeat calls. A wrong name may fail only at first chat.
+
+Native reports `tool_calls` whenever it streamed a call, also when the output cap cut the reply. The provider therefore ends a reply as `length` when any call's arguments are not a complete JSON object; calls with complete arguments are still completed, the cut one is not.
+
+**Cancellation.** Native sends keep-alives once a second during prefill by default. The first native keep-alive before output opens the stream with response metadata so the agent can cancel before the first token. Without keep-alives the host can wait until the first token. This does not interrupt model loading or waiting for a free slot. Dropping the stream never joins the worker: it requests a stop at the next native callback. Native computation can continue after that callback returns and delay the next request.
+
+**Environment variables** (read by native; set them in the host's environment, the provider never does):
+
+| Variable | Effect |
+|---|---|
+| `VT_SERVER_MAX_NEW_TOKENS` | Optional native reply cap, separate from the configured or per-request `max_tokens`. No extra cap by default; a positive cap is logged at load |
+| `VT_SERVER_SSE_PING_S` | Prefill keep-alive interval in seconds; default 1, set 0 to disable |
+| `VLLM_CPP_CPU_THREADS` | Optional CPU thread override if no `n_threads` has been selected |
+
+The first explicit `n_threads` wins over the thread variable if neither CPU pool has read its setting. Omission does not lock a choice. Later conflicting requests keep the active setting and warn, including on an engine cache hit.
+
+Native writes its own diagnostics to stderr, and logs every chat request there at INFO with the rendered prompt: treat captured stderr as containing prompts.
 
 ---
 

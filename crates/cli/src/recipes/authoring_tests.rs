@@ -63,8 +63,9 @@ fn recipe_from_options() {
     );
     let text = init_document(&args).unwrap();
     let recipe = Recipe::parse(&text).expect("the printed document is a valid recipe");
-    assert_eq!(recipe.model.model.path, FILE);
-    assert_eq!(recipe.model.model.repo, REPO);
+    let file = recipe.model.model.file().unwrap();
+    assert_eq!(file.path, FILE);
+    assert_eq!(file.repo, REPO);
     assert_eq!(recipe.config.len(), 3);
     assert_eq!(recipe.config["flash_attention"], "enabled");
     assert_eq!(recipe.config["kv_cache_type_k"], "q8_0");

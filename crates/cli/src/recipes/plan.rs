@@ -2,7 +2,7 @@
 
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
-use querymt_recipes::document::{Recipe, valid_id};
+use querymt_recipes::document::{Recipe, VLLM_PROVIDER, valid_id};
 use querymt_recipes::files;
 use querymt_recipes::machine::{Fit, fit};
 use querymt_recipes::provider::{
@@ -13,7 +13,7 @@ use querymt_utils::provider_type::provider_base;
 use serde_json::Value;
 
 use super::matching::{matching_recipe, parse_hf_model};
-use super::step::{Action, PinAction};
+use super::step::{Action, PinAction, plan_download};
 use super::{Env, Known, known_state, resolve_reference};
 
 /// A configured provider and, when `providers.toml` names it, its factory (its type).
@@ -111,6 +111,27 @@ impl RunPlan {
         }
     }
 
+    /// Bind an explicit vLLM recipe after its pull step, without consulting the Hub.
+    pub fn bind_cached_model(&mut self, root: &std::path::Path) -> Result<()> {
+        let Some(action) = self
+            .action
+            .as_ref()
+            .filter(|a| a.recipe.provider.base() == VLLM_PROVIDER)
+        else {
+            return Ok(());
+        };
+        let mut local = serde_json::Map::new();
+        files::bind_vllm_cached_model(&action.recipe, root, &mut local).ok_or_else(|| {
+            anyhow!(
+                "recipe `{}` is not downloaded; run `qmt recipes pull {}` first",
+                action.recipe.id,
+                action.recipe.id
+            )
+        })?;
+        self.params.extend(local);
+        Ok(())
+    }
+
     /// Whether the plan asks the user a question.
     #[cfg(test)]
     pub fn asks(&self) -> bool {
@@ -119,6 +140,11 @@ impl RunPlan {
 }
 
 fn not_set_up(recipe_type: &str) -> anyhow::Error {
+    if provider_base(recipe_type) == VLLM_PROVIDER {
+        return anyhow!(
+            "no provider of type `{recipe_type}` is set up: no configured provider reports it. Add the locally built plugin to ~/.qmt/providers.toml, for example:\n  [[providers]]\n  name = \"vllm_cpp\"\n  path = \"/path/to/libqmt_vllm_cpp.so\""
+        );
+    }
     anyhow!(
         "no provider of type `{recipe_type}` is set up: no configured provider reports it. Add one to ~/.qmt/providers.toml, for example:\n  [[providers]]\n  name = \"llama_cpp\"\n  path = \"oci://ghcr.io/querymt/llama-cpp:latest\""
     )
@@ -296,8 +322,9 @@ async fn plan_explicit(
     let save = matches!(known, Known::New);
     // The files at the revision the provider fetches them at.
     let revision = fetch_revision(recipe, schema, &chosen.name);
-    let download = files::download_refs_at(recipe, &env.cache_root, revision);
-    let needed = save || !download.is_empty();
+    let local = recipe.provider.base() == VLLM_PROVIDER;
+    let (download, discover) = plan_download(recipe, &env.cache_root, revision);
+    let needed = save || discover || !download.is_empty();
     if needed && !input.yes && !input.interactive {
         bail!(
             "recipe `{}` has to be {} first and there is no terminal to ask on: pass `--yes`, or run `qmt recipes pull {}` first",
@@ -326,6 +353,7 @@ async fn plan_explicit(
         save,
         replace: false,
         download,
+        discover,
         ask: needed && !input.yes,
         show_summary: needed,
         provider: Some(chosen.name.clone()),
@@ -351,7 +379,7 @@ async fn plan_explicit(
             variant,
             matched: false,
         }),
-        action: (needed || action.pin.is_some()).then_some(action),
+        action: (local || needed || action.pin.is_some()).then_some(action),
         messages,
     })
 }

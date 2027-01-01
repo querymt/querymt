@@ -16,12 +16,13 @@ pub use audio::audio_file_mime;
 
 pub use hf_files::{
     CachedHfFiles, cached_hf_file_at, cached_hf_file_in, cached_hf_files_together,
-    download_files_with, download_hf_files, hf_cache_root,
+    cached_hf_snapshot_dir, download_files_with, download_hf_files, hf_cache_root, hf_file_sizes,
+    hf_revision_files, publish_hf_ref,
 };
 
 pub use hf_gguf::{
-    HfModelFiles, download_hf_first_part_sync, download_hf_model_sync, resolve_hf_model,
-    split_parts,
+    HfModelFiles, download_hf_first_part_sync, download_hf_model_sync, is_split_gguf,
+    resolve_hf_model, split_parts,
 };
 
 /// What follows `<repo>:` in a Hugging Face model reference.

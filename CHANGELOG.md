@@ -112,6 +112,18 @@
   peer's, is one row with its variants as buttons. Old and new nodes interoperate (the catalog
   key is optional). See `docs/docs/core/recipes.md` and
   `docs/docs/agent/mesh.md`.
+- **New native provider `vllm_cpp` (`qmt-vllm-cpp`).** A provider plugin on
+  [vllm.cpp](https://github.com/localai-org/vllm.cpp) through the `vllm-cpp`
+  bindings (native ABI 30): text chat, streaming, tool calls, cancellation and
+  usage. The provider reports the context it fits before loading or the explicit
+  `max_model_len`. Qwen3 tool calls and prefill keep-alives work without parser
+  settings or runtime variables. The KV block pool is sized from the context and
+  `max_num_seqs` unless `num_blocks` or `kv_cache_memory_bytes` is set; requests
+  above `max_num_seqs` wait for a slot; a prompt over the limit is a
+  `context_window_exceeded` failure; a tool reply cut inside a call's arguments
+  finishes as `length`. Built from source (features `cuda`, `vulkan`, `metal`,
+  `rocm`; CPU without a feature); no image is published yet. Completion,
+  embeddings and media input are not supported.
 - **llama.cpp provider: `moe_cache_fit`.** `moe_cache_fit = true` (llama.cpp
   `--moe-cache-fit`) picks the MoE cache arguments from free device memory
   when the model loads: for a Mixture-of-Experts model larger than the GPU it

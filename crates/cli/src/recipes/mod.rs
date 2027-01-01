@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use querymt_recipes::catalog::CatalogManager;
-use querymt_recipes::document::{Recipe, RecipeError};
+use querymt_recipes::document::{Recipe, RecipeError, VLLM_PROVIDER};
 use querymt_recipes::machine::MachineFacts;
 use querymt_recipes::reference::{HttpTransport, Reference, Transport, resolve_remote};
 use querymt_recipes::resolve::RecipeSet;
@@ -186,7 +186,9 @@ pub async fn resolve_reference(
             let Reference::Id(id) = &reference else {
                 unreachable!("only ids are not remote")
             };
-            let found = set.find(id)?;
+            let found = set
+                .find(id)
+                .map_err(|missing| invalid_saved_vllm_recipe(&env.store, id).unwrap_or(missing))?;
             Ok(Resolved {
                 recipe: found.recipe.clone(),
                 origin: match found.source {
@@ -197,6 +199,20 @@ pub async fn resolve_reference(
             })
         }
     }
+}
+
+// Invalid documents are omitted from the recipe set. Surface the validation error
+// when the requested id still identifies a saved vLLM recipe.
+fn invalid_saved_vllm_recipe(store: &Store, id: &str) -> Option<RecipeError> {
+    let body = std::fs::read_to_string(store.path_of(id)).ok()?;
+    let table = toml::from_str::<toml::Table>(&body).ok()?;
+    let factory = table.get("provider")?.get("factory")?.as_str()?;
+    if table.get("id")?.as_str()? != id
+        || querymt_utils::provider_type::provider_base(factory) != VLLM_PROVIDER
+    {
+        return None;
+    }
+    Recipe::parse(&body).err()
 }
 
 /// How a resolved recipe relates to what is saved: already saved (same document), in a catalog

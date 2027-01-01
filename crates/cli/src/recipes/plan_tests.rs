@@ -15,6 +15,80 @@ fn last<'a>(plan: &'a RunPlan, key: &str) -> Option<&'a Value> {
         .map(|(_, v)| v)
 }
 
+#[tokio::test]
+async fn invalid_saved_vllm_recipe_reports_the_option_error_by_id() {
+    let fx = Fx::new();
+    let store = &fx.env.store;
+    std::fs::create_dir_all(store.dir()).unwrap();
+    for (id, factory, reference) in [
+        ("bad-vllm", "vllm_cpp+test", "hf:o/r"),
+        ("bad-llama", "llama_cpp", "hf:o/r:m.gguf"),
+    ] {
+        std::fs::write(
+            store.path_of(id),
+            format!("format = 1\nid = '{id}'\ntitle = 'Test'\n[provider]\nfactory = '{factory}'\n[model]\nref = '{reference}'\n[config]\nn_ctx = -1\n"),
+        ).unwrap();
+    }
+    let mut input = input();
+    input.recipe = Some("bad-vllm".into());
+    assert_eq!(
+        plan_run(&input, &fx.env, &fx.providers)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "`config.n_ctx`: use `max_model_len` for vllm_cpp"
+    );
+    input.recipe = Some("bad-llama".into());
+    assert_eq!(
+        plan_run(&input, &fx.env, &fx.providers)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "no recipe with the id `bad-llama` is saved or in a catalog"
+    );
+}
+
+#[tokio::test]
+async fn named_provider_runs_a_ready_variant() {
+    let mut fx = Fx::new();
+    let commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let snapshot = fx.cache.path().join("models--o--r/snapshots").join(commit);
+    std::fs::create_dir_all(&snapshot).unwrap();
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        std::fs::write(snapshot.join(file), "fixture").unwrap();
+    }
+    fx.save(&format!("format = 1\nid = 'v'\ntitle = 'V'\n[provider]\nfactory = 'vllm_cpp'\n[model]\nref = 'hf:o/r'\nrevision = '{commit}'\n{VARIANTS}"));
+    fx.providers = FakeProviders::new(&[("alias", "vllm_cpp", None), ("other", "llama_cpp", None)]);
+    let mut input = input();
+    input.providers = ["alias", "other"]
+        .into_iter()
+        .map(|name| super::plan::ProviderRef {
+            name: name.into(),
+            factory: None,
+        })
+        .collect();
+    input.recipe = Some("v@instruct".into());
+    input.provider_flag = Some("alias".into());
+    input.flags = vec![("temperature".into(), json!(0.2))];
+    let mut plan = plan_run(&input, &fx.env, &fx.providers).await.unwrap();
+    assert_eq!(plan.provider.as_deref(), Some("alias"));
+    assert!(!plan.asks());
+    plan.bind_cached_model(&fx.env.cache_root).unwrap();
+    assert_eq!(last(&plan, "model"), Some(&json!(snapshot)));
+    assert_eq!(last(&plan, "temperature"), Some(&json!(0.2)));
+    for key in ["revision", "hf_revision", "hf_file", "hf_cache_dir"] {
+        assert_eq!(last(&plan, key), Some(&Value::Null));
+    }
+    input.provider_flag = Some("other".into());
+    assert!(
+        plan_run(&input, &fx.env, &fx.providers)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("reports `llama_cpp`")
+    );
+}
+
 fn ready_fx(extra: &str) -> Fx {
     let fx = Fx::new();
     fx.save(&recipe_doc("qwen4-q4", extra));

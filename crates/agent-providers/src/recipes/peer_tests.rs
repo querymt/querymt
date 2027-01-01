@@ -44,6 +44,39 @@ fn rejection(error: AgentError) -> Value {
     }
 }
 
+#[tokio::test]
+async fn vllm_recipes_are_local_only() {
+    let l = listing(&[
+        ("llama_cpp", "llama_cpp", OPEN_SCHEMA),
+        ("local", "vllm_cpp", OPEN_SCHEMA),
+    ])
+    .await;
+    save(&l.f, "llama", "m.gguf", "");
+    cache_file(&l.f, "m.gguf");
+    let snapshot = super::test_support::save_vllm(&l.f, "v", None);
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        std::fs::write(snapshot.join(file), "fixture").unwrap();
+    }
+    let entries = l.models().await;
+    let vllm = entries.iter().find(|m| m.id == "local/recipe:v").unwrap();
+    let summary = vllm.recipe.as_ref().unwrap();
+    assert_eq!(summary.state, "ready");
+    assert_eq!(summary.model_file, "o/r");
+    assert!(vllm.quant.is_none() && vllm.family.is_none());
+    let advertised = offers(&l).await;
+    assert_eq!(advertised.len(), 1);
+    assert_eq!(advertised[0].summary.id, "llama");
+    let refused = crate::ext_recipes::resolve_peer_recipe(&l.config, "local", "recipe:v").unwrap();
+    assert!(refused.model.is_none());
+    assert!(refused.params.is_err());
+    assert!(l.f.service.active_download().is_none());
+    assert!(
+        resolve_peer_recipe(&l.config, "llama_cpp", "recipe:llama")
+            .await
+            .is_ok()
+    );
+}
+
 const VARIANTS: &str = "[config]\nn_ctx = 65536\n[[variant]]\nid = \"fast\"\nname = \"Fast\"\n[variant.config]\nn_ctx = 8192\n[[variant]]\nid = \"slow\"\nname = \"Slow\"\n[variant.config]\nn_ctx = 4096\n";
 
 #[tokio::test]

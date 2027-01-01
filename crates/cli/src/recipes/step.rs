@@ -2,17 +2,36 @@
 
 use std::future::Future;
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use querymt_provider_common::{DownloadProgress, HfFileRef, ProgressCallback};
-use querymt_recipes::document::{Pin, Recipe};
+use querymt_recipes::document::{Pin, Recipe, VLLM_PROVIDER};
+use querymt_recipes::files::{self, State};
+use querymt_recipes::machine::free_disk_bytes;
 use querymt_recipes::provider::{Pins, SignatureChecker, TrustDecision, TrustedPin, decide};
 use querymt_recipes::store::{SaveOutcome, StoreError};
 
 use super::show::{human_bytes, summary};
 use super::{Env, Origin};
+
+/// Plan downloads from the local cache only. vLLM discovery waits for confirmation.
+pub(super) fn plan_download(
+    recipe: &Recipe,
+    cache_root: &Path,
+    revision: Option<&str>,
+) -> (Vec<HfFileRef>, bool) {
+    if recipe.provider.base() == VLLM_PROVIDER {
+        (
+            Vec::new(),
+            files::state_at(recipe, cache_root, revision) == State::Missing,
+        )
+    } else {
+        (files::download_refs_at(recipe, cache_root, revision), false)
+    }
+}
 
 /// What a command wants done with a recipe before it can be used.
 #[derive(Debug, Clone)]
@@ -25,6 +44,8 @@ pub struct Action {
     pub replace: bool,
     /// Files to download.
     pub download: Vec<HfFileRef>,
+    /// Resolve a vLLM model's file list after confirmation.
+    pub discover: bool,
     /// Ask once before doing it.
     pub ask: bool,
     /// Print the summary (when anything is saved or downloaded, or asked).
@@ -64,17 +85,17 @@ pub struct PinIo<'a> {
 impl Action {
     /// Whether there is anything to save, download or trust.
     pub fn is_needed(&self) -> bool {
-        self.save || !self.download.is_empty() || self.pin.is_some()
+        self.has_files_to_do() || self.pin.is_some()
     }
 
     /// Whether there are files or a recipe to save (the question about them).
     fn has_files_to_do(&self) -> bool {
-        self.save || !self.download.is_empty()
+        self.save || self.discover || !self.download.is_empty()
     }
 
     /// The download size when the recipe states it.
     pub fn download_bytes(&self) -> Option<u64> {
-        if self.download.is_empty() {
+        if self.download.is_empty() && !self.discover {
             None
         } else {
             self.recipe.model.size_bytes
@@ -278,7 +299,7 @@ pub async fn run_step(
         );
     }
     if action.ask && action.has_files_to_do() {
-        let what = match (action.save, action.download.is_empty()) {
+        let what = match (action.save, action.download.is_empty() && !action.discover) {
             (true, false) => "Save this recipe and download its files?",
             (true, true) => "Save this recipe?",
             _ => "Download its files?",
@@ -320,33 +341,79 @@ pub async fn run_step(
             .await
             .map_err(|e| anyhow!("the provider build could not be used: {e}"))?;
     }
-    if action.download.is_empty() {
+    if !action.discover && action.download.is_empty() {
         return Ok(StepOutcome::Done);
     }
+    run_download(action, env, io, cancel).await
+}
 
+async fn run_download(
+    action: &Action,
+    env: &Env,
+    io: &mut StepIo<'_>,
+    cancel: impl Future<Output = ()>,
+) -> Result<StepOutcome> {
     let terminal = io.progress.clone();
-    if terminal.is_none() {
-        let _ = writeln!(
-            io.err,
-            "Downloading {} file(s) from Hugging Face ...",
-            action.download.len()
-        );
-    }
-    let callback: ProgressCallback = match terminal.clone() {
-        Some(draw) => Box::new(move |p| draw(&progress_line(&p))),
-        None => Box::new(|_| {}),
+    let report = || -> ProgressCallback {
+        match terminal.clone() {
+            Some(draw) => Box::new(move |p| draw(&progress_line(&p))),
+            None => Box::new(|_| {}),
+        }
     };
-    // Each reference names the revision it is fetched at (`files::download_refs_at`): the
-    // recipe's, or none for a provider build that fetches at the repository's default.
-    let hint = action.recipe.model.size_bytes;
-    let download = io
-        .downloader
-        .download(&action.download, None, hint, callback);
-    tokio::pin!(download);
-    tokio::pin!(cancel);
-    let result = tokio::select! {
-        result = &mut download => Some(result),
-        () = &mut cancel => None,
+    let announce = |err: &mut dyn Write, count| {
+        if terminal.is_none() {
+            let _ = writeln!(err, "Downloading {count} file(s) from Hugging Face ...");
+        }
+    };
+    let result = if action.discover {
+        let _ = writeln!(io.err, "Discovering files from Hugging Face ...");
+        let download = async {
+            let plan =
+                files::discover_vllm_download(&action.recipe, &env.cache_root, report()).await?;
+            if let Some(plan) = &plan {
+                if let Some(free) = free_disk_bytes(&env.cache_root)
+                    && free < plan.bytes
+                {
+                    return Err(format!(
+                        "not enough disk space: {} bytes needed, {free} free",
+                        plan.bytes
+                    ));
+                }
+                if !plan.missing.is_empty() {
+                    announce(io.err, plan.missing.len());
+                    io.downloader
+                        .download(
+                            &plan.missing,
+                            None,
+                            Some(plan.bytes),
+                            plan.transfer_progress(report()),
+                        )
+                        .await?;
+                }
+            }
+            Ok::<_, String>(plan)
+        };
+        tokio::select! {
+            // Cancel before publishing even if the transfer became ready on the same poll.
+            biased;
+            () = cancel => None,
+            result = download => Some(result.and_then(|plan| {
+                plan.map_or(Ok(()), |plan| plan.finish(&env.cache_root))
+            })),
+        }
+    } else {
+        announce(io.err, action.download.len());
+        // Each reference carries the revision chosen by the plan, if any.
+        let download = io.downloader.download(
+            &action.download,
+            None,
+            action.recipe.model.size_bytes,
+            report(),
+        );
+        tokio::select! {
+            result = download => Some(result),
+            () = cancel => None,
+        }
     };
     if terminal.is_some() {
         let _ = writeln!(io.err);

@@ -65,6 +65,11 @@ pub fn split_parts(path: &str) -> Vec<String> {
     }
 }
 
+/// Whether the file has the name of a part of a split GGUF.
+pub fn is_split_gguf(path: &str) -> bool {
+    split_part_info(path).is_some()
+}
+
 /// True for a part of a split model other than the first.
 pub(crate) fn is_later_part(path: &str) -> bool {
     matches!(split_part_info(path), Some((_, index, _)) if index != 1)

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow, bail};
-use querymt_recipes::document::Recipe;
+use querymt_recipes::document::{Recipe, VLLM_PROVIDER};
 use querymt_recipes::files::{self, State};
 use querymt_recipes::machine::{Fit, fit};
 use querymt_recipes::provider::Pins;
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::list_view::{self, FitText, Layout, ListRow};
 use super::plan::ProviderLoader;
 use super::show::{RunsOn, details, details_json, human_bytes, provider_json, provider_section};
-use super::step::{Action, PinAction, StepIo, StepOutcome, run_step};
+use super::step::{Action, PinAction, StepIo, StepOutcome, plan_download, run_step};
 use super::{Env, Known, Origin, known_state, resolve_reference};
 
 /// How long `list` waits for a stale catalog.
@@ -84,6 +84,7 @@ pub async fn list(
         title: String,
         provider_type: String,
         file: String,
+        snapshot_revision: Option<String>,
         size: Option<u64>,
         state: &'static str,
         fit: Fit,
@@ -102,7 +103,14 @@ pub async fn list(
             id: recipe.id.clone(),
             title: recipe.title.clone(),
             provider_type: recipe.provider.factory.clone(),
-            file: recipe.model.model.path.clone(),
+            file: recipe.model.model.display_name().to_owned(),
+            snapshot_revision: recipe.model.model.file().is_none().then(|| {
+                recipe
+                    .model
+                    .revision
+                    .clone()
+                    .unwrap_or_else(|| "main".into())
+            }),
             size: recipe.model.size_bytes,
             state: match files::state(recipe, &env.cache_root) {
                 State::Ready => "ready",
@@ -116,12 +124,16 @@ pub async fn list(
         let array: Vec<Value> = rows
             .iter()
             .map(|r| {
-                json!({
+                let mut value = json!({
                     "id": r.id, "title": r.title, "provider_type": r.provider_type, "model": r.file,
                     "size_bytes": r.size,
                     "state": r.state, "fit": r.fit.as_str(), "fit_reason": r.fit.reason(),
                     "origin": r.origin,
-                })
+                });
+                if let Some(revision) = &r.snapshot_revision {
+                    value["revision"] = json!(revision);
+                }
+                value
             })
             .collect();
         writeln!(out, "{}", serde_json::to_string_pretty(&array)?)?;
@@ -166,6 +178,15 @@ pub async fn list(
             if hidden == 1 { "it does" } else { "they do" },
             if hidden == 1 { "it" } else { "them" },
         )?;
+    }
+    for row in rows.iter().filter(|row| {
+        querymt_utils::provider_type::provider_base(&row.provider_type) == VLLM_PROVIDER
+    }) {
+        if let Some(revision) = &row.snapshot_revision {
+            writeln!(out, "{}: hf:{} at {revision}", row.id, row.file)?;
+        } else {
+            writeln!(out, "{}: {}", row.id, row.file)?;
+        }
     }
     if !table.is_empty() {
         writeln!(
@@ -309,6 +330,7 @@ pub async fn add(
         save,
         replace,
         download: Vec::new(),
+        discover: false,
         ask: save && !ask.yes,
         show_summary: save,
         provider: None,
@@ -367,8 +389,12 @@ pub async fn pull(
         );
     }
     let save = known == Known::New;
-    let download = files::download_refs(&resolved.recipe, &env.cache_root);
-    let needed = save || !download.is_empty();
+    let (download, discover) = plan_download(
+        &resolved.recipe,
+        &env.cache_root,
+        resolved.recipe.model.revision.as_deref(),
+    );
+    let needed = save || discover || !download.is_empty();
     if needed && !ask.yes && !ask.interactive {
         return Err(no_terminal("downloading the recipe"));
     }
@@ -389,6 +415,7 @@ pub async fn pull(
         save,
         replace: false,
         download,
+        discover,
         ask: needed && !ask.yes,
         show_summary: needed,
         provider: None,
