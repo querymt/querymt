@@ -215,19 +215,38 @@ fn extras_allowed(schema: &Value) -> bool {
 }
 
 /// What a parameter's schema asks for, independent of the format.
+/// What a parameter's schema asks for, independent of the format.
+#[derive(Debug, PartialEq)]
 enum Kind<'a> {
     Text,
     Enum(Vec<&'a str>),
+    /// An enum with a value that is not a string: exactly these JSON values.
+    Values(Vec<&'a Value>),
     Number,
     Bool,
     Null,
     Array,
     Object,
+    /// A `type` list that allows no string: a value of any of these kinds.
+    Union(Vec<Kind<'a>>),
     /// No usable type.
     Any,
 }
 
 fn classify(schema: &Value) -> Kind<'_> {
+    let values = schema.get("enum").and_then(Value::as_array);
+    // An enum lists every value the schema allows, whatever its type says, as in llama.cpp's
+    // schema builder (`common/json-schema.cpp`). An enum of strings only is handled below.
+    if let Some(values) = values.filter(|values| values.iter().any(|v| !v.is_string())) {
+        return Kind::Values(values.iter().collect());
+    }
+    let string_enum = values.is_some_and(|values| !values.is_empty());
+    if let Some(types) = schema.get("type").and_then(Value::as_array)
+        && !string_enum
+        && let Some(kind) = type_union(types)
+    {
+        return kind;
+    }
     let ty = schema.get("type").and_then(Value::as_str);
     match ty {
         Some("string") | None => {
@@ -253,10 +272,70 @@ fn classify(schema: &Value) -> Kind<'_> {
     }
 }
 
+/// A `type` list that allows no string, as llama.cpp reads it: `{"type": [A, B]}` is
+/// `{"anyOf": [{"type": A}, {"type": B}]}`. `None` for a list that allows a string (a value
+/// that may be a string is free text), is empty or names an unknown type; such a list keeps
+/// the free text it had before.
+fn type_union(types: &[Value]) -> Option<Kind<'static>> {
+    let mut kinds = Vec::new();
+    for ty in types {
+        let kind = match ty.as_str()? {
+            "integer" | "number" => Kind::Number,
+            "boolean" => Kind::Bool,
+            "null" => Kind::Null,
+            "array" => Kind::Array,
+            "object" => Kind::Object,
+            _ => return None,
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    match kinds.len() {
+        0 => None,
+        1 => kinds.pop(),
+        _ => Some(Kind::Union(kinds)),
+    }
+}
+
 /// `("a" | "b")` over `values`, each wrapped by `wrap`.
 fn enum_expr<'a>(values: &[&'a str], wrap: impl Fn(&'a str) -> String) -> String {
     let alts = values.iter().map(|v| wrap(v)).collect::<Vec<_>>();
     format!("({})", alts.join(" | "))
+}
+
+/// `(v1 | v2)` over the values of an enum, each spelled by `spell`.
+fn values_expr(values: &[&Value], spell: impl Fn(&Value) -> String) -> String {
+    let alts = values.iter().map(|v| spell(v)).collect::<Vec<_>>();
+    format!("({})", alts.join(" | "))
+}
+
+/// A value as written where values are raw text: a string as it is, any other value as its
+/// JSON, which is how the parsers read it back (`coerce_param_value`).
+fn raw_literal(value: &Value) -> String {
+    match value {
+        Value::String(text) => lark_string(text),
+        other => lark_string(&other.to_string()),
+    }
+}
+
+/// `(a | b)` over the kinds of a type union, each rendered by `each`.
+fn union_expr<'a>(kinds: &[Kind<'a>], each: impl Fn(&Kind<'a>) -> String) -> String {
+    let alts = kinds.iter().map(each).collect::<Vec<_>>();
+    format!("({})", alts.join(" | "))
+}
+
+/// One member of a type union in the generic JSON rules ([`GENERIC_JSON`]).
+fn generic_json(kind: &Kind<'_>) -> String {
+    match kind {
+        Kind::Number => "NUMBER".to_string(),
+        Kind::Bool => "(\"true\" | \"false\")".to_string(),
+        Kind::Null => "\"null\"".to_string(),
+        Kind::Array => "jarray".to_string(),
+        Kind::Object => "jobject".to_string(),
+        // A union holds the kinds above only (`type_union`).
+        _ => "jvalue".to_string(),
+    }
 }
 
 /// One parameter of a list: its complete Lark item and whether it must be present.
@@ -400,6 +479,13 @@ pub(crate) fn qwen_function_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Op
                     Kind::Object => Some(match tier {
                         Tier::Schema => json_schema_expr(d.schema),
                         Tier::Generic => "jobject".to_string(),
+                    }),
+                    Kind::Values(values) => Some(values_expr(&values, raw_literal)),
+                    // JSON of the schema, as llama.cpp's Qwen3-Coder parser writes a value
+                    // that may not be a string.
+                    Kind::Union(kinds) => Some(match tier {
+                        Tier::Schema => json_schema_expr(d.schema),
+                        Tier::Generic => union_expr(&kinds, generic_json),
                     }),
                 };
                 Param {
@@ -599,6 +685,21 @@ pub(crate) fn function_gemma_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> O
                             Kind::Array | Kind::Object => {
                                 format!("esc_t {} esc_t", json_value_expr(d.schema, tier))
                             }
+                            Kind::Values(values) => {
+                                format!("esc_t {} esc_t", values_expr(&values, raw_literal))
+                            }
+                            Kind::Union(kinds) => {
+                                let union = match tier {
+                                    Tier::Schema => json_schema_expr(d.schema),
+                                    Tier::Generic => union_expr(&kinds, |kind| match kind {
+                                        Kind::Number => "NUMBER".to_string(),
+                                        Kind::Bool => "(\"true\" | \"false\")".to_string(),
+                                        Kind::Null => "\"null\"".to_string(),
+                                        _ => json_value_expr(d.schema, tier),
+                                    }),
+                                };
+                                format!("esc_t {union} esc_t")
+                            }
                         };
                         Param {
                             expr: format!("{} WS? \":\" WS? {value}", lark_string(d.name)),
@@ -677,6 +778,15 @@ pub(crate) fn gemma4_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<St
                             Kind::Null => "\"null\"".to_string(),
                             Kind::Array => "garray".to_string(),
                             Kind::Object => "gobject".to_string(),
+                            Kind::Values(values) => values_expr(&values, gemma4_literal),
+                            Kind::Union(kinds) => union_expr(&kinds, |kind| match kind {
+                                Kind::Number => "NUMBER".to_string(),
+                                Kind::Bool => "(\"true\" | \"false\")".to_string(),
+                                Kind::Null => "\"null\"".to_string(),
+                                Kind::Array => "garray".to_string(),
+                                Kind::Object => "gobject".to_string(),
+                                _ => "gvalue".to_string(),
+                            }),
                         };
                         Param {
                             expr: format!("{} WS? \":\" WS? {value}", lark_string(d.name)),
@@ -705,6 +815,39 @@ pub(crate) fn gemma4_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<St
         }
     }
     Some(out)
+}
+
+/// One enum value in Gemma 4's syntax, written compactly: strings in the string delimiters,
+/// keys bare. An object with a key that is not an identifier, which [`gemma4_lark`]'s `gmember`
+/// cannot spell, is any object.
+fn gemma4_literal(value: &Value) -> String {
+    let seq = |open: &str, items: Vec<String>, close: &str| {
+        let mut parts = vec![lark_string(open)];
+        parts.push(items.join(" \",\" "));
+        parts.push(lark_string(close));
+        parts.retain(|part| !part.is_empty());
+        parts.join(" ")
+    };
+    let ident = |key: &str| {
+        let mut chars = key.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    match value {
+        Value::String(text) => format!("q_t {} q_t", lark_string(text)),
+        Value::Array(items) => seq("[", items.iter().map(gemma4_literal).collect(), "]"),
+        Value::Object(map) if map.keys().all(|key| ident(key)) => seq(
+            "{",
+            map.iter()
+                .map(|(key, value)| format!("{} \":\" {}", lark_string(key), gemma4_literal(value)))
+                .collect(),
+            "}",
+        ),
+        Value::Object(_) => "gobject".to_string(),
+        other => lark_string(&other.to_string()),
+    }
 }
 
 /// Inkling format, after `<|content_invoke_tool_json|>`:
@@ -832,6 +975,11 @@ fn tagged_value(schema: &Value, tier: Tier, close: &str) -> String {
         Kind::Object => match tier {
             Tier::Schema => format!("{} {close}", json_schema_expr(schema)),
             Tier::Generic => format!("jobject {close}"),
+        },
+        Kind::Values(values) => format!("{} {close}", values_expr(&values, raw_literal)),
+        Kind::Union(kinds) => match tier {
+            Tier::Schema => format!("{} {close}", json_schema_expr(schema)),
+            Tier::Generic => format!("{} {close}", union_expr(&kinds, generic_json)),
         },
     }
 }
@@ -1583,6 +1731,395 @@ mod tests {
             let stranger = format!("{glob}{}{write}", header("user"));
             assert!(!vocab.accepts(&lark, &stranger), "{tier:?}: {stranger:?}");
         }
+    }
+
+    /// Schemas the grammars supported before type unions and enums of other than strings: every
+    /// kind of parameter, and the union with `"string"` that already was free text.
+    fn existing_tools() -> Vec<Tool> {
+        let mut tools = tools();
+        tools.push(tool(
+            "every_kind",
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "choice": {"type": "string", "enum": ["a", "b c", "<x>"]},
+                    "untyped_choice": {"enum": ["on", "off"]},
+                    "int": {"type": "integer"},
+                    "num": {"type": "number"},
+                    "flag": {"type": "boolean"},
+                    "nothing": {"type": "null"},
+                    "list": {"type": "array", "items": {"type": "string"}},
+                    "map": {"type": "object", "properties": {"k": {"type": "integer"}}},
+                    "any": {},
+                    "odd": {"type": "foo"},
+                    "maybe_text": {"type": ["string", "null"]},
+                    "maybe_choice": {"type": ["string", "null"], "enum": ["x", "y"]}
+                },
+                "required": ["text", "int"]
+            }),
+        ));
+        tools
+    }
+
+    /// Every grammar the schemas of [`existing_tools`] and [`closed_tools`] produce: each Lark
+    /// format in both tiers, and the GBNF of each format.
+    fn existing_grammars() -> String {
+        let mut out = String::new();
+        for set in [existing_tools(), closed_tools()] {
+            each_case(|case, vocab| {
+                for tier in [Tier::Schema, Tier::Generic] {
+                    let lark = case.lark(vocab, &set, tier);
+                    let _ = writeln!(out, "## lark {:?} {tier:?}\n{lark}", case.format);
+                }
+                let gbnf = case.format.grammar(&set).expect("gbnf grammar");
+                let _ = writeln!(out, "## gbnf {:?}\n{}", case.format, gbnf.grammar);
+            });
+        }
+        out
+    }
+
+    /// The grammars of schemas that worked before stay byte for byte what they were. The file
+    /// was written by the code before type unions and enums of other than strings were handled;
+    /// `QMT_UPDATE_GRAMMAR_FIXTURE=1` rewrites it.
+    #[test]
+    fn existing_schemas_keep_their_grammars() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/tools/testdata/existing_grammars.txt"
+        );
+        let now = existing_grammars();
+        if std::env::var_os("QMT_UPDATE_GRAMMAR_FIXTURE").is_some() {
+            std::fs::write(path, &now).expect("write fixture");
+        }
+        let pinned = std::fs::read_to_string(path).expect("read fixture");
+        if let Some((i, (a, b))) = pinned
+            .lines()
+            .zip(now.lines())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+        {
+            panic!("line {}: was\n{a}\nis now\n{b}", i + 1);
+        }
+        assert_eq!(pinned.lines().count(), now.lines().count());
+    }
+
+    #[test]
+    fn classify_reads_type_unions_and_enums_of_other_values() {
+        let (one, three, t, f, null, auto) = (
+            json!(1),
+            json!(3),
+            json!(true),
+            json!(false),
+            Value::Null,
+            json!("auto"),
+        );
+        for (schema, kind) in [
+            (
+                json!({"type": ["integer", "null"]}),
+                Kind::Union(vec![Kind::Number, Kind::Null]),
+            ),
+            (
+                json!({"type": ["integer", "number", "null"]}),
+                Kind::Union(vec![Kind::Number, Kind::Null]),
+            ),
+            (
+                json!({"type": ["array", "object", "boolean"]}),
+                Kind::Union(vec![Kind::Array, Kind::Object, Kind::Bool]),
+            ),
+            (json!({"type": ["integer"]}), Kind::Number),
+            (
+                json!({"type": "integer", "enum": [1, 3]}),
+                Kind::Values(vec![&one, &three]),
+            ),
+            // The enum decides, as in llama.cpp: null is not one of its values.
+            (
+                json!({"type": ["integer", "null"], "enum": [1, 3]}),
+                Kind::Values(vec![&one, &three]),
+            ),
+            (json!({"enum": [true, false]}), Kind::Values(vec![&t, &f])),
+            (
+                json!({"enum": ["auto", 1, null]}),
+                Kind::Values(vec![&auto, &one, &null]),
+            ),
+            // As before: a union with a string is free text, a string enum stays one.
+            (json!({"type": ["string", "null"]}), Kind::Any),
+            (
+                json!({"type": ["integer", "null"], "enum": ["a"]}),
+                Kind::Enum(vec!["a"]),
+            ),
+            (json!({"type": "integer", "enum": ["1"]}), Kind::Number),
+            // Lists llama.cpp refuses (empty, unknown or non-string types) keep free text.
+            (json!({"type": []}), Kind::Any),
+            (json!({"type": ["integer", "foo"]}), Kind::Any),
+            (json!({"type": ["integer", 7]}), Kind::Any),
+            (json!({"type": "integer", "enum": []}), Kind::Number),
+        ] {
+            assert_eq!(classify(&schema), kind, "{schema}");
+        }
+    }
+
+    /// A tool with every new case: a nullable integer, an integer enum, a boolean enum, a mixed
+    /// enum and a nullable array.
+    fn union_tools() -> Vec<Tool> {
+        vec![tool(
+            "pick",
+            json!({
+                "type": "object",
+                "properties": {
+                    "count": {"type": ["integer", "null"]},
+                    "level": {"type": "integer", "enum": [1, 2, 3]},
+                    "flag": {"enum": [true, false]},
+                    "mixed": {"enum": ["auto", 0, null]},
+                    "list": {"type": ["array", "null"], "items": {"type": "integer"}},
+                    // What schemars writes for an `Option<u32>` argument of a Rust tool.
+                    "limit": {"type": ["integer", "null"], "format": "uint32", "minimum": 0}
+                },
+                "required": ["count"],
+                "additionalProperties": false
+            }),
+        )]
+    }
+
+    fn pick(arg: Option<(&'static str, Value)>, count: Value) -> Vec<(&'static str, Value)> {
+        let mut args = vec![("count", count)];
+        args.extend(arg);
+        args
+    }
+
+    /// Valid calls of [`union_tools`]: accepted by the schema tier of every format (and the
+    /// generic one), and parsed back to the same arguments.
+    fn valid_union_calls() -> Vec<Vec<(&'static str, Value)>> {
+        vec![
+            pick(None, json!(5)),
+            pick(None, json!(-12)),
+            pick(None, Value::Null),
+            pick(Some(("level", json!(1))), json!(0)),
+            pick(Some(("level", json!(3))), Value::Null),
+            pick(Some(("flag", json!(true))), json!(1)),
+            pick(Some(("flag", json!(false))), json!(1)),
+            pick(Some(("mixed", json!("auto"))), json!(1)),
+            pick(Some(("mixed", json!(0))), json!(1)),
+            pick(Some(("mixed", Value::Null)), json!(1)),
+            pick(Some(("list", json!([1, 2]))), json!(1)),
+            pick(Some(("list", Value::Null)), json!(1)),
+            pick(Some(("limit", json!(30))), json!(1)),
+            pick(Some(("limit", Value::Null)), json!(1)),
+        ]
+    }
+
+    /// Calls of [`union_tools`] the schema does not allow, in a way every format can see.
+    fn invalid_union_calls() -> Vec<Vec<(&'static str, Value)>> {
+        vec![
+            pick(None, json!("five")),
+            pick(None, json!(true)),
+            pick(None, json!([1])),
+            pick(Some(("level", json!(4))), json!(1)),
+            pick(Some(("level", json!(0))), json!(1)),
+            pick(Some(("level", Value::Null)), json!(1)),
+            pick(Some(("flag", json!("yes"))), json!(1)),
+            pick(Some(("flag", Value::Null)), json!(1)),
+            pick(Some(("mixed", json!("manual"))), json!(1)),
+            pick(Some(("mixed", json!(1))), json!(1)),
+            pick(Some(("list", json!("none"))), json!(1)),
+            pick(Some(("limit", json!("all"))), json!(1)),
+        ]
+    }
+
+    #[test]
+    fn type_unions_and_enums_of_other_values_follow_the_schema() {
+        let tools = union_tools();
+        each_case(|case, vocab| {
+            let schema = case.lark(vocab, &tools, Tier::Schema);
+            for args in valid_union_calls() {
+                let body = case.call("pick", &args);
+                assert!(
+                    vocab.accepts(&schema, &body),
+                    "{:?} refuses {body:?}\n{schema}",
+                    case.format
+                );
+                let expected = Value::Object(
+                    args.iter()
+                        .map(|(k, v)| (k.to_string(), v.clone()))
+                        .collect(),
+                );
+                assert_eq!(
+                    case.parsed(&tools, &body),
+                    Some(expected),
+                    "{:?}: {body:?}",
+                    case.format
+                );
+            }
+            for args in invalid_union_calls() {
+                let body = case.call("pick", &args);
+                assert!(
+                    !vocab.accepts(&schema, &body),
+                    "{:?} accepts {body:?}\n{schema}",
+                    case.format
+                );
+            }
+            // The generic tier accepts every valid call. It types values where the GBNF does
+            // (Qwen XML-function, Flint, Muse Glimmer), and refuses the same invalid calls there.
+            let generic = case.lark(vocab, &tools, Tier::Generic);
+            for args in valid_union_calls() {
+                let body = case.call("pick", &args);
+                assert!(
+                    vocab.accepts(&generic, &body),
+                    "{:?} generic refuses {body:?}\n{generic}",
+                    case.format
+                );
+            }
+            if matches!(
+                case.format,
+                ToolFormat::QwenFunction | ToolFormat::Flint | ToolFormat::MuseGlimmer
+            ) {
+                for args in invalid_union_calls() {
+                    let body = case.call("pick", &args);
+                    assert!(
+                        !vocab.accepts(&generic, &body),
+                        "{:?} generic accepts {body:?}\n{generic}",
+                        case.format
+                    );
+                }
+            }
+        });
+    }
+
+    /// An enum value that is not a string comes back as that value, also where the type allows
+    /// a string, and a composite enum value allows that value only.
+    #[test]
+    fn mixed_and_composite_enum_values_round_trip() {
+        let tools = vec![tool(
+            "opt",
+            json!({
+                "type": "object",
+                "properties": {
+                    "m": {"type": ["string", "integer"], "enum": ["auto", 0]},
+                    "shape": {"enum": ["none", [1, 2], {"k": true}]}
+                }
+            }),
+        )];
+        each_case(|case, vocab| {
+            let schema = case.lark(vocab, &tools, Tier::Schema);
+            // Gemma 4 writes objects with bare keys; its object literal is checked below.
+            let gemma4 = case.format == ToolFormat::Gemma4;
+            let mut valid = vec![
+                ("m", json!("auto")),
+                ("m", json!(0)),
+                ("shape", json!("none")),
+                ("shape", json!([1, 2])),
+            ];
+            if !gemma4 {
+                valid.push(("shape", json!({"k": true})));
+            }
+            for arg in valid {
+                let body = case.call("opt", std::slice::from_ref(&arg));
+                assert!(
+                    vocab.accepts(&schema, &body),
+                    "{:?} refuses {body:?}\n{schema}",
+                    case.format
+                );
+                assert_eq!(
+                    case.parsed(&tools, &body),
+                    Some(json!({arg.0: arg.1})),
+                    "{:?}: {body:?}",
+                    case.format
+                );
+            }
+            let mut invalid = vec![
+                ("m", json!(1)),
+                ("shape", json!([2])),
+                ("shape", json!([])),
+                ("shape", json!([1, 2, 3])),
+            ];
+            if !gemma4 {
+                invalid.push(("shape", json!({"k": false})));
+            }
+            for arg in invalid {
+                let body = case.call("opt", &[arg]);
+                assert!(
+                    !vocab.accepts(&schema, &body),
+                    "{:?} accepts {body:?}\n{schema}",
+                    case.format
+                );
+            }
+        });
+        let vocab = Vocab::new(CASES[5].specials);
+        let lark = CASES[5].lark(&vocab, &tools, Tier::Schema);
+        assert!(vocab.accepts(&lark, "call:opt{shape:{k:true}}<tool_call|>"));
+        assert!(!vocab.accepts(&lark, "call:opt{shape:{k:false}}<tool_call|>"));
+        assert!(!vocab.accepts(&lark, "call:opt{shape:{j:true}}<tool_call|>"));
+    }
+
+    /// Where a value is JSON of its schema (the schema tier of every format but Gemma 4, whose
+    /// scalars have their own syntax), `integer` is an integer.
+    #[test]
+    fn schema_tier_keeps_integer_unions_integral() {
+        let tools = union_tools();
+        each_case(|case, vocab| {
+            let schema = case.lark(vocab, &tools, Tier::Schema);
+            let body = case.call("pick", &pick(None, json!(1.5)));
+            let refused = !vocab.accepts(&schema, &body);
+            assert_eq!(
+                refused,
+                case.format != ToolFormat::Gemma4,
+                "{:?}: {body:?}",
+                case.format
+            );
+        });
+    }
+
+    /// Schemas llama.cpp refuses (an empty or unknown `type` list) come from tools that worked
+    /// with older versions: they keep a grammar, with free text for the value as before.
+    #[test]
+    fn type_lists_llama_cpp_refuses_stay_free_text() {
+        let tools = vec![tool(
+            "legacy",
+            json!({
+                "type": "object",
+                "properties": {
+                    "a": {"type": []},
+                    "b": {"type": ["integer", "foo"]},
+                    "c": {"type": ["string", "null"]}
+                },
+                "required": ["a", "b", "c"]
+            }),
+        )];
+        each_case(|case, vocab| {
+            // Free text in the formats that write raw values; any JSON in the others.
+            let value = match case.format {
+                ToolFormat::QwenFunction | ToolFormat::Flint | ToolFormat::MuseGlimmer => {
+                    json!("not a number")
+                }
+                _ => json!("x"),
+            };
+            let args = [
+                ("a", value.clone()),
+                ("b", value.clone()),
+                ("c", value.clone()),
+            ];
+            let body = case.call("legacy", &args);
+            // The JSON formats give the whole schema to llguidance's `%json`, which refuses an
+            // unknown type when the grammar is compiled; the provider then uses the generic tier
+            // (`uncompilable_schema_falls_back_to_generic_grammar` in the sampler).
+            let json_schema = matches!(
+                case.format,
+                ToolFormat::Qwen3 | ToolFormat::Ministral3 | ToolFormat::Lfm2 | ToolFormat::Inkling
+            );
+            let tiers: &[Tier] = if json_schema {
+                &[Tier::Generic]
+            } else {
+                &[Tier::Schema, Tier::Generic]
+            };
+            for &tier in tiers {
+                let lark = case.lark(vocab, &tools, tier);
+                assert!(
+                    vocab.accepts(&lark, &body),
+                    "{:?} {tier:?} refuses {body:?}\n{lark}",
+                    case.format
+                );
+            }
+        });
     }
 
     #[test]
