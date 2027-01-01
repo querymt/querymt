@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Opt-in speech service.** `[services.speech]` in the application configuration
+  selects native transcription and an independent one-shot synthesis target.
+  ACP clients can submit WAV recordings and request synthesis without a chat
+  session. Transcription was tested with Izwi; HTTP transcription is not supported yet.
 - **BREAKING (configuration):** serving `qmtcode` now reads `config.toml` from
   its configuration directory at startup. Only `[services]` is defined; the
   file is optional and separate from profile input.

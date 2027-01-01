@@ -4,7 +4,7 @@ use base64::Engine;
 use izwi_core::audio::{AudioEncoder, AudioFormat};
 use izwi_core::{
     Error as IzwiError, GenerationConfig, GenerationRequest, ModelVariant, RuntimeService,
-    parse_tts_model_variant, resolve_asr_model_variant,
+    parse_tts_model_variant,
 };
 use querymt::chat::{ChatCall, ChatOutput, ChatProvider};
 use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
@@ -21,6 +21,8 @@ pub(crate) struct IzwiProvider {
     /// onto [`izwi_rt`] via `spawn` so that izwi-core's internal
     /// `tokio::spawn` / `reqwest::Client` usage lands on a runtime it owns.
     runtime: Arc<RuntimeService>,
+    /// The pinned runtime uses a shared active variant for TTS generation.
+    tts_selection: Arc<tokio::sync::Mutex<()>>,
     /// Dedicated tokio runtime for izwi-core.
     ///
     /// izwi-core internally uses `tokio::spawn` (step-driver loop),
@@ -47,6 +49,7 @@ impl IzwiProvider {
         Ok(Self {
             cfg,
             runtime: Arc::new(runtime),
+            tts_selection: Arc::default(),
             izwi_rt: Arc::new(izwi_rt),
         })
     }
@@ -72,6 +75,7 @@ impl IzwiProvider {
                 return Ok(Self {
                     cfg,
                     runtime: Arc::clone(&cached.runtime),
+                    tts_selection: Arc::clone(&cached.tts_selection),
                     izwi_rt: Arc::clone(&cached.izwi_rt),
                 });
             }
@@ -89,15 +93,18 @@ impl IzwiProvider {
         };
 
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let tts_selection = Arc::new(tokio::sync::Mutex::new(()));
         *guard = Some(CachedRuntime {
             key,
             runtime: Arc::clone(&runtime),
+            tts_selection: Arc::clone(&tts_selection),
             izwi_rt: Arc::clone(&izwi_rt),
         });
 
         Ok(Self {
             cfg,
             runtime,
+            tts_selection,
             izwi_rt,
         })
     }
@@ -240,16 +247,23 @@ impl LLMProvider for IzwiProvider {
         }
 
         let model = self.resolve_stt_model(req);
-        let variant = resolve_asr_model_variant(Some(model.as_str()));
+        let variant = explicit_asr_variant(&model)?;
         let audio_base64 = base64::engine::general_purpose::STANDARD.encode(&req.audio);
         let language = req.language.clone();
         let runtime = Arc::clone(&self.runtime);
+        let tts_selection = Arc::clone(&self.tts_selection);
         let auto_download = self.cfg.auto_download;
 
         self.on_izwi_rt(async move {
-            ensure_model_loaded(&runtime, auto_download, variant).await?;
+            // Loading a joint audio-chat model can also change the active TTS variant.
+            if variant.is_audio_chat() {
+                let _selection = tts_selection.lock().await;
+                ensure_model_loaded(&runtime, auto_download, variant).await?;
+            } else {
+                ensure_model_loaded(&runtime, auto_download, variant).await?;
+            }
             let transcription = runtime
-                .asr_transcribe(&audio_base64, Some(model.as_str()), language.as_deref())
+                .asr_transcribe(&audio_base64, Some(variant.dir_name()), language.as_deref())
                 .await
                 .map_err(map_izwi_error)?;
             Ok(stt::SttResponse {
@@ -272,12 +286,14 @@ impl LLMProvider for IzwiProvider {
         let audio_format = self.resolve_audio_format(req)?;
         let generation = self.build_generation_request(req);
         let runtime = Arc::clone(&self.runtime);
+        let tts_selection = Arc::clone(&self.tts_selection);
         let auto_download = self.cfg.auto_download;
 
         self.on_izwi_rt(async move {
+            let _selection = tts_selection.lock().await;
             ensure_model_loaded(&runtime, auto_download, variant).await?;
             let output = runtime.generate(generation).await.map_err(map_izwi_error)?;
-            let encoder = runtime.audio_encoder().await;
+            let encoder = AudioEncoder::new(output.sample_rate, 1);
             let audio = encoder
                 .encode(&output.samples, audio_format)
                 .map_err(map_izwi_error)?;
@@ -331,6 +347,7 @@ impl RuntimeCacheKey {
 pub(crate) struct CachedRuntime {
     pub key: RuntimeCacheKey,
     pub runtime: Arc<RuntimeService>,
+    tts_selection: Arc<tokio::sync::Mutex<()>>,
     pub izwi_rt: Arc<tokio::runtime::Runtime>,
 }
 
@@ -377,6 +394,37 @@ fn parse_audio_format(raw: &str) -> Result<AudioFormat, LLMError> {
     }
 }
 
+fn explicit_asr_variant(model: &str) -> Result<ModelVariant, LLMError> {
+    // The pinned runtime's convenience resolver can silently substitute Parakeet.
+    let model = model.trim();
+    let model = if model.eq_ignore_ascii_case("Qwen3-ASR-0.6B") {
+        ModelVariant::Qwen3Asr06BGguf.dir_name()
+    } else if model.eq_ignore_ascii_case("Qwen3-ASR-1.7B") {
+        ModelVariant::Qwen3Asr17BGguf.dir_name()
+    } else {
+        model
+    };
+    ModelVariant::all()
+        .iter()
+        .copied()
+        .find(|variant| {
+            let repo = variant.repo_id();
+            variant.is_enabled()
+                && (variant.is_asr() || variant.is_voxtral() || variant.is_audio_chat())
+                && [
+                    variant.dir_name(),
+                    variant.display_name(),
+                    repo,
+                    repo.rsplit('/').next().unwrap_or(repo),
+                ]
+                .iter()
+                .any(|name| model.eq_ignore_ascii_case(name))
+        })
+        .ok_or_else(|| {
+            LLMError::InvalidRequest("unknown or unsupported Izwi transcription model".into())
+        })
+}
+
 fn map_izwi_error(err: IzwiError) -> LLMError {
     match err {
         IzwiError::InvalidInput(message) => LLMError::InvalidRequest(message),
@@ -387,9 +435,65 @@ fn map_izwi_error(err: IzwiError) -> LLMError {
 
 #[cfg(test)]
 mod tests {
-    use super::{IzwiProvider, parse_audio_format};
+    use super::{IzwiProvider, explicit_asr_variant, parse_audio_format};
     use izwi_core::ModelVariant;
     use izwi_core::audio::AudioFormat;
+
+    #[test]
+    fn validate_the_selected_targets() {
+        for (name, variant) in [
+            ("Qwen3-ASR-0.6B", ModelVariant::Qwen3Asr06BGguf),
+            ("Qwen3-ASR-1.7B-GGUF", ModelVariant::Qwen3Asr17BGguf),
+            ("Whisper-Large-v3-Turbo", ModelVariant::WhisperLargeV3Turbo),
+        ] {
+            assert_eq!(explicit_asr_variant(name).unwrap(), variant);
+        }
+        for name in ["", "Qwen3-ASR-9B", "unknown", "Kokoro-82M"] {
+            assert!(explicit_asr_variant(name).is_err());
+        }
+    }
+
+    #[test]
+    fn listen_to_a_synthesized_result_selects_nondefault_model_and_preset() {
+        use querymt::LLMProvider;
+        use querymt::tts::{TtsRequest, VoiceConfig};
+
+        let provider = IzwiProvider::new(crate::IzwiConfig {
+            backend: Some("cpu".into()),
+            auto_download: false,
+            voice: Some("default-voice".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let baseline = TtsRequest::new().text("Synthetic check").format("wav");
+        assert_eq!(
+            provider.resolve_tts_model(&baseline),
+            "Qwen3-TTS-12Hz-0.6B-Base-4bit"
+        );
+        assert_eq!(
+            provider
+                .build_generation_request(&baseline)
+                .config
+                .options
+                .speaker
+                .as_deref(),
+            Some("default-voice")
+        );
+        let request = baseline
+            .model("Kokoro-82M")
+            .voice_config(VoiceConfig::preset("af_heart"));
+        let variant =
+            izwi_core::parse_tts_model_variant(&provider.resolve_tts_model(&request)).unwrap();
+        assert_eq!(variant.dir_name(), "Kokoro-82M");
+        let options = provider.build_generation_request(&request).config.options;
+        assert_eq!(options.speaker.as_deref(), Some("af_heart"));
+        assert_eq!(options.voice.as_deref(), Some("af_heart"));
+        let unsupported = request.model("not-a-synthesis-model");
+        assert!(matches!(
+            futures::executor::block_on(provider.speech(&unsupported)),
+            Err(querymt::error::LLMError::InvalidRequest(_))
+        ));
+    }
 
     #[test]
     fn parses_audio_formats() {

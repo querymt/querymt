@@ -182,6 +182,8 @@ async fn stdio_fixture() {
     }
     let catalog = if mode == "empty" {
         ServiceCatalog::default()
+    } else if mode == "speech" {
+        speech_catalog(&infra)
     } else {
         populated(&Arc::new(Probe::default()))
     };
@@ -211,7 +213,12 @@ async fn agent(infra: &AgentInfra, registry: Option<ServiceRegistry>) -> Agent {
 
 async fn both(mode: &str, check: impl AsyncFn(&mut Client)) {
     let (dir, infra) = infra().await;
-    std::fs::write(dir.path().join("config.toml"), CONFIG).unwrap();
+    let settings = if mode == "speech" {
+        SPEECH_CONFIG
+    } else {
+        CONFIG
+    };
+    std::fs::write(dir.path().join("config.toml"), settings).unwrap();
     let mut stdio = Client::stdio(
         dir.path(),
         mode,
@@ -227,11 +234,18 @@ async fn both(mode: &str, check: impl AsyncFn(&mut Client)) {
                 .start(&infra, toml::Table::new())
                 .await,
         ),
-        _ => Some(
-            populated(&Arc::new(Probe::default()))
-                .start(&infra, config::load_file(&dir.path().join("config.toml")))
-                .await,
-        ),
+        _ => {
+            let catalog = if mode == "speech" {
+                speech_catalog(&infra)
+            } else {
+                populated(&Arc::new(Probe::default()))
+            };
+            Some(
+                catalog
+                    .start(&infra, config::load_file(&dir.path().join("config.toml")))
+                    .await,
+            )
+        }
     };
     let agent = agent(&infra, host.as_ref().map(Host::handle)).await;
     let mut ws = Client::ws(&agent).await;
@@ -243,6 +257,23 @@ async fn both(mode: &str, check: impl AsyncFn(&mut Client)) {
         finish_stops(host.begin_shutdown()).await;
     }
     agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn speech_call_on_both_transports() {
+    both("speech", async |client| {
+        let reply = client
+            .result(
+                CALL,
+                json!({"service":"speech","operation":"transcribe","input":recording_input()}),
+            )
+            .await;
+        assert_eq!(
+            reply["output"],
+            json!({"segment":7,"text":"recognized","final":true})
+        );
+    })
+    .await;
 }
 
 fn call(operation: &str, input: Value) -> Value {
