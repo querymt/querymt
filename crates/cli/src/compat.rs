@@ -8,7 +8,7 @@ use querymt::LLMProvider;
 use querymt::chat::{
     ChatCall, ChatMessage, ChatMessagePartDelta, ChatOutput, ChatOutputStatus, ChatProvider,
     ChatStream, ChatStreamAccumulator, FunctionTool, GenerationOptions, StreamChunk,
-    StructuredStreamEvent, Tool, ToolResult,
+    StructuredStreamEvent, Tool, ToolResult, chunk_is_terminal,
 };
 use querymt::dynamic::PluginRegistryDynamicExt;
 use querymt::error::{LLMError, ProviderErrorKind, TransportErrorKind};
@@ -21,8 +21,7 @@ use tokio::time::timeout;
 use url::Url;
 
 use crate::cli_args::CliArgs;
-use crate::provider::{get_provider_info, split_provider};
-use crate::utils::get_provider_api_key;
+use crate::provider::{get_api_key, get_provider_info, split_provider};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -211,9 +210,38 @@ impl Probe {
             .ok_or_else(|| anyhow!("Specify a valid model with --model"))?;
         let custom = selection.custom;
         let mut config = json!({"model": model, "max_tokens": MAX_TOKENS});
-        if let Some((url, _)) = &custom {
-            entry.config = Some([("base_url".into(), toml::Value::String(url.to_string()))].into());
-            config["base_url"] = json!(url.as_str());
+        let base = match &custom {
+            Some((url, _)) => Some(url.as_str()),
+            None => settings
+                .get("base_url")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .ok_or_else(|| anyhow!("Invalid configured provider address"))
+                })
+                .transpose()?,
+        };
+        let address = base
+            .map(|base| {
+                let url =
+                    Url::parse(base).map_err(|_| anyhow!("Invalid configured provider address"))?;
+                if !matches!(url.scheme(), "http" | "https")
+                    || !url.has_host()
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                    || url.query().is_some()
+                    || url.fragment().is_some()
+                {
+                    bail!("Invalid configured provider address");
+                }
+                Ok(url.origin().ascii_serialization())
+            })
+            .transpose()?;
+        if let Some(base) = base {
+            entry.config = Some([("base_url".into(), toml::Value::String(base.into()))].into());
+            config["base_url"] = json!(base);
+        }
+        if custom.is_some() {
             config["auth_type"] = json!("api_key");
         }
         let name = selection.provider;
@@ -227,33 +255,24 @@ impl Probe {
         let factory = registry.get(&name).await.ok_or_else(|| {
             anyhow!("Setup could not download, verify or load the official plugin")
         })?;
-        let http = factory
-            .as_http()
-            .ok_or_else(|| anyhow!("Compatibility checks require an HTTP provider plugin"))?;
+        if factory.as_http().is_none() {
+            bail!("Compatibility checks require an HTTP provider plugin");
+        }
         let compatible = custom.is_some();
-        let (address, key) = if let Some((url, key)) = custom {
-            (Some(url.origin().ascii_serialization()), Some(key))
+        let key = if let Some((_, key)) = &custom {
+            Some(key.clone())
+        } else if let Some(value) = settings.get("api_key") {
+            Some(value.as_str().filter(|key| valid_key(key)).ok_or_else(|| {
+                anyhow!("No valid provider credential found; set the provider API key or sign in again")
+            })?.to_owned())
+        } else if base.is_none() {
+            get_api_key(&name, args, &registry).await
         } else {
-            let key = if let Some(key) = settings
-                .get("api_key")
-                .and_then(toml::Value::as_str)
-                .filter(|key| !key.is_empty())
-            {
-                Some(key.to_owned())
-            } else {
-                get_provider_api_key(&name, http)
-                    .await
-                    .or_else(|| std::env::var(http.api_key_name()?).ok())
-            };
-            if key.as_deref().is_some_and(|key| !valid_key(key))
-                || (key.is_none() && http.api_key_name().is_some())
-            {
-                bail!(
-                    "No valid provider credential found; set the provider API key or sign in again"
-                );
-            }
-            (None, key)
+            None
         };
+        if key.as_deref().is_some_and(|key| !valid_key(key)) {
+            bail!("No valid provider credential found; set the provider API key or sign in again");
+        }
         if let Some(key) = &key {
             config["api_key"] = json!(key);
         }
@@ -262,8 +281,8 @@ impl Probe {
         let config = builder
             .prune_for_factory(factory.as_ref())
             .map_err(|_| anyhow!("Could not resolve provider settings"))?;
-        if compatible && config.pruned_config.get("base_url").is_none() {
-            bail!("The official OpenAI plugin did not accept the custom address");
+        if base.is_some() && config.pruned_config.get("base_url").is_none() {
+            bail!("The official {name} plugin did not accept the custom address");
         }
         let origin = OnceLock::new();
         if let Some(address) = address {
@@ -309,6 +328,7 @@ impl Probe {
         match response.status().as_u16() {
             405 | 501 => return Ok(Outcome::No("no list operation")),
             404 => return Ok(Outcome::Unknown("list not found")),
+            401 | 403 => return Ok(Outcome::Unknown("auth rejected")),
             _ => {}
         }
         let model = self.model.clone();
@@ -542,8 +562,7 @@ async fn collect_stream(mut stream: ChatStream) -> Result<(ChatOutput, usize), L
         {
             deltas += 1;
         }
-        // Legacy Chat Completions can emit Done at both finish_reason and [DONE].
-        if !accumulator.is_structured() && matches!(chunk, StreamChunk::Done { .. }) {
+        if chunk_is_terminal(&chunk) {
             break;
         }
     }
@@ -763,7 +782,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_projections_do_not_count_as_extra_deltas() {
+    async fn structured_terminal_finishes_an_open_stream_without_counting_projections() {
         let event = |value| StreamChunk::Structured(serde_json::from_value(value).unwrap());
         let message = |text| json!({"type":"message", "role":"Assistant", "parts":[{"type":"text", "text":text}]});
         let chunks = [
@@ -776,8 +795,10 @@ mod tests {
             event(json!({"type":"item_completed", "output_index":0, "item":message("hello")})),
             event(json!({"type":"response_terminal", "status":"completed"})),
         ];
-        let (output, deltas) = collect_stream(Box::pin(futures::stream::iter(chunks.map(Ok))))
+        let stream = futures::stream::iter(chunks.map(Ok)).chain(futures::stream::pending());
+        let (output, deltas) = timeout(Duration::from_secs(1), collect_stream(Box::pin(stream)))
             .await
+            .expect("semantic terminal should stop collection before EOF")
             .unwrap();
         assert_eq!(deltas, 1);
         assert_eq!(output.text().as_deref(), Some("hello"));
