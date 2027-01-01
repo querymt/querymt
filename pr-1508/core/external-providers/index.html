@@ -1919,7 +1919,7 @@
 <tr>
 <td><a href="https://developers.openai.com/codex">Codex</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
 <td><code>codex</code>: <code>qmt auth login codex</code></td>
-<td>Unverified</td>
+<td>Not measured (from QueryMT's own catalog)</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
@@ -1927,14 +1927,14 @@
 <tr>
 <td><a href="https://docs.x.ai/docs">xAI</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
 <td><code>xai</code>: <code>XAI_API_KEY</code> or <code>qmt auth login xai</code></td>
-<td>Unverified</td>
+<td>Not measured (model not in the provider's remote list)</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
 </tr>
 </tbody>
 </table>
-<p>Anthropic's <code>claude-haiku-4-5-20251001</code> passed 4 of 4 checks and streamed 4 pieces of assistant text. Codex's <code>gpt-5.6-luna</code> and xAI's <code>grok-composer-2.5-fast</code> each passed 3 of 4 checks and streamed 12 pieces. All three returned a chat reply and used the built-in test tool's result in a final answer. The recorded output did not retain the model-list results for Codex or xAI, so their exact verdicts are unverified.</p>
+<p>Anthropic's <code>claude-haiku-4-5-20251001</code> passed 4 of 4 checks and streamed 4 pieces of assistant text. Codex's <code>gpt-5.6-luna</code> and xAI's <code>grok-composer-2.5-fast</code> each passed 3 of 4 checks and streamed 12 pieces. All three returned a chat reply and used the built-in test tool's result in a final answer. The xAI plugin can add the model locally, but the model-list check requires its ID in the provider response.</p>
 <h2 id="plugin-available-not-tested-yet">Plugin available, not tested yet</h2>
 <p>These plugins are available in QueryMT. No live result is posted here for them.</p>
 <table>
