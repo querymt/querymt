@@ -8,6 +8,8 @@ QueryMT connects to remote HTTP APIs and local HTTP services through plugins. Se
 |---|---|---|---|---|---|
 | [Anthropic](https://docs.anthropic.com/en/api/overview) | `anthropic`: `ANTHROPIC_API_KEY` or `qmt auth login anthropic` | Yes | Yes | Yes | Yes |
 | [Codex](https://developers.openai.com/codex) | `codex`: `qmt auth login codex` | Not measured | Yes | Yes | Yes |
+| [Groq](https://console.groq.com/docs/overview) | `groq`: `GROQ_API_KEY` | Yes | Yes | Yes | Yes |
+| [OpenRouter](https://openrouter.ai/docs/quickstart) | `openrouter`: `OPENROUTER_API_KEY` | Yes | Yes | Yes | Yes |
 | [xAI](https://docs.x.ai/docs) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Not measured | Yes | Yes | Yes |
 
 ## Available plugins (not tested)
@@ -17,13 +19,11 @@ QueryMT connects to remote HTTP APIs and local HTTP services through plugins. Se
 | [Alibaba Cloud](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions) | `alibaba`. `ALIBABA_API_KEY`. |
 | [DeepSeek](https://api-docs.deepseek.com/) | `deepseek`. `DEEPSEEK_API_KEY`. |
 | [Google](https://ai.google.dev/gemini-api/docs) | `google`. `GEMINI_API_KEY`. |
-| [Groq](https://console.groq.com/docs/overview) | `groq`. `GROQ_API_KEY`. |
 | [Kimi Code](https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html) | `kimi-code`. `qmt auth login kimi-code`. |
 | [Mistral](https://docs.mistral.ai/api/) | `mistral`. `MISTRAL_API_KEY`. |
 | [Moonshot](https://platform.kimi.ai/docs) | `moonshot`. `MOONSHOT_API_KEY`. |
 | [Ollama](https://docs.ollama.com/api/introduction) | `ollama`. Optional `OLLAMA_API_KEY`. |
 | [OpenAI](https://platform.openai.com/docs/api-reference) | `openai`. `OPENAI_API_KEY`. |
-| [OpenRouter](https://openrouter.ai/docs/quickstart) | `openrouter`. `OPENROUTER_API_KEY`. |
 | [Z.AI](https://docs.z.ai/api-reference/introduction) | `zai`. `ZAI_API_KEY`. |
 
 ## How to add a provider
