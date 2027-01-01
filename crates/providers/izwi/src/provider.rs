@@ -256,12 +256,12 @@ impl LLMProvider for IzwiProvider {
 
         self.on_izwi_rt(async move {
             // Loading a joint audio-chat model can also change the active TTS variant.
-            if variant.is_audio_chat() {
-                let _selection = tts_selection.lock().await;
-                ensure_model_loaded(&runtime, auto_download, variant).await?;
+            let _selection = if variant.is_audio_chat() {
+                Some(tts_selection.lock().await)
             } else {
-                ensure_model_loaded(&runtime, auto_download, variant).await?;
-            }
+                None
+            };
+            ensure_model_loaded(&runtime, auto_download, variant).await?;
             let transcription = runtime
                 .asr_transcribe(&audio_base64, Some(variant.dir_name()), language.as_deref())
                 .await
