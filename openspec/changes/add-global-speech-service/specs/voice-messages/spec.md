@@ -19,25 +19,36 @@ On ACP stdio and WebSocket, advertise `promptCapabilities.audio` and accept orde
 - **THEN** the client receives an actionable input error without a partial message, provider request or transcription
 - **AND** valid recordings at the limits are accepted subject to the existing transport envelope
 
-### Requirement: Acceptance depends on the selected chat target
+### Requirement: The normal turn checks the resolved model for new recordings
 
-Use one `audio_input` capability, defaulting to false. llama.cpp SHALL use the loaded projector's `support_audio()` without a model-name allowlist. Check audio at turn start and steering as for images, with no extra enqueue check. Accept it at capable targets, including in steering. At unsupported or unknown targets, reject the entire new input with a reason before accepting it for the turn. Do not send a text-only substitute or transcribe it implicitly.
+Use one `audio_input` capability, defaulting to false. llama.cpp SHALL use the loaded projector's `support_audio()` without a model-name allowlist. After WAV admission, the turn SHALL store the prompt and check `audio_input` after ordinary provider resolution only for newly submitted recordings. Preserve normal initialization, retries, cancellation and provider errors. Do not add a queue check or change image handling.
 
 #### Scenario: Prove a model hears the recording
 - **WHEN** a verified model with its required audio components receives a question whose answer depends on the sound
 - **THEN** the answer distinguishes different recordings with identical accompanying text, in both ordinary and streaming chat
 
-#### Scenario: Refuse an unsupported target
-- **WHEN** a user attaches sound to a text-only model, an image-only projector, an undeclared plugin or an adapter that would drop audio
-- **THEN** the agent explains that the selected target cannot take sound and offers explicit transcription or a capable model; it sends neither the recording nor just the remaining text
+#### Scenario: An incapable resolved model ends the turn without losing the recording
+- **WHEN** a valid audio prompt resolves to a text-only model, an image-only projector or a target that does not declare audio support
+- **THEN** the turn emits an error and returns `InvalidPromptContent` with the exact message: "The selected model can't hear recordings. Choose one that can, or send text."
+- **AND** it dispatches no model request, including a text-only substitute, and does not transcribe implicitly
+- **AND** the prompt stays in chat with the original recording bytes, which a later capable model can receive while the prompt remains in effective context
 
-#### Scenario: Queued sound follows ordinary turn admission
-- **WHEN** a queued prompt with audio starts a turn, including after a selection change
-- **THEN** the current capable target receives the complete ordered prompt; an unsupported or unknown target gets no part of the prompt
+#### Scenario: Provider initialization fails with a recording in the prompt
+- **WHEN** a valid audio prompt enters a turn and its provider fails to initialize under the normal retry policy
+- **THEN** the client gets the actual provider error, not the audio capability error, and the prompt and recording remain stored
 
-#### Scenario: Audio steering uses the selected target's capability
-- **WHEN** a client steers an active turn with audio, alone or with text
-- **THEN** a capable target receives the original ordered blocks through ordinary steering; at an unsupported or unknown target the agent rejects the steering input before acceptance, without changing text-only steering
+#### Scenario: Queued sound uses the target resolved by the normal turn
+- **WHEN** a queued prompt with valid audio starts a turn, including after a selection change
+- **THEN** no extra capability check ran at enqueue; the resolved capable target receives the complete ordered prompt, or an incapable target ends the turn with `InvalidPromptContent` and the stored recording stays in chat
+
+### Requirement: Steering projects audio for the running target
+
+Steering admission SHALL NOT load a provider or check audio support. After ordinary admission, use the running target's capability to project steered audio without dropping the original from effective history. Text and image steering rules are unchanged.
+
+#### Scenario: Audio steering uses the running target's capability
+- **WHEN** a client steers an active turn with valid audio, alone or with text
+- **THEN** a capable running target receives the original ordered blocks; an incapable running target receives the existing request-only omission note in place of each recording
+- **AND** the original recording remains in effective history for a later capable turn, subject to normal history rules
 
 ### Requirement: Earlier sound follows effective context
 
@@ -69,7 +80,7 @@ One audio flag on `RequestTarget` SHALL control projection. A capable target rec
 
 ### Requirement: Included recordings count before dispatch
 
-The existing request-fit path SHALL count every included WAV using the existing duration estimate of 32 tokens per second, in addition to non-audio context and output reserve. Do not add a provider cost API or budget included sound as encoded text.
+The existing request-fit path SHALL count every included WAV using the existing duration estimate of 32 tokens per second, in addition to non-audio context and output reserve. Use the main model's audio capability for the post-compaction history estimate. Do not add a provider cost API or budget included sound as encoded text.
 
 #### Scenario: Multiple recordings trigger timely compaction
 - **WHEN** a follow-up would fit without recordings, but multiple earlier recordings and a current recording that the target would receive push it over the automatic compaction ceiling
@@ -106,11 +117,11 @@ Compaction SHALL keep the last effective prompt or steer if it contains a pictur
 
 ### Requirement: Summaries use the summarizer's audio capability
 
-Compaction and handoff SHALL use the summary target's audio capability. Only when a capable target receives recordings in the summary request, include: "Write down word for word what the user says in each recording, because the recordings are not kept." This refers to compacted context, not stored originals. Do not transcribe implicitly.
+Compaction and handoff SHALL use the summary target's audio capability. Only when a capable target receives recordings in the summary request, include: "Write down word for word what the user says in each recording, because the recordings are not kept." This refers to compacted context, not stored originals. The instruction does not guarantee verbatim or complete recall. Do not transcribe implicitly.
 
 #### Scenario: An answered recording is summarized for a later question
 - **WHEN** a capable summarizer compacts a recording that already received an assistant answer, and the user asks a later typed question about the recording
-- **THEN** the summary request includes the recording and the spoken-word instruction; the saved summary preserves the relevant spoken content and the model answers the later question from that summary, without resending the recording
+- **THEN** the summary request includes the recording and the spoken-word instruction; the later request includes the saved summary without resending the recording, and any recall depends on what the summarizer retained
 
 #### Scenario: A separate summarizer cannot hear
 - **WHEN** a separate summary target cannot accept audio, even though chat can
