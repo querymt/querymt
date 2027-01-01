@@ -15,6 +15,11 @@ pub struct Transcript {
     session: Option<SessionKey>,
     places: HashMap<SessionKey, ScrollAnchor>,
     pending_place: Option<ScrollAnchor>,
+    warm: Vec<(SessionKey, WarmViewport)>,
+    presented: Option<(Size<Pixels>, Pixels)>,
+    preview_key: Option<SessionKey>,
+    restore_cancelled: bool,
+    restore_wheel: Pixels,
     pub(super) scroll_hooked: bool,
     /// Scroll positions of the fixed-height tool blocks, by block key. They
     /// outlive re-renders (the list re-creates items) so the scrollbars can
@@ -223,6 +228,11 @@ impl Transcript {
             session: None,
             places: HashMap::new(),
             pending_place: None,
+            warm: Vec::new(),
+            presented: None,
+            preview_key: None,
+            restore_cancelled: false,
+            restore_wheel: Pixels::ZERO,
             scroll_hooked: false,
             block_scrolls: Rc::default(),
             composer_h: Rc::new(Cell::new(0.)),
@@ -276,7 +286,43 @@ impl Transcript {
     }
 
     pub(in crate::ui) fn cancel_restore(&mut self) {
+        self.preview_key = None;
+        self.restore_cancelled = true;
         self.pending_place = None;
+        self.restore_wheel = Pixels::ZERO;
+    }
+
+    pub(in crate::ui) fn discard_restore_wheel(&mut self) {
+        self.restore_wheel = Pixels::ZERO;
+    }
+
+    pub(super) fn has_restore_wheel(&self) -> bool {
+        self.restore_wheel != Pixels::ZERO
+    }
+
+    pub(super) fn queue_restore_wheel(&mut self, distance: Pixels) -> bool {
+        if !self.restoring_place() && !self.has_restore_wheel() {
+            return false;
+        }
+        self.restore_wheel += distance;
+        true
+    }
+
+    pub(super) fn replay_restore_wheel(&mut self, cx: &App) -> bool {
+        let top = self.list.logical_scroll_top();
+        if self
+            .keys
+            .get(top.item_ix)
+            .is_some_and(|key| !self.md.row_ready(key, cx))
+        {
+            return false;
+        }
+        let distance = std::mem::take(&mut self.restore_wheel);
+        if distance == Pixels::ZERO {
+            return false;
+        }
+        self.list.scroll_by(distance);
+        true
     }
 
     pub(super) fn restoring_place(&self) -> bool {
@@ -295,8 +341,10 @@ impl Transcript {
             });
         } else if more_expected {
             return;
+        } else {
+            // No anchor to scroll relative to: don't replay against the tail.
+            self.discard_restore_wheel();
         }
-        // If the available history has no such row, leave the list at the latest.
         self.pending_place = None;
     }
 
@@ -328,6 +376,10 @@ impl Transcript {
         if self.session.as_ref() != Some(session) {
             self.leave_session();
             self.session = Some(session.clone());
+            self.presented = None;
+            self.preview_key = Some(session.clone());
+            self.restore_cancelled = false;
+            self.discard_restore_wheel();
             self.pending_place = self.places.remove(session);
             if crate::telemetry::enabled() {
                 let mut probe = self.probe.borrow_mut();
@@ -563,6 +615,9 @@ pub(super) fn render_row(row: &Row, rc: &RenderCtx) -> AnyElement {
         _ => render_item(ix, item, rc),
     }
 }
+
+mod warm;
+use warm::WarmViewport;
 
 #[cfg(test)]
 mod tests;

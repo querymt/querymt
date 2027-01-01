@@ -463,7 +463,23 @@ mod session_scroll_position {
             );
         }
 
+        fn assert_preview(&self, cx: &mut TestAppContext, expected: &'static str) {
+            cx.update_window(self.window, |_, window, _| {
+                assert!(window.try_find(expected).is_some(), "expected {expected}");
+                assert!(window.try_find("copy-assistant-a31").is_none());
+            })
+            .unwrap();
+        }
+
         fn paged_return(&self, cx: &mut TestAppContext) -> (String, Pixels, Pixels) {
+            self.paged_return_with(cx, true)
+        }
+
+        fn paged_return_with(
+            &self,
+            cx: &mut TestAppContext,
+            warm: bool,
+        ) -> (String, Pixels, Pixels) {
             self.open(cx, AGENT, "a");
             let load = self.request("session/load").expect("initial load RPC");
             self.reply(cx, &load, snapshot(41..81, "41"));
@@ -484,9 +500,19 @@ mod session_scroll_position {
             let _b = self.adopt(cx, conversation(AGENT, "b", 1..61));
             self.open(cx, AGENT, "b");
             assert!(old.upgrade().is_none());
+            if !warm {
+                self.pane.update(cx, |pane, _| pane.transcript.warm.clear());
+            }
             self.back(cx);
             let load = self.request("session/load").expect("reload after eviction");
+            let preview = if warm {
+                "warm-transcript"
+            } else {
+                "transcript-wait"
+            };
+            self.assert_preview(cx, preview);
             self.reply(cx, &load, snapshot(61..101, "61"));
+            self.assert_preview(cx, preview);
             assert!(self.pane.read_with(cx, |pane, cx| {
                 let view = &pane.session().unwrap().read(cx).view;
                 !view.loading
@@ -503,12 +529,82 @@ mod session_scroll_position {
         let before = rig.paged_return(cx);
         rig.older(cx, "61", 51..61, Some("51"));
         rig.older(cx, "51", 41..51, Some("41"));
+        rig.assert_preview(cx, "warm-transcript");
         rig.older(cx, "41", 21..41, Some("21"));
         assert_eq!(rig.place(cx), before);
         assert!(
             rig.request("_querymt/session/history").is_none(),
             "stop at the anchor"
         );
+    }
+
+    #[gpui_kit::test]
+    fn cold_paged_return_keeps_one_placeholder_until_the_anchor_exists(cx: &mut TestAppContext) {
+        let rig = Rig::new(cx);
+        let before = rig.paged_return_with(cx, false);
+        rig.older(cx, "61", 41..61, Some("41"));
+        rig.assert_preview(cx, "transcript-wait");
+        rig.older(cx, "41", 21..41, Some("21"));
+        assert_eq!(rig.place(cx), before);
+        cx.update_window(rig.window, |_, window, _| {
+            assert!(window.try_find("transcript-wait").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn wheel_during_held_history_moves_the_restored_viewport_once(cx: &mut TestAppContext) {
+        for (warm, region) in [(true, "warm-transcript"), (false, "transcript-wait")] {
+            let rig = Rig::new(cx);
+            let (row, offset, y) = rig.paged_return_with(cx, warm);
+            cx.update_window(rig.window, |_, window, cx| {
+                window.scroll(
+                    region,
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-13.))),
+                    cx,
+                );
+            })
+            .unwrap();
+            assert!(
+                rig.pane
+                    .read_with(cx, |pane, _| pane.transcript.has_restore_wheel()),
+                "wheel reached {region}"
+            );
+            rig.assert_preview(cx, region);
+            rig.older(cx, "61", 41..61, Some("41"));
+            rig.assert_preview(cx, region);
+            rig.older(cx, "41", 21..41, Some("21"));
+            assert_eq!(rig.place(cx), (row.clone(), offset + px(13.), y - px(13.)));
+            test_window::settle(cx, rig.window);
+            assert_eq!(rig.place(cx), (row, offset + px(13.), y - px(13.)));
+            assert!(rig.request("_querymt/session/history").is_none());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn late_older_page_cannot_replace_the_newly_selected_session(cx: &mut TestAppContext) {
+        let rig = Rig::new(cx);
+        rig.paged_return(cx);
+        cx.update_window(rig.window, |_, window, cx| {
+            window.scroll(
+                "warm-transcript",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-13.))),
+                cx,
+            );
+        })
+        .unwrap();
+        let late = rig.request("_querymt/session/history").unwrap();
+        let _b = rig.adopt(cx, conversation(AGENT, "b", 201..260));
+        rig.open(cx, AGENT, "b");
+        rig.scroll(cx, 12, 17.);
+        let before = rig.place(cx);
+        rig.reply(
+            cx,
+            &late,
+            json!({"events": history_events(21..61), "history": {"complete": true}}),
+        );
+        assert_eq!(rig.place(cx), before);
+        assert!(rig.request("_querymt/session/history").is_none());
     }
 
     #[gpui_kit::test]
@@ -567,6 +663,11 @@ mod session_scroll_position {
         let rig = Rig::new(cx);
         rig.paged_return(cx);
         cx.update_window(rig.window, |_, window, cx| {
+            window.scroll(
+                "warm-transcript",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-13.))),
+                cx,
+            );
             rig.pane.update(cx, |pane, cx| {
                 pane.page_transcript(crate::ui::keys::ListMotion::End, true, window, cx);
             });

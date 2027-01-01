@@ -210,12 +210,11 @@ impl SessionPane {
         }
     }
 
-    /// The transcript list: the earlier-turns strip, the virtualized rows, the
-    /// top fade and the find bar.
+    /// The virtualized rows, with overlays that do not resize the viewport.
     fn transcript_list(
         &self,
         rc: &Rc<RenderCtx>,
-        (history_loading, history_error): (bool, Option<String>),
+        history_error: Option<String>,
         find_bar: Option<AnyElement>,
         p: &Palette,
         cx: &mut Context<Self>,
@@ -233,122 +232,113 @@ impl SessionPane {
             .flex_1()
             .min_h_0()
             .child(
-                v_flex()
-                    .size_full()
-                    .when(history_loading || history_error.is_some(), |el| {
-                        el.child(
-                            h_flex()
-                                .flex_none()
-                                .justify_center()
-                                .gap_2()
-                                .py_1p5()
-                                .text_xs()
-                                .text_color(p.dim)
-                                .map(|el| match &history_error {
-                                    Some(err) if !history_loading => el
-                                        .child(
-                                            div().text_color(p.danger).truncate().child(format!(
-                                                "Could not load earlier turns: {err}"
-                                            )),
-                                        )
-                                        .child(
-                                            kit::button("history-retry")
-                                                .xsmall()
-                                                .ghost()
-                                                .label("Retry")
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.retry_older(cx)
-                                                })),
-                                        ),
-                                    _ => el
-                                        .child(kit::spinner("history-loading", 12., p.dim))
-                                        .child("Loading earlier turns…"),
-                                }),
-                        )
-                    })
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .child(
-                                self.smooth_scroll.region(
-                                    "transcript",
-                                    list(self.transcript.list.clone(), move |ix, window, cx| {
-                                        let row = render_items.borrow().get(ix).cloned();
-                                        match row {
-                                            Some(row) => {
-                                                let started = timed.then(crate::util::now_ms);
-                                                rc2.md.begin_row(&row.key);
-                                                let el = render_row(&row, &rc2);
-                                                rc2.md.end_row();
-                                                if let Some(started) = started {
-                                                    row_probe.borrow_mut().row_built(&row, started);
-                                                }
-                                                el
+                v_flex().size_full().child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(
+                            self.smooth_scroll.region(
+                                "transcript",
+                                list(self.transcript.list.clone(), move |ix, window, cx| {
+                                    let row = render_items.borrow().get(ix).cloned();
+                                    match row {
+                                        Some(row) => {
+                                            let started = timed.then(crate::util::now_ms);
+                                            rc2.md.begin_row(&row.key);
+                                            let el = render_row(&row, &rc2);
+                                            rc2.md.end_row();
+                                            if let Some(started) = started {
+                                                row_probe.borrow_mut().row_built(&row, started);
                                             }
-                                            None => {
-                                                let at = ix - render_items.borrow().len();
-                                                request_row(
-                                                    requests.get(at),
-                                                    &cards,
-                                                    &rc2,
-                                                    window,
-                                                    cx,
-                                                )
-                                            }
+                                            el
                                         }
-                                    })
-                                    .size_full()
-                                    // Top: start below the fade, so nothing is dimmed at rest.
-                                    // Bottom: the composer floats over the list's end, so the
-                                    // last message can scroll above it.
-                                    .pt(kit::rpx(TRANSCRIPT_TOP_FADE_H))
-                                    .pb(px(composer_h)),
-                                ),
-                            )
-                            // Telemetry: sample the list after its layout (siblings
-                            // prepaint in order). Absent unless export is on.
-                            .when(crate::telemetry::enabled(), |el| {
-                                let list = self.transcript.list.clone();
-                                let probe = self.transcript.probe.clone();
-                                let smooth = self.smooth_scroll.clone();
-                                el.child(
-                                    canvas(
-                                        move |_, _, _| {
-                                            sample_transcript(&list, &probe, &smooth, composer_h)
-                                        },
-                                        |_, _, _, _| {},
-                                    )
-                                    .absolute()
-                                    .size_0(),
+                                        None => {
+                                            let at = ix - render_items.borrow().len();
+                                            request_row(requests.get(at), &cards, &rc2, window, cx)
+                                        }
+                                    }
+                                })
+                                .size_full()
+                                // Top: start below the fade, so nothing is dimmed at rest.
+                                // Bottom: the composer floats over the list's end, so the
+                                // last message can scroll above it.
+                                .pt(kit::rpx(TRANSCRIPT_TOP_FADE_H))
+                                .pb(px(composer_h)),
+                            ),
+                        )
+                        // Telemetry: sample the list after its layout (siblings
+                        // prepaint in order). Absent unless export is on.
+                        .when(crate::telemetry::enabled(), |el| {
+                            let list = self.transcript.list.clone();
+                            let probe = self.transcript.probe.clone();
+                            let smooth = self.smooth_scroll.clone();
+                            el.child(
+                                canvas(
+                                    move |_, _, _| {
+                                        sample_transcript(&list, &probe, &smooth, composer_h)
+                                    },
+                                    |_, _, _, _| {},
                                 )
-                            })
-                            // Same layered falloff as the composer halo: each copy
-                            // fades from the background to transparent, and stacking
-                            // them builds the dense edge. Plain divs have no hitbox,
-                            // so the wheel still reaches the list.
-                            // On a material there is no background colour to
-                            // fade to, so there is no fade.
-                            .children((0..if self.glass { 0 } else { COMPOSER_HALO_LAYERS }).map(
-                                |_| {
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .right_0()
-                                        .h(kit::rpx(TRANSCRIPT_TOP_FADE_H))
-                                        .bg(linear_gradient(
-                                            180.,
-                                            linear_color_stop(p.bg, 0.),
-                                            linear_color_stop(p.bg.opacity(0.), 1.),
-                                        ))
-                                },
-                            ))
-                            // Over the fade, so nothing covers it.
-                            .when_some(find_bar, |el, bar| el.child(bar)),
-                    ),
+                                .absolute()
+                                .size_0(),
+                            )
+                        })
+                        // Same layered falloff as the composer halo: each copy
+                        // fades from the background to transparent, and stacking
+                        // them builds the dense edge. Plain divs have no hitbox,
+                        // so the wheel still reaches the list.
+                        // On a material there is no background colour to
+                        // fade to, so there is no fade.
+                        .children((0..if self.glass { 0 } else { COMPOSER_HALO_LAYERS }).map(
+                            |_| {
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(kit::rpx(TRANSCRIPT_TOP_FADE_H))
+                                    .bg(linear_gradient(
+                                        180.,
+                                        linear_color_stop(p.bg, 0.),
+                                        linear_color_stop(p.bg.opacity(0.), 1.),
+                                    ))
+                            },
+                        ))
+                        // Over the fade, so nothing covers it.
+                        .when_some(history_error, |el, err| {
+                            el.child(
+                                h_flex()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .block_mouse_except_scroll()
+                                    .justify_center()
+                                    .gap_2()
+                                    .py_1p5()
+                                    .bg(p.bg)
+                                    .text_xs()
+                                    .text_color(p.danger)
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .child(format!("Could not load earlier turns: {err}")),
+                                    )
+                                    .child(
+                                        kit::button("history-retry")
+                                            .xsmall()
+                                            .ghost()
+                                            .label("Retry")
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.retry_older(cx)),
+                                            ),
+                                    ),
+                            )
+                        })
+                        .when_some(find_bar, |el, bar| el.child(bar)),
+                ),
             )
             .into_any_element()
     }
@@ -786,6 +776,97 @@ impl SessionPane {
             )
     }
 
+    fn restore_viewport(
+        &mut self,
+        rc: &Rc<RenderCtx>,
+        (key, generation, target): (
+            &SessionKey,
+            u64,
+            WeakEntity<crate::session::open::OpenSession>,
+        ),
+        measure: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = rc.p;
+        let wait = self
+            .transcript
+            .warm_element(key, generation, window, rc)
+            .unwrap_or_else(|| {
+                let wait = v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(p.dim)
+                    .id("transcript-wait")
+                    .child("Loading transcript…");
+                #[cfg(test)]
+                let wait = gpui_kit::test::TestSupportExt::test_support(wait);
+                wait.into_any_element()
+            });
+        // Measure the authoritative list at the anchor before translating the
+        // saved wheel delta. Keep it unpainted, including its action handlers.
+        let measured = measure.then(|| {
+            let pane = cx.entity().downgrade();
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .invisible()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(self.transcript_list(rc, None, None, &p, cx)),
+                )
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, _, cx| {
+                            cx.defer(move |cx| {
+                                let _ = pane.update(cx, |this, cx| {
+                                    if this
+                                        .session
+                                        .as_ref()
+                                        .is_some_and(|session| session.downgrade() == target)
+                                        && this.transcript.replay_restore_wheel(cx)
+                                    {
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+        });
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .children(measured)
+            .child(wait)
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                if !event.modifiers.platform
+                    && !event.modifiers.control
+                    && this
+                        .transcript
+                        .queue_restore_wheel(-event.delta.pixel_delta(window.line_height()).y)
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .into_any_element()
+    }
+
     pub(super) fn render_session(
         &mut self,
         window: &mut Window,
@@ -833,6 +914,9 @@ impl SessionPane {
         };
 
         let can_page = open.has_older_history();
+        let generation = open.link().generation;
+        let connected = open.link().connected;
+        let key = open.key.clone();
         let view_snapshot = view.shallow();
         self.transcript.sync(
             &open.key,
@@ -888,18 +972,20 @@ impl SessionPane {
         // only the context strip stays on the page.
 
         // ---- transcript
-        let at_bottom = self.transcript.at_bottom();
-        let transcript: AnyElement = if loading && empty {
-            v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_sm()
-                .text_color(p.dim)
-                .child(kit::spinner("loading", 20., p.accent))
-                .child("Loading transcript…")
-                .into_any_element()
+        let at_bottom = !self.transcript.restoring_place() && self.transcript.at_bottom();
+        if !connected || error.is_some() || history_error.is_some() {
+            self.transcript.invalidate_preview(&key);
+        }
+        let queued_scroll = self.transcript.has_restore_wheel();
+        let waiting_for_place = self.transcript.waiting_for_place(loading);
+        let transcript: AnyElement = if (waiting_for_place || queued_scroll) && error.is_none() {
+            self.restore_viewport(
+                &rc,
+                (&key, generation, session.downgrade()),
+                queued_scroll && !waiting_for_place,
+                window,
+                cx,
+            )
         } else if let Some(err) = error.clone().filter(|_| empty) {
             self.load_error_view(err, error_details, &p, cx)
         } else if empty {
@@ -914,7 +1000,8 @@ impl SessionPane {
                 .child(div().text_xs().text_center().child("Send a prompt below to start streaming messages, reasoning, and activities into this view."))
                 .into_any_element()
         } else {
-            self.transcript_list(&rc, (history_loading, history_error), find_bar, &p, cx)
+            self.transcript.note_live_viewport(window);
+            self.transcript_list(&rc, history_error, find_bar, &p, cx)
         };
 
         // The plan lives in the title bar (`session_chrome`).

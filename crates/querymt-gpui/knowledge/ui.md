@@ -440,7 +440,12 @@ a time while they advance, stopping at the anchor, the end of available history,
 paging error. A local notice uses a nearby visible message at its current screen offset,
 if there is one. The default without a usable anchor is to follow the latest messages.
 Manual scrolling, End, an explicit Find jump, sending a prompt and expanding a block take
-precedence over a pending restore.
+precedence over a pending restore. While a saved place is being recovered, the pane shows a
+bounded, read-only preview of recent measured prose when available, or one stable loading
+placeholder. Wheel and touchpad movement during the wait applies once, relative to the
+restored offset, after the live list measures the anchor. A newer navigation or an unavailable
+anchor discards that movement rather than replaying it on unrelated rows. Neither automatic
+nor manual history loading inserts a strip that moves the list.
 
 **Message metadata.** Front matter of a user message (`util::split_front_matter`) and an
 agent-message header of a reply (which replies have one: "Agent-message header" in
