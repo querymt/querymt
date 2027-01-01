@@ -140,6 +140,54 @@ You only need to specify a provider if you want to override defaults or pin a ve
     path = "oci://ghcr.io/querymt/codex:stable"
     ```
 
+### OpenAI-compatible endpoints
+
+For a server that accepts Chat Completions, reuse the OpenAI plugin under a unique
+`name` in `providers.toml`. Keep the plugin `path` and change the API root and model
+ID together.
+
+The CLI loads only one provider file. In the default configuration directory,
+`providers.toml` takes precedence over the downloaded `providers.json`.
+Keep an entry for every provider you still need, including `openai`, in the same
+file. To return to the downloaded catalog, move the custom TOML file aside.
+
+Replace each placeholder **only in your private configuration** with the key for
+that endpoint. Keep the file out of version control and restrict read access.
+A custom name does not give the plugin a new environment variable. Omitting
+`api_key` can let the CLI reuse stored OpenAI credentials or `OPENAI_API_KEY`.
+Avoid passing a global key override when switching endpoints.
+
+If you store keys inline, disable debug logging. Debug output can include the
+provider configuration and its keys. Remove sensitive values before sharing logs.
+
+```toml
+[[providers]]
+name = "fireworks"
+path = "oci://ghcr.io/querymt/openai:stable"
+[providers.config]
+base_url = "https://api.fireworks.ai/inference/v1"
+model = "accounts/fireworks/models/glm-5p3-flash"
+api_key = "<Fireworks key>"
+
+[[providers]]
+name = "custom-chat"
+path = "oci://ghcr.io/querymt/openai:stable"
+[providers.config]
+base_url = "https://api.example.com/v1"
+model = "example-model"
+api_key = "<dedicated endpoint key>"
+```
+
+Select the instance and model with `-p fireworks --model accounts/fireworks/models/glm-5p3-flash`
+or `-p custom-chat --model example-model`. Use the exact model ID
+available to your account. For example, [Fireworks](https://docs.fireworks.ai/getting-started/quickstart)
+uses a namespaced ID and an `/inference/v1` root, while the
+second entry illustrates a plain model ID and `/v1`. Replace the reserved
+example URL, model and key with values for your server.
+The plugin appends `chat/completions` for chat and `models` for discovery.
+If you see a 404, check for a missing path prefix or a duplicated suffix before
+changing the model. Chat compatibility alone does not imply Responses support.
+
 ---
 
 ## Native Providers (local inference)
