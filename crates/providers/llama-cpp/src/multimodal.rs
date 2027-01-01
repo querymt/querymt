@@ -36,6 +36,7 @@ pub(crate) struct MediaInputs<'a> {
 pub(crate) struct MultimodalContext {
     ctx: Mutex<MtmdContext>,
     pub(crate) marker: String,
+    pub(crate) supports_audio: bool,
 }
 
 impl MultimodalContext {
@@ -68,9 +69,16 @@ impl MultimodalContext {
             .unwrap_or_else(|| mtmd_default_marker().to_string());
 
         if let Some(ctx) = Self::load_projection(model, cfg, model_hf_repo)? {
+            let supports_audio = ctx.support_audio();
+            log::info!(
+                "Multimodal projection loaded: vision={}, audio={}",
+                ctx.support_vision(),
+                supports_audio
+            );
             Ok(Some(Self {
                 ctx: Mutex::new(ctx),
                 marker,
+                supports_audio,
             }))
         } else {
             Ok(None)
@@ -99,13 +107,7 @@ impl MultimodalContext {
         // 1. Explicit mmproj_path takes precedence
         if let Some(ref path_str) = cfg.mmproj_path {
             let path = Self::resolve_mmproj_path(path_str, revision)?;
-            let ctx = Self::init_mtmd_from_path(&path, model, cfg)?;
-            log::info!(
-                "Multimodal projection loaded: vision={}, audio={}",
-                ctx.support_vision(),
-                ctx.support_audio()
-            );
-            return Ok(Some(ctx));
+            return Self::init_mtmd_from_path(&path, model, cfg).map(Some);
         }
 
         // 2. Auto-discover mmproj from the HF repo the model came from, at its revision
@@ -123,13 +125,7 @@ impl MultimodalContext {
                         .map_err(Self::map_model_ref_error)
                     {
                         Ok(path) => {
-                            let ctx = Self::init_mtmd_from_path(&path, model, cfg)?;
-                            log::info!(
-                                "Multimodal projection loaded: vision={}, audio={}",
-                                ctx.support_vision(),
-                                ctx.support_audio()
-                            );
-                            return Ok(Some(ctx));
+                            return Self::init_mtmd_from_path(&path, model, cfg).map(Some);
                         }
                         Err(e) => {
                             // Non-fatal: log and fall through to other strategies
