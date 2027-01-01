@@ -548,6 +548,11 @@ impl SessionPane {
             .when(compact, |el| {
                 el.child(kit::input_colours(&self.composer.prompt, p))
             })
+            .map(|el| {
+                #[cfg(target_family = "wasm")]
+                let el = el.on_action(start::web_image_paste(cx));
+                el
+            })
             .child(kit::textarea(
                 Textarea::new(&self.composer.prompt)
                     .appearance(false)

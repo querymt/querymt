@@ -268,7 +268,12 @@ pub(crate) fn install_fonts(cx: &mut App) {
 
 /// Shared app bootstrap for every target.
 /// `panel_only`: open the quick panel and no main window (`--quick`).
-fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, panel_only: bool) {
+fn run(
+    app: Application,
+    #[cfg(not(target_family = "wasm"))] args: CliArgs,
+    panel_only: bool,
+    #[cfg(target_family = "wasm")] clipboard: web_clipboard::BrowserClipboard,
+) {
     app.run(move |cx: &mut App| {
         #[cfg(not(target_family = "wasm"))]
         cx.set_global(args);
@@ -325,9 +330,13 @@ fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, pane
             let _ = panel_only;
             // Opening is a task (gpui-kit 1.0): the browser console shows a panic.
             cx.spawn(async move |cx| {
+                let before = web_clipboard::last_body_child();
                 let opening = cx.update(|cx| ui::open_main_window(&store, cx));
-                opening.await.expect("failed to open window");
-                cx.update(|cx| cx.activate(true));
+                let (window, _) = opening.await.expect("failed to open window");
+                cx.update(|cx| {
+                    clipboard.install(before, window, cx);
+                    cx.activate(true);
+                });
             })
             .detach();
         }
@@ -568,6 +577,29 @@ web_icons!(
     User,
 );
 
+#[cfg(target_family = "wasm")]
+mod web_clipboard;
+#[cfg(any(target_family = "wasm", test))]
+mod clipboard_cut {
+    /// A keyboard cut is committed only when the clipboard accepts the selection.
+    pub(crate) fn commit<T>(
+        target: &mut T,
+        copy: impl FnOnce(&mut T) -> bool,
+        delete: impl FnOnce(&mut T),
+    ) {
+        if copy(target) {
+            delete(target);
+        }
+    }
+
+    #[test]
+    fn rejected_clipboard_write_keeps_selection() {
+        let mut selected = String::from("keep this");
+        commit(&mut selected, |_| false, String::clear);
+        assert_eq!(selected, "keep this");
+    }
+}
+
 /// Browser entry point. `wasm-bindgen` calls this when the module loads.
 #[cfg(target_family = "wasm")]
 mod web {
@@ -576,10 +608,12 @@ mod web {
     #[wasm_bindgen(start)]
     pub fn start() {
         gpui_kit::platform::web_init();
-        // Single-threaded: works on any static server, no COOP/COEP headers.
-        let app = gpui_kit::platform::single_threaded_web()
-            .with_assets(super::AppAssets(super::WebIcons));
-        super::run(app, false);
+        let (app, clipboard) = super::web_clipboard::application();
+        super::run(
+            app.with_assets(super::AppAssets(super::WebIcons)),
+            false,
+            clipboard,
+        );
     }
 }
 

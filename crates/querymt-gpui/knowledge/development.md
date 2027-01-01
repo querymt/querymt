@@ -90,6 +90,14 @@ default turns the feature back on. The `wasm-bindgen` CLI in the root `flake.nix
 and in the CI workflows must match the `wasm-bindgen` version pinned in the workspace
 `Cargo.lock`. Icons used on the web must be listed in `icon_assets!` in `src/main.rs`.
 
+Web keyboard copy, cut, and paste use trusted browser clipboard events on GPUI's
+hidden input. GPUI handles text paste; the composer handles pasted image files.
+Keyboard cut only deletes after the event accepts the copied text. The app's
+context-menu Paste still uses the asynchronous clipboard API, which can prompt
+or be unavailable on plain network HTTP. Use the keyboard shortcut for native
+browser paste. Copy buttons keep the browser write API and have a selection-based
+fallback when that API is absent.
+
 ## Hot-patching the UI
 
 For trying out UI ideas without restarting: an edit to a render function under `src/ui/`

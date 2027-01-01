@@ -296,6 +296,11 @@ impl QmtApp {
                 cx.stop_propagation();
                 this.cycle_launch_mode(true, cx);
             }))
+            .map(|el| {
+                #[cfg(target_family = "wasm")]
+                let el = el.on_action(super::web_image_paste(cx));
+                el
+            })
             .child(kit::textarea(
                 Textarea::new(&self.start.prompt)
                     .appearance(false)
