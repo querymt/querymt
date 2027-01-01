@@ -81,7 +81,9 @@ fn supporting_model_declares_tool_updates() {
         "claude-opus-4-8",
         "claude-opus-5",
         "claude-opus-5-5",
+        "claude-opus-5-6",
         "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
         "claude-haiku-5-5",
         "claude-fable-5-1",
         "claude-mythos-5",
@@ -518,6 +520,111 @@ fn oauth_prefixes_added_and_removed_names_and_maps_them_back() {
     assert_eq!(blocks[0]["tool"]["definition"]["name"], "mcp_Deploy");
     assert_eq!(blocks[1]["tool"]["name"], "mcp_Old_tool");
     assert_eq!(prepared.context["mcp_Deploy"], "deploy");
+}
+
+#[test]
+fn case_only_replacement_keeps_history_and_maps_the_next_call_to_the_new_tool() {
+    for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+        for (key, old_wire, new_wire) in [
+            ("sk-ant-oat01-fixture", "mcp_Deploy", "mcp_Deploy"),
+            ("sk-ant-api03-fixture", "deploy", "Deploy"),
+        ] {
+            let mut a = test_anthropic(key);
+            a.model = model.into();
+            let leading = [test_tool("deploy")];
+            let mut replacement = test_tool("Deploy");
+            replacement.function.parameters = json!({
+                "type": "object", "properties": {"region": {"type": "string"}},
+            });
+            let history = [
+                user("deploy"),
+                ChatMessage::assistant()
+                    .tool_use("toolu_old", "deploy", json!({}))
+                    .build(),
+                ChatMessage::user()
+                    .tool_result(
+                        "toolu_old".into(),
+                        Some("deploy".into()),
+                        false,
+                        vec![ToolResultPart::Text {
+                            text: "done".into(),
+                        }],
+                    )
+                    .build(),
+                assistant("done"),
+            ];
+            let before = body_of(&prepare(&a, &history, Some(&leading)));
+            let mut messages = Vec::from(history);
+            messages.extend([user("deploy again"), change(vec![replacement], &["deploy"])]);
+            let prepared = prepare(&a, &messages, Some(&leading));
+            let after = body_of(&prepared);
+            assert_eq!(before["tools"], after["tools"]);
+            assert_eq!(after["tools"][0]["name"], old_wire);
+            let messages = after["messages"].as_array().unwrap();
+            assert_eq!(before["messages"].as_array().unwrap(), &messages[..4]);
+            assert_eq!(messages[1]["content"][0]["name"], old_wire);
+            assert_eq!(messages[2]["content"][0]["tool_use_id"], "toolu_old");
+            assert_eq!(messages[5]["role"], "system");
+            let ops = messages[5]["content"].as_array().unwrap();
+            assert_eq!(ops[0]["type"], "tool_addition");
+            let tool = &ops[0]["tool"]["definition"];
+            assert_eq!(tool["name"], new_wire);
+            assert_eq!(
+                tool["input_schema"]["properties"]["region"]["type"],
+                "string"
+            );
+            if old_wire == new_wire {
+                assert_eq!(ops.len(), 1, "a removal would delete the new definition");
+            } else {
+                assert_eq!(ops.len(), 2);
+                assert_eq!(ops[1]["type"], "tool_removal");
+                assert_eq!(ops[1]["tool"]["name"], old_wire);
+            }
+            let response = json!({
+                "id": "msg_fixture", "type": "message", "role": "assistant",
+                "model": model, "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "toolu_new", "name": new_wire,
+                            "input": {"region": "test"}}],
+            });
+            let output = a
+                .parse_chat(
+                    http::Response::new(serde_json::to_vec(&response).unwrap()),
+                    prepared.context.clone(),
+                )
+                .unwrap();
+            let mut parser = a.chat_stream_parser(prepared.context).unwrap();
+            let frame = json!({
+                "type": "content_block_start", "index": 0,
+                "content_block": response["content"][0],
+            });
+            let chunks = parser
+                .parse_chunk(format!("data: {frame}\n").as_bytes())
+                .unwrap();
+            assert_eq!(
+                crate::tests::support::started_call_names(&chunks),
+                ["Deploy"]
+            );
+            let [querymt::chat::ChatOutputItem::FunctionCall(call)] = output.items.as_slice()
+            else {
+                panic!("expected one new tool call");
+            };
+            assert_eq!(call.name, "Deploy");
+            assert_eq!(call.call_id, "toolu_new");
+        }
+    }
+}
+
+#[test]
+fn oauth_collision_with_an_active_baseline_tool_is_rejected() {
+    let mut a = test_anthropic("sk-ant-oat01-fixture");
+    a.model = "claude-sonnet-5-6".into();
+    let tools = [test_tool("deploy")];
+    let messages = [user("go"), change(vec![test_tool("Deploy")], &[])];
+    let err = a
+        .prepare_chat_request(&ChatCall::new(&messages).maybe_tools(Some(&tools)), false)
+        .err()
+        .expect("must reject two active aliases");
+    assert!(err.to_string().contains("both encode"), "{err}");
 }
 
 #[test]
