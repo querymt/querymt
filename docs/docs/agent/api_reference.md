@@ -780,6 +780,29 @@ another node, an unknown one or one without text is rejected (`-32602`). A faile
 request, or a title that was changed meanwhile, gives `-32603` with
 `data.reason` `failed`.
 
+### Speech (ACP)
+
+The application-owned [`speech`](configuration.md#speech) registration exposes
+`transcribe` and `synthesize` when available. They use the same service call on
+stdio and WebSocket and require no session. A `ready` status and both public
+operations do not imply that both directions are configured.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"_querymt/services/call","params":{"service":"speech","operation":"transcribe","input":{"mimeType":"audio/wav","data":"<standard base64 WAV>","segment":0}}}
+{"jsonrpc":"2.0","id":4,"result":{"output":{"segment":0,"text":"Example","final":true}}}
+```
+
+Send one complete, nonempty PCM WAV of at most 10 MiB decoded per transcription
+request. `segment` is a nonnegative integer and defaults to zero. `final` refers
+to the segment, not the end of capture. Transcription was tested with native
+Izwi; HTTP transcription is not supported yet.
+
+For `synthesize`, send `{"text":"Example"}` as `input`. The text must be nonblank
+and at most 16 KiB UTF-8. `output` contains nonempty audio (standard base64,
+at most 10 MiB decoded) and the provider's `mimeType`. Neither operation sends
+a chat turn. Speech accepts at most four concurrent jobs across both directions
+and waits up to 300 seconds per call, including provider initialization.
+
 ### Turn usage on `session/prompt`
 
 The `session/prompt` response carries `usage` with the token counts of the execution cycle that answered the prompt:

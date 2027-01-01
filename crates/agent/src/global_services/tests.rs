@@ -183,6 +183,200 @@ async fn missing_configuration() {
     transport::assert_config_precedence(dir.path()).await;
 }
 
+#[derive(Clone, Copy)]
+struct SpeechFixture {
+    http: bool,
+}
+
+impl querymt::plugin::LLMProviderFactory for SpeechFixture {
+    fn name(&self) -> &str {
+        "speech-fixture"
+    }
+    fn config_schema(&self) -> String {
+        r#"{"type":"object"}"#.into()
+    }
+    fn as_http(&self) -> Option<&dyn querymt::plugin::HTTPLLMProviderFactory> {
+        self.http.then_some(self)
+    }
+    fn from_config(
+        &self,
+        _: &str,
+    ) -> Result<Box<dyn querymt::LLMProvider>, querymt::error::LLMError> {
+        assert!(
+            !self.http,
+            "unsupported STT must not construct an HTTP provider"
+        );
+        Ok(Box::new(*self))
+    }
+    fn list_models<'a>(
+        &'a self,
+        _: &str,
+    ) -> querymt::plugin::Fut<'a, Result<Vec<String>, querymt::error::LLMError>> {
+        panic!("speech must not probe models")
+    }
+}
+
+impl querymt::plugin::HTTPLLMProviderFactory for SpeechFixture {
+    fn name(&self) -> &str {
+        "http-fixture"
+    }
+    fn config_schema(&self) -> String {
+        panic!("HTTP STT must be refused before setup")
+    }
+    fn api_key_name(&self) -> Option<String> {
+        panic!("HTTP STT must not resolve credentials")
+    }
+    fn list_models_request(
+        &self,
+        _: &str,
+    ) -> Result<http::Request<Vec<u8>>, querymt::error::LLMError> {
+        unreachable!()
+    }
+    fn parse_list_models(
+        &self,
+        _: http::Response<Vec<u8>>,
+    ) -> Result<Vec<String>, querymt::error::LLMError> {
+        unreachable!()
+    }
+    fn from_config(
+        &self,
+        _: &str,
+    ) -> Result<Box<dyn querymt::HTTPLLMProvider>, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+
+#[async_trait]
+impl querymt::chat::ChatProvider for SpeechFixture {
+    async fn chat(
+        &self,
+        _: &querymt::chat::ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatOutput, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+#[async_trait]
+impl querymt::completion::CompletionProvider for SpeechFixture {
+    async fn complete(
+        &self,
+        _: &querymt::completion::CompletionRequest,
+    ) -> Result<querymt::completion::CompletionResponse, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+#[async_trait]
+impl querymt::embedding::EmbeddingProvider for SpeechFixture {
+    async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+#[async_trait]
+impl querymt::LLMProvider for SpeechFixture {
+    async fn transcribe(
+        &self,
+        request: &querymt::stt::SttRequest,
+    ) -> Result<querymt::stt::SttResponse, querymt::error::LLMError> {
+        assert_eq!(request.model.as_deref(), Some("asr-model"));
+        assert_eq!(request.mime_type.as_deref(), Some("audio/wav"));
+        assert_eq!(request.audio, TEST_WAV);
+        assert!(request.language.is_none());
+        Ok(querymt::stt::SttResponse {
+            text: "recognized".into(),
+        })
+    }
+    async fn speech(
+        &self,
+        request: &querymt::tts::TtsRequest,
+    ) -> Result<querymt::tts::TtsResponse, querymt::error::LLMError> {
+        assert_eq!(request.model.as_deref(), Some("tts-model"));
+        if request.text == "Fail this" {
+            return Err(querymt::error::LLMError::ProviderError(
+                "model fixture failed to load".into(),
+            ));
+        }
+        assert_eq!(request.text, "Read this");
+        Ok(querymt::tts::TtsResponse {
+            audio: vec![1, 2, 3],
+            mime_type: Some("audio/mpeg".into()),
+        })
+    }
+}
+
+const TEST_WAV: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\x01\0";
+const SPEECH_CONFIG: &str = "[services.speech.transcription]\nprovider='native-alias'\nmodel='asr-model'\n[services.speech.synthesis]\nprovider='native-alias'\nmodel='tts-model'\n";
+
+fn speech_catalog(infra: &AgentInfra) -> ServiceCatalog {
+    for (name, http) in [("native-alias", false), ("http-alias", true)] {
+        infra
+            .plugin_registry
+            .register_static_as(name, Arc::new(SpeechFixture { http }));
+    }
+    ServiceCatalog::new(vec![crate::speech::registration()]).unwrap()
+}
+
+fn recording_input() -> Value {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    json!({"data": STANDARD.encode(TEST_WAV), "mimeType": "audio/wav", "segment": 7})
+}
+
+#[tokio::test]
+async fn speech_settings_and_http_refusal() {
+    let (_dir, infra) = infra().await;
+    let (logs, _guard) = Logs::capture();
+    for (settings, want) in [
+        ("", "disabled"),
+        ("[speech]\nenable=false", "disabled"),
+        ("[speech.transcription]\nprovider='native-alias'", "error"),
+        (
+            "[speech.synthesis]\nprovider='native-alias'\nmodel=''",
+            "error",
+        ),
+        (
+            "[speech.transcription]\nprovider='http-alias'\nmodel='asr-model'",
+            "error",
+        ),
+        (
+            "[speech.synthesis]\nprovider='native-alias'\nmodel='tts-model'",
+            "ready",
+        ),
+    ] {
+        let host = speech_catalog(&infra).start(&infra, table(settings)).await;
+        assert_eq!(status(&host, "speech"), want);
+    }
+    let logs = logs.text();
+    assert!(logs.contains("missing field `model`"));
+    assert!(logs.contains("HTTP transcription is not supported yet"));
+}
+
+#[tokio::test]
+async fn speech_rejects_invalid_input_and_relays_synthesis_mime() {
+    let (_dir, infra) = infra().await;
+    let settings = SPEECH_CONFIG.replace("services.", "");
+    let host = speech_catalog(&infra).start(&infra, table(&settings)).await;
+    let registry = host.handle();
+    for (operation, input) in [
+        ("transcribe", json!({"data":"AAAA","mimeType":"audio/wav"})),
+        ("synthesize", json!({"text":" "})),
+    ] {
+        assert!(matches!(
+            registry.call("speech", operation, input).await,
+            Err(CallError::Operation(OperationError::Rejected(_)))
+        ));
+    }
+    assert_eq!(
+        registry
+            .call("speech", "synthesize", json!({"text":"Read this"}))
+            .await
+            .unwrap(),
+        json!({"data":"AQID","mimeType":"audio/mpeg"})
+    );
+    assert!(matches!(
+        registry.call("speech", "synthesize", json!({"text":"Fail this"})).await,
+        Err(CallError::Operation(OperationError::Failed(cause)))
+            if cause == querymt::error::LLMError::ProviderError("model fixture failed to load".into()).to_string()
+    ));
+}
+
 #[tokio::test]
 async fn unusable_application_file() {
     let (dir, infra) = infra().await;

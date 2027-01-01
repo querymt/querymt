@@ -1613,10 +1613,17 @@ pub async fn serve_stdio(
                 let agent = agent.clone();
                 let bridge_sender = bridge_sender.clone();
                 let translator = translator.clone();
-                async move |dispatch: acp::v1::Dispatch<ClientRequest, ClientNotification>, _cx| {
+                async move |dispatch: acp::v1::Dispatch<ClientRequest, ClientNotification>, cx| {
                     match dispatch {
                         acp::v1::Dispatch::Request(ClientRequest::ExtMethodRequest(req), responder) => {
                             let method = req.method.to_string();
+                            if crate::shared::normalize_querymt_ext_method(&method) == "querymt/services/call" {
+                                let agent = Arc::clone(&agent);
+                                cx.spawn(async move {
+                                    responder.respond_with_result(call_ext_method(agent.as_ref(), req).await)
+                                })?;
+                                return Ok(acp::Handled::Yes);
+                            }
                             let params: serde_json::Value =
                                 serde_json::from_str(req.params.get()).unwrap_or_default();
                             let mut ext_value: Result<serde_json::Value, acp::Error> =

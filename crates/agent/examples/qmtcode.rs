@@ -677,26 +677,29 @@ async fn run(
     }
 
     let shared_infra = AgentInfra::shared_with_db_path(cli.db.clone()).await?;
-    let result = ServiceCatalog::new(vec![querymt_agent::session_title::registration()])?
-        .run(
-            &shared_infra,
-            SHUTDOWN_TIMEOUT,
-            ServingState::default(),
-            async |services, state| {
-                serve(
-                    &cli,
-                    profile_catalog,
-                    &shared_infra,
-                    services,
-                    state,
-                    is_api,
-                    is_dashboard,
-                )
-                .await
-            },
-            ServingState::shutdown,
-        )
-        .await;
+    let result = ServiceCatalog::new(vec![
+        querymt_agent::session_title::registration(),
+        querymt_agent::speech::registration(),
+    ])?
+    .run(
+        &shared_infra,
+        SHUTDOWN_TIMEOUT,
+        ServingState::default(),
+        async |services, state| {
+            serve(
+                &cli,
+                profile_catalog,
+                &shared_infra,
+                services,
+                state,
+                is_api,
+                is_dashboard,
+            )
+            .await
+        },
+        ServingState::shutdown,
+    )
+    .await;
     querymt_utils::telemetry::flush_telemetry_within(TELEMETRY_FLUSH_TIMEOUT);
     result
 }
