@@ -943,7 +943,7 @@ impl OAuthService {
         }
 
         let settings = provider_key_settings(&self.config, &provider_name).await;
-        let name = match settings.key_for_storage(&provider_name) {
+        let name = match settings.stored_key(&provider_name) {
             Ok(name) => name,
             Err(message) => {
                 return AuthMutationResult {
@@ -1209,13 +1209,20 @@ struct ProviderKeySettings {
 }
 
 impl ProviderKeySettings {
-    fn key_for_storage(self, provider: &str) -> Result<String, String> {
+    fn key_for_storage(mut self, provider: &str) -> Result<String, String> {
+        if self.configured_key {
+            self.stored_name = None;
+        }
+        self.stored_key(provider)
+    }
+
+    fn stored_key(self, provider: &str) -> Result<String, String> {
         if !self.key_supported {
             return Err(format!(
                 "Provider '{provider}' does not have a known API key name"
             ));
         }
-        self.stored_name.filter(|_| !self.configured_key).ok_or_else(|| {
+        self.stored_name.ok_or_else(|| {
             format!("Provider '{provider}' does not use a stored API key. Check its `api_key` and `auth_type` settings.")
         })
     }
@@ -1790,6 +1797,18 @@ mod tests {
         assert!(owned.store.try_get(&key).unwrap().is_none());
         assert!(!service.auth_status(Some(&name)).await.unwrap()[0].has_stored_api_key);
         assert!(service.clear_api_token(&name).await.success);
+    }
+
+    #[test]
+    fn inline_key_blocks_save_but_not_clear() {
+        let settings = || ProviderKeySettings {
+            stored_name: Some("fixture-key".into()),
+            configured_key: true,
+            key_supported: true,
+            ..ProviderKeySettings::default()
+        };
+        assert_eq!(settings().stored_key("fixture").unwrap(), "fixture-key");
+        assert!(settings().key_for_storage("fixture").is_err());
     }
 
     #[tokio::test]
