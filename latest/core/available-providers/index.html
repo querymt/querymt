@@ -18,7 +18,7 @@
         <link rel="prev" href="../providers/">
       
       
-        <link rel="next" href="../recipes/">
+        <link rel="next" href="../external-providers/">
       
       
         
@@ -1133,6 +1133,33 @@
   
 </nav>
       
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../external-providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  External Providers
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2287,7 +2314,8 @@
 
 
 <h1 id="available-providers">Available Providers</h1>
-<p>QueryMT ships with 15 providers split across two types: <strong>WASM</strong> (API-based, cloud services) and <strong>Native</strong> (local inference, runs models on your hardware). This page covers how to configure each type, how to pick the right build variant for your hardware, and provides copy-pasteable configuration recipes.</p>
+<p>QueryMT ships WASM plugins for remote HTTP APIs and local HTTP services, and native plugins for local inference on your hardware. This page covers how to configure each type, how to pick the right build variant for your hardware, and provides copy-pasteable configuration recipes.</p>
+<p>Live QueryMT results, credential names, and hosts for HTTP plugins are on <a href="../external-providers/">External Providers</a>.</p>
 <hr />
 <h2 id="provider-repository-repoquerymt">Provider Repository (<code>repo.query.mt</code>)</h2>
 <p>QueryMT maintains an always-up-to-date provider repository at <strong><a href="https://repo.query.mt"><code>https://repo.query.mt</code></a></strong>.</p>
@@ -2309,7 +2337,7 @@
 </div>
 <hr />
 <h2 id="wasm-providers-api-based">WASM Providers (API-based)</h2>
-<p>WASM providers call remote APIs. They are sandboxed WebAssembly modules that run on any platform and require no local hardware beyond an internet connection. All 12 WASM providers are listed in the provider repository, so <strong>you don't need to configure them manually</strong> unless you want to pin a version or customise settings.</p>
+<p>WASM providers call HTTP APIs (remote services or a local server). They are sandboxed WebAssembly modules that run on any platform. Plugins listed in the provider repository do not need a manual <code>providers.toml</code> entry unless you want to pin a version or customise settings.</p>
 <table>
 <thead>
 <tr>
@@ -2320,19 +2348,24 @@
 </thead>
 <tbody>
 <tr>
+<td><code>alibaba</code></td>
+<td>Alibaba Cloud Qwen models (OpenAI-compatible)</td>
+<td><code>ALIBABA_API_KEY</code></td>
+</tr>
+<tr>
 <td><code>anthropic</code></td>
 <td>Anthropic Claude models</td>
 <td><code>ANTHROPIC_API_KEY</code></td>
 </tr>
 <tr>
-<td><code>openai</code></td>
-<td>OpenAI GPT / o-series models</td>
-<td><code>OPENAI_API_KEY</code></td>
-</tr>
-<tr>
 <td><code>codex</code></td>
 <td>OpenAI Codex / coding-optimised models</td>
-<td><code>OPENAI_API_KEY</code></td>
+<td>OAuth (<code>qmt auth login codex</code>)</td>
+</tr>
+<tr>
+<td><code>deepseek</code></td>
+<td>DeepSeek models (OpenAI-compatible)</td>
+<td><code>DEEPSEEK_API_KEY</code></td>
 </tr>
 <tr>
 <td><code>google</code></td>
@@ -2340,29 +2373,19 @@
 <td><code>GEMINI_API_KEY</code></td>
 </tr>
 <tr>
-<td><code>mistral</code></td>
-<td>Mistral AI models</td>
-<td><code>MISTRAL_API_KEY</code></td>
-</tr>
-<tr>
 <td><code>groq</code></td>
 <td>Groq-hosted models (OpenAI-compatible)</td>
 <td><code>GROQ_API_KEY</code></td>
 </tr>
 <tr>
-<td><code>ollama</code></td>
-<td>Ollama local server (OpenAI-compatible)</td>
-<td>—</td>
+<td><code>kimi-code</code></td>
+<td>Kimi Code specialised coding model</td>
+<td>OAuth (<code>qmt auth login kimi-code</code>)</td>
 </tr>
 <tr>
-<td><code>openrouter</code></td>
-<td>OpenRouter multi-provider gateway</td>
-<td><code>OPENROUTER_API_KEY</code></td>
-</tr>
-<tr>
-<td><code>alibaba</code></td>
-<td>Alibaba Cloud Qwen models (OpenAI-compatible)</td>
-<td><code>DASHSCOPE_API_KEY</code></td>
+<td><code>mistral</code></td>
+<td>Mistral AI models</td>
+<td><code>MISTRAL_API_KEY</code></td>
 </tr>
 <tr>
 <td><code>moonshot</code></td>
@@ -2370,14 +2393,29 @@
 <td><code>MOONSHOT_API_KEY</code></td>
 </tr>
 <tr>
-<td><code>kimi-code</code></td>
-<td>Kimi Code specialised coding model</td>
-<td><code>MOONSHOT_API_KEY</code></td>
+<td><code>ollama</code></td>
+<td>Ollama local server (Ollama HTTP API)</td>
+<td><code>OLLAMA_API_KEY</code> (optional)</td>
+</tr>
+<tr>
+<td><code>openai</code></td>
+<td>OpenAI GPT / o-series models</td>
+<td><code>OPENAI_API_KEY</code></td>
+</tr>
+<tr>
+<td><code>openrouter</code></td>
+<td>OpenRouter multi-provider gateway</td>
+<td><code>OPENROUTER_API_KEY</code></td>
 </tr>
 <tr>
 <td><code>xai</code></td>
 <td>xAI Grok models (OpenAI-compatible)</td>
 <td><code>XAI_API_KEY</code></td>
+</tr>
+<tr>
+<td><code>zai</code></td>
+<td>Z.AI GLM models (OpenAI-compatible)</td>
+<td><code>ZAI_API_KEY</code></td>
 </tr>
 </tbody>
 </table>
