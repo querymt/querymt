@@ -3,7 +3,7 @@
 //! A compaction sends the whole history to a model with a window of its own,
 //! and asks for a reply of up to [`SUMMARY_OUTPUT_TOKENS`]. History that fills
 //! the session's window therefore often does not fit the summary request: the
-//! reply needs room, and our token estimate runs low. [`shrink`] shortens the
+//! reply needs room, and our token estimate runs low. [`shrink_with`] shortens the
 //! history just far enough, oldest and bulkiest first, and
 //! [`SummaryFit::output_options`] sizes the reply to what is left.
 //!
@@ -23,17 +23,43 @@
 
 use crate::session::context_budget::{self, summary_room, usable_window};
 #[cfg(test)]
-use querymt::chat::GenerationOptions;
-use querymt::chat::{ChatRole, ToolResultPart};
-use querymt_agent_core::model::{AgentMessage, MessagePart, PromptContentError};
-use std::collections::HashSet;
+use querymt::chat::{GenerationOptions, ToolResultPart};
+use querymt_agent_core::model::AgentMessage;
+#[cfg(test)]
+use querymt_agent_core::model::MessagePart;
+use querymt_agent_services::session::summary_text::ShrinkLevel;
+#[cfg(test)]
+use querymt_agent_services::session::summary_text::{
+    clip_middle, clip_tool_outputs, exchange_starts,
+};
+
+pub(crate) struct Shrunk<T> {
+    pub messages: T,
+    pub level: ShrinkLevel,
+    pub tokens: usize,
+}
+
+pub(crate) async fn shrink_with<T, E, F: Future<Output = Result<(usize, T), E>>>(
+    messages: &[AgentMessage],
+    target: usize,
+    margin: f64,
+    overhead: usize,
+    estimate: impl Fn(&[AgentMessage]) -> F,
+) -> Result<Shrunk<T>, E> {
+    let planned = querymt_agent_services::session::summary_text::shrink_with(
+        messages, target, margin, overhead, estimate,
+    )
+    .await?;
+    Ok(Shrunk {
+        messages: planned.messages,
+        level: planned.level,
+        tokens: planned.tokens,
+    })
+}
 
 /// The reply a summary is sized for. Summaries are asked to be concise, so
 /// this is far more than they take.
 pub(crate) const SUMMARY_OUTPUT_TOKENS: u32 = 16_000;
-
-/// Characters kept, in all, of a cut tool output.
-const TOOL_CLIP_CHARS: usize = 2_000;
 
 /// What a summary request has to fit into.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,19 +126,6 @@ impl SummaryFit {
     }
 }
 
-/// How far a history was shortened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShrinkLevel {
-    /// It fit as it was.
-    Whole,
-    /// Long tool outputs were cut.
-    ToolOutputsClipped,
-    /// Every tool output was replaced by a placeholder.
-    ToolOutputsOmitted,
-    /// Whole exchanges were dropped, oldest first; the count.
-    ExchangesDropped(usize),
-}
-
 /// Opening tag of [`ShrinkLevel::coverage_note`].
 const COVERAGE_TAG: &str = "<summary_coverage";
 
@@ -137,240 +150,33 @@ pub fn for_handoff(summary: String, previous: &str) -> String {
     )
 }
 
-impl ShrinkLevel {
-    /// A note for a summary written from a history shortened this far: what
-    /// its writer did not see, and that the stored transcript of the session
-    /// that wrote it still holds it. `None` for a history sent whole.
-    /// A handoff successor gets [`for_handoff`] on top.
-    pub(crate) fn coverage_note(self) -> Option<String> {
-        let unseen = match self {
-            Self::Whole => return None,
-            Self::ToolOutputsClipped => {
-                "long tool outputs were cut to their head and tail".to_string()
-            }
-            Self::ToolOutputsOmitted => "tool outputs were omitted".to_string(),
-            Self::ExchangesDropped(count) => format!(
-                "tool outputs were omitted and the {count} oldest exchange(s) were left out"
-            ),
-        };
-        Some(format!(
-            "<summary_coverage note=\"this summary was written from a shortened history\">\n\
-             To fit the summarizing model's context window, {unseen}. Decisions, evidence and \
-             verification results from that material may be missing above. The full transcript \
-             is still stored with the session this summary was written in: in that session, \
-             retrieve it with `session_history` before relying on anything this summary does \
-             not state.\n</summary_coverage>"
-        ))
-    }
-}
-
-/// A history as it will be sent, and how it got that way.
-#[derive(Debug)]
-pub(crate) struct Shrunk {
-    pub messages: Vec<AgentMessage>,
-    pub level: ShrinkLevel,
-    /// Its size with the margin; above the target when nothing more could go.
-    pub tokens: usize,
-}
-
-/// `text` cut to `max_chars` characters from its start and end.
-fn clip_middle(text: &str, max_chars: usize) -> Option<String> {
-    let total = text.chars().count();
-    if total <= max_chars {
-        return None;
-    }
-    let half = max_chars / 2;
-    let head: String = text.chars().take(half).collect();
-    let tail: String = text.chars().skip(total - half).collect();
-    Some(format!(
-        "{head}\n[... {} characters omitted ...]\n{tail}",
-        total - 2 * half
-    ))
-}
-
-fn clip_tool_outputs(messages: &mut [AgentMessage]) {
-    for message in messages {
-        for part in &mut message.parts {
-            let MessagePart::ToolResult {
-                content,
-                compacted_at: None,
-                ..
-            } = part
-            else {
-                continue;
-            };
-            for piece in content {
-                if let ToolResultPart::Text { text } = piece
-                    && let Some(clipped) = clip_middle(text, TOOL_CLIP_CHARS)
-                {
-                    *text = clipped;
-                }
-            }
-        }
-    }
-}
-
-fn omit_tool_outputs(messages: &mut [AgentMessage]) {
-    for message in messages {
-        for part in &mut message.parts {
-            if let MessagePart::ToolResult { compacted_at, .. } = part
-                && compacted_at.is_none()
-            {
-                // Any timestamp marks the result as pruned: the request
-                // carries the pruning placeholder instead of its content.
-                *compacted_at = Some(0);
-            }
-        }
-    }
-}
-
-/// Where each exchange after the leading summary starts: a user turn (a user
-/// message that is not a tool result, a notice or a tool record, as the
-/// run's history counts user turns) at
-/// which every earlier tool call has its result. Dropping everything before
-/// such a message never parts a call from its result.
-///
-/// A prompt is usually stored as [`MessagePart::Prompt`], but user turns held
-/// as plain text (wait completions, older histories) start exchanges too.
-fn exchange_starts(messages: &[AgentMessage]) -> (usize, Vec<usize>) {
-    let summary_end = messages
-        .iter()
-        .position(|message| {
-            message
-                .parts
-                .iter()
-                .any(|part| matches!(part, MessagePart::Compaction { .. }))
-        })
-        .map_or(0, |at| at + 1);
-    let mut open_calls: HashSet<&str> = HashSet::new();
-    let mut starts = Vec::new();
-    for (at, message) in messages.iter().enumerate().skip(summary_end) {
-        if open_calls.is_empty() && is_user_turn(message) {
-            starts.push(at);
-        }
-        for part in &message.parts {
-            match part {
-                MessagePart::ToolUse(call) => {
-                    open_calls.insert(call.id.as_str());
-                }
-                MessagePart::ToolResult { call_id, .. } => {
-                    open_calls.remove(call_id.as_str());
-                }
-                _ => {}
-            }
-        }
-    }
-    (summary_end, starts)
-}
-
-/// A message the user (or the harness on the user's behalf) sent as a turn:
-/// user role, not a tool result, and not only notices or tool records.
-fn is_user_turn(message: &AgentMessage) -> bool {
-    message.role == ChatRole::User
-        && message.parts.iter().any(|part| {
-            !matches!(
-                part,
-                MessagePart::Notice { .. } | MessagePart::Compaction { .. }
-            ) && !part.is_tool_record()
-        })
-        && !message
-            .parts
-            .iter()
-            .any(|part| matches!(part, MessagePart::ToolResult { .. }))
-}
-
-/// `messages` shortened until the request they make is at most `target`
-/// tokens, with `margin` on the estimate and `overhead` tokens for what is
-/// added to the history (the summary prompt).
-///
-/// Returns the shortest form that fits. When even the last level does not,
-/// that last level is returned and `tokens` says by how much.
-///
-/// # Errors
-///
-/// Fails when a stored message cannot be converted to a request.
-pub(crate) fn shrink(
-    messages: &[AgentMessage],
-    target: usize,
-    margin: f64,
-    overhead: usize,
-    max_prompt_bytes: Option<usize>,
-) -> Result<Shrunk, PromptContentError> {
-    let size = |history: &[AgentMessage]| -> Result<usize, PromptContentError> {
-        let estimated =
-            crate::session::pruning::estimate_history_tokens(history, max_prompt_bytes, false)?;
-        Ok(((estimated as f64 * margin).ceil() as usize).saturating_add(overhead))
-    };
-
-    let tokens = size(messages)?;
-    if tokens <= target {
-        return Ok(Shrunk {
-            messages: messages.to_vec(),
-            level: ShrinkLevel::Whole,
-            tokens,
-        });
-    }
-
-    let mut shortened = messages.to_vec();
-    clip_tool_outputs(&mut shortened);
-    let tokens = size(&shortened)?;
-    if tokens <= target {
-        return Ok(Shrunk {
-            messages: shortened,
-            level: ShrinkLevel::ToolOutputsClipped,
-            tokens,
-        });
-    }
-
-    omit_tool_outputs(&mut shortened);
-    let tokens = size(&shortened)?;
-    if tokens <= target {
-        return Ok(Shrunk {
-            messages: shortened,
-            level: ShrinkLevel::ToolOutputsOmitted,
-            tokens,
-        });
-    }
-
-    // Drop whole exchanges, oldest first. The size only falls as more go, so
-    // the fewest to drop is found by bisection.
-    let (summary_end, starts) = exchange_starts(&shortened);
-    if starts.len() < 2 {
-        return Ok(Shrunk {
-            messages: shortened,
-            level: ShrinkLevel::ToolOutputsOmitted,
-            tokens,
-        });
-    }
-    let kept = |dropped: usize| -> Vec<AgentMessage> {
-        let mut kept = shortened[..summary_end].to_vec();
-        kept.extend_from_slice(&shortened[starts[dropped]..]);
-        kept
-    };
-    // `dropped` exchanges gone leaves `starts[dropped..]`; the newest stays.
-    let (mut low, mut high) = (1, starts.len() - 1);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if size(&kept(middle))? <= target {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    let messages = kept(low);
-    let tokens = size(&messages)?;
-    Ok(Shrunk {
-        messages,
-        level: ShrinkLevel::ExchangesDropped(low),
-        tokens,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::acp::protocol::{ContentBlock, TextContent};
+    use futures_util::FutureExt as _;
     use querymt::chat::ChatRole;
+
+    fn shrink(
+        history: &[AgentMessage],
+        target: usize,
+        margin: f64,
+        overhead: usize,
+        max_prompt_bytes: Option<usize>,
+    ) -> Result<Shrunk<Vec<AgentMessage>>, querymt_agent_core::model::PromptContentError> {
+        shrink_with(history, target, margin, overhead, |candidate| {
+            std::future::ready(
+                crate::session::pruning::estimate_history_tokens(
+                    candidate,
+                    max_prompt_bytes,
+                    false,
+                )
+                .map(|tokens| (tokens, candidate.to_vec())),
+            )
+        })
+        .now_or_never()
+        .expect("the test estimator is synchronous")
+    }
 
     fn user(text: &str) -> AgentMessage {
         let mut message = AgentMessage::new("s".to_string(), ChatRole::User);

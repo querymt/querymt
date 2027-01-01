@@ -15,6 +15,7 @@ pub mod pruning;
 pub mod remote_sync;
 pub mod run_lease;
 pub mod runtime;
+pub mod summary_text;
 pub mod task_service;
 pub mod token_estimator;
 pub mod turns;

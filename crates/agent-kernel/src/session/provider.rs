@@ -594,9 +594,27 @@ impl SessionProvider {
                 self.cache_ttl_secs.load(Ordering::Relaxed),
             )
             .await?;
-        let system_prompt = serde_json::from_str::<serde_json::Value>(&pruned_config_str)
-            .ok()
-            .and_then(|config| config.get("system").cloned());
+        let effective =
+            serde_json::from_str::<serde_json::Value>(&pruned_config_str).unwrap_or_default();
+        let system_prompt = effective.get("system").cloned();
+        let local = |snapshot: ProviderSnapshot| {
+            Ok(snapshot.map_provider(|provider| {
+                querymt_agent_services::model_images::for_resolved_dispatch(
+                    provider,
+                    factory
+                        .as_http()
+                        .map_or_else(|| factory.name(), |http| http.name()),
+                    effective
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(model),
+                    effective
+                        .get("base_url")
+                        .and_then(serde_json::Value::as_str),
+                    local_only,
+                )
+            }))
+        };
         let pruned_keys = resolved_cfg.pruned_keys;
         let _use_oauth_resolver = resolved_cfg.use_oauth_resolver;
 
@@ -652,7 +670,7 @@ impl SessionProvider {
                     provider_name,
                     model
                 );
-                return Ok(ProviderSnapshot {
+                return local(ProviderSnapshot {
                     provider: Arc::from(provider),
                     settings,
                     output_caps,
@@ -675,7 +693,7 @@ impl SessionProvider {
 
                 let adapter = querymt::adapters::LLMProviderFromHTTP::new(http_provider)
                     .with_name(provider_name);
-                return Ok(ProviderSnapshot {
+                return local(ProviderSnapshot {
                     provider: Arc::from(Box::new(adapter) as Box<dyn LLMProvider>),
                     settings,
                     output_caps,
@@ -690,7 +708,7 @@ impl SessionProvider {
                 provider_name,
                 model
             );
-            return Ok(ProviderSnapshot {
+            return local(ProviderSnapshot {
                 provider: Arc::from(provider),
                 settings,
                 output_caps,
@@ -703,7 +721,7 @@ impl SessionProvider {
             Some(provider) => provider,
             None => open_provider(&factory, pruned_config_str).await?,
         };
-        Ok(ProviderSnapshot {
+        local(ProviderSnapshot {
             provider: Arc::from(provider),
             settings,
             output_caps,
@@ -1356,22 +1374,18 @@ impl SessionHandle {
                     // Filled in by `record_auth_source` during credential resolution.
                     auth.source = tracing::field::Empty,
                 );
-                let built = tracing::Instrument::instrument(
-                    async {
-                        if hosted.is_some() {
-                            return self.provider.build_local_provider_snapshot(request).await;
-                        }
-                        self.provider.build_provider_snapshot(request).await
-                    },
+                let mut built = tracing::Instrument::instrument(
+                    self.provider
+                        .build_provider_snapshot_with_route(request, hosted.is_some()),
                     span,
                 )
                 .await?;
                 if let Some((principal, context_fallback)) = hosted {
-                    return principal.wrap_provider(
+                    built = principal.wrap_provider(
                         built,
                         (&config.provider, &config.model),
                         *context_fallback,
-                    );
+                    )?;
                 }
                 Ok(built)
             })
@@ -1485,9 +1499,12 @@ impl SessionHandle {
             compaction = true,
             auth.source = tracing::field::Empty,
         );
-        let built =
-            tracing::Instrument::instrument(self.provider.build_provider_snapshot(request), span)
-                .await?;
+        let built = tracing::Instrument::instrument(
+            self.provider
+                .build_provider_snapshot_with_route(request, false),
+            span,
+        )
+        .await?;
         let oauth_backed = built.provider.key_resolver().is_some();
         Ok(CompactionModel {
             basis: resolve_billing_basis(provider_name, model, oauth_backed),

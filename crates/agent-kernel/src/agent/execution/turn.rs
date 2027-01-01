@@ -341,6 +341,9 @@ pub struct Turn {
     pub(crate) prompt_basis: Option<PromptBasis>,
     /// Counters and flags that bound the run.
     pub(super) budgets: TurnBudgets,
+    pub(super) model_operation: Option<Arc<querymt_agent_services::accounting::AttemptOperation>>,
+    pub(super) image_plan: querymt_agent_services::model_images::ImageRecoveryPlan,
+    pub(super) refused_images: querymt_agent_services::model_images::ImageSet,
 }
 
 impl Turn {
@@ -387,6 +390,9 @@ impl Turn {
             changed_paths: Default::default(),
             prompt_basis: None,
             budgets: TurnBudgets::default(),
+            model_operation: None,
+            image_plan: Default::default(),
+            refused_images: Default::default(),
         }
     }
 }
@@ -541,10 +547,20 @@ pub(crate) struct TurnBudgets {
     /// Times a request the provider refused as too long was answered by
     /// compacting and sending it again.
     overflow_recoveries: u8,
+    pub(super) image_recovery: ImageRecovery,
     /// Step at which the last periodic progress review was queued.
     last_objective_checkpoint_step: usize,
     /// Whether the latest request offered the task-completion tool.
     task_completion_tool_available: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) enum ImageRecovery {
+    #[default]
+    Unused,
+    Queued,
+    Sending,
+    Spent,
 }
 
 impl TurnBudgets {

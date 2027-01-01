@@ -126,7 +126,8 @@ macro_rules! with_host_functions {
 #[derive(Clone)]
 pub struct ExtismFactory {
     plugin: Arc<Mutex<Plugin>>,
-    name: String,
+    configured_name: String,
+    implementation: String,
     user_data: Option<extism::UserData<functions::HostState>>,
     allowed_hosts: Vec<String>,
     /// Hosts the plugin declared for account requests through its optional
@@ -285,7 +286,7 @@ impl ExtismFactory {
             }
             cfg_name.to_string()
         } else {
-            plugin_name
+            plugin_name.clone()
         };
         let plugin_default_base_url =
             call_plugin_str(init_plugin.clone(), "base_url", &Value::Null).ok();
@@ -336,7 +337,8 @@ impl ExtismFactory {
 
         Ok(Self {
             plugin,
-            name,
+            configured_name: name,
+            implementation: plugin_name,
             user_data: Some(user_data),
             allowed_hosts,
             account_hosts,
@@ -348,7 +350,7 @@ impl ExtismFactory {
     }
 
     fn validate_runtime_base_url(&self, cfg: &Value) -> Result<(), LLMError> {
-        validate_runtime_base_url(&self.name, &self.allowed_hosts, cfg)
+        validate_runtime_base_url(&self.configured_name, &self.allowed_hosts, cfg)
     }
 
     /// The host runs account requests itself, outside the plugin's HTTP host
@@ -371,7 +373,7 @@ impl ExtismFactory {
         {
             return Err(LLMError::InvalidRequest(format!(
                 "Provider '{}' account request host '{}' is not allowed by the loaded plugin manifest. Add it to [providers.config].allowed_hosts.",
-                self.name, host
+                self.configured_name, host
             )));
         }
         match uri.scheme_str() {
@@ -430,7 +432,7 @@ impl ExtismFactory {
 
 impl LLMProviderFactory for ExtismFactory {
     fn name(&self) -> &str {
-        &self.name
+        &self.configured_name
     }
 
     fn config_schema(&self) -> String {
@@ -454,7 +456,7 @@ impl LLMProviderFactory for ExtismFactory {
 
         if self.supports_http_adapter_abi() {
             let http_provider: Box<dyn HTTPLLMProvider> = Box::new(provider);
-            let name = LLMProviderFactory::name(self).to_string();
+            let name = self.configured_name.clone();
             return Ok(Box::new(
                 LLMProviderFromHTTP::new(http_provider).with_name(name),
             ));
@@ -595,13 +597,13 @@ impl LLMProviderFactory for ExtismFactory {
         if is_http_based {
             log::debug!(
                 "Extism plugin '{}' detected as HTTP-based provider",
-                self.name
+                self.configured_name
             );
             Some(self)
         } else {
             log::debug!(
                 "Extism plugin '{}' detected as non-HTTP provider",
-                self.name
+                self.configured_name
             );
             None
         }
@@ -610,7 +612,7 @@ impl LLMProviderFactory for ExtismFactory {
 
 impl HTTPLLMProviderFactory for ExtismFactory {
     fn name(&self) -> &str {
-        (self as &dyn LLMProviderFactory).name()
+        &self.implementation
     }
 
     fn config_schema(&self) -> String {
@@ -1734,7 +1736,8 @@ mod tests {
         let plugin = wat_plugin(&exports);
         ExtismFactory {
             plugin: Arc::new(Mutex::new(plugin)),
-            name: "test".to_string(),
+            configured_name: "test".to_string(),
+            implementation: "test".to_string(),
             user_data: None,
             allowed_hosts: vec!["127.0.0.1".to_string()],
             account_hosts: Vec::new(),
@@ -1943,7 +1946,8 @@ mod tests {
             exports.extend_from_slice(account_exports);
             ExtismFactory {
                 plugin: Arc::new(Mutex::new(wat_plugin(&exports))),
-                name: "test".to_string(),
+                configured_name: "test".to_string(),
+                implementation: "test".to_string(),
                 user_data: None,
                 allowed_hosts: allowed_hosts.iter().map(|h| h.to_string()).collect(),
                 account_hosts: account_hosts.iter().map(|h| h.to_string()).collect(),

@@ -60,6 +60,7 @@ pub(crate) async fn call_chat_with_retry<T, F, Fut>(
     session_id: &str,
     attempts: &RequestAttempts,
     cancel_token: &CancellationToken,
+    retry: bool,
     call_fn: F,
 ) -> Result<T, LLMError>
 where
@@ -71,7 +72,7 @@ where
         session_id,
         cancel_token,
         Some(attempts),
-        LLMError::is_retryable,
+        |error| retry && error.is_retryable(),
         |_: &T| false,
         call_fn,
     )
