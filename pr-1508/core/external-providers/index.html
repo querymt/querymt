@@ -1895,7 +1895,7 @@
 <h1 id="external-providers">External Providers</h1>
 <p>QueryMT talks to remote HTTP APIs and local HTTP services through plugins. Native in-process engines are on <a href="../available-providers/#native-providers-local-inference">Available Providers</a>.</p>
 <h2 id="live-results">Live results</h2>
-<p>These checks ran on 2026-12-31 UTC with <code>qmt compat</code> in a QueryMT <strong>2.0.0 development build</strong>, by an agent on behalf of <a href="https://github.com/zatevakhin">@zatevakhin</a>. Each result applies to the tested model and setup, not the provider's full catalog or a released version of QueryMT.</p>
+<p>These checks ran on 2027-01-01 UTC with <code>qmt compat</code> in a QueryMT <strong>2.0.0 development build</strong> (<code>d9c1a05</code>), by an agent on behalf of <a href="https://github.com/zatevakhin">@zatevakhin</a>. Each result applies to the tested model and setup, not the provider's full catalog or a released version of QueryMT.</p>
 <table>
 <thead>
 <tr>
@@ -1911,7 +1911,7 @@
 <tr>
 <td><a href="https://docs.anthropic.com/en/api/overview">Anthropic</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
 <td><code>anthropic</code>: <code>ANTHROPIC_API_KEY</code> or <code>qmt auth login anthropic</code></td>
-<td>Yes</td>
+<td>Yes (16 models)</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
@@ -1919,7 +1919,7 @@
 <tr>
 <td><a href="https://developers.openai.com/codex">Codex</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
 <td><code>codex</code>: <code>qmt auth login codex</code></td>
-<td>Not measured (catalog only)</td>
+<td>Unverified</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
@@ -1927,14 +1927,14 @@
 <tr>
 <td><a href="https://docs.x.ai/docs">xAI</a> (<a href="https://github.com/querymt/querymt/pull/1508">evidence</a>)</td>
 <td><code>xai</code>: <code>XAI_API_KEY</code> or <code>qmt auth login xai</code></td>
-<td>Yes</td>
+<td>Unverified</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
 </tr>
 </tbody>
 </table>
-<p>The remote model lists included Anthropic's <code>claude-haiku-4-5-20251001</code> and xAI's <code>grok-composer-2.5-fast</code>. Codex's <code>gpt-5.6-luna</code> matched the plugin's built-in catalog only. All three returned a chat reply, streamed multiple pieces of assistant text, and used the value returned by the built-in test tool in a final answer.</p>
+<p>Anthropic's <code>claude-haiku-4-5-20251001</code> passed 4 of 4 checks and streamed 4 pieces of assistant text. Codex's <code>gpt-5.6-luna</code> and xAI's <code>grok-composer-2.5-fast</code> each passed 3 of 4 checks and streamed 12 pieces. All three returned a chat reply and used the built-in test tool's result in a final answer. The recorded output did not retain the model-list results for Codex or xAI, so their exact verdicts are unverified.</p>
 <h2 id="plugin-available-not-tested-yet">Plugin available, not tested yet</h2>
 <p>These plugins are available in QueryMT. No live result is posted here for them.</p>
 <table>
@@ -1992,7 +1992,7 @@
 </tbody>
 </table>
 <h2 id="how-to-add-a-provider">How to add a provider</h2>
-<p>Start with a QueryMT <strong>2.0.0 development build that contains <code>qmt compat</code></strong> (see the <a href="https://github.com/querymt/querymt/pull/1511">command draft</a>). Released QueryMT 1.1.0 does not have this command. No config file needs to be edited. On first use, QueryMT may fetch the official provider catalog and the selected signed plugin. A few short requests may incur charges.</p>
+<p>Start with a QueryMT <strong>2.0.0 development build that contains <code>qmt compat</code></strong> (see the <a href="https://github.com/querymt/querymt/pull/1511">command draft</a>). Released QueryMT 1.1.0 does not have this command. No config file needs to be edited. On first use, QueryMT may refresh model metadata from models.dev and fetch the official provider catalog and selected signed plugin. A few short requests may incur charges.</p>
 <p>For a named provider, use its normal key or login. For example, with xAI set up as shown above:</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a>qmt<span class="w"> </span>compat<span class="w"> </span>-p<span class="w"> </span>xai<span class="w"> </span>--model<span class="w"> </span>grok-composer-2.5-fast
 </code></pre></div></td></tr></table></div>
