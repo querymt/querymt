@@ -813,12 +813,22 @@ audio-capable chat target; a target with unknown support rejects the new input.
 
 Changing providers or models can resend earlier recordings still in effective
 context to the new audio-capable target, including a cloud chat target. A target
-without audio support receives a short omission note instead. Compaction uses
-the summary target's own capability: a separate summarizer that cannot hear
-omits recordings and cannot summarize their spoken content. None of these
-operations transcribes automatically or rewrites stored recordings. To
-transcribe a selected recording, call `speech.transcribe` explicitly and decide
-whether to submit the returned text to chat.
+without audio support receives a short omission note instead.
+
+If the latest prompt or steering message contains an attachment and has no
+assistant reply yet, compaction keeps the entire message once, immediately after
+the summary, including after reload. It leaves that message out of the summary
+request unless it is the only effective message. This applies to pictures,
+recordings, and embedded files. Declined turns stay out of context, and an
+attachment that still exceeds the context budget is rejected as before.
+
+When a recording goes into a summary request, a capable summarizer is asked to
+write down what the user said word for word. The summary may miss or mishear
+speech. A separate summarizer without audio support gets no recordings and
+cannot summarize their spoken content. Compaction neither transcribes recordings
+automatically nor rewrites stored recordings. To transcribe a selected recording,
+call `speech.transcribe` explicitly and decide whether to submit the returned text
+to chat.
 
 ### Turn usage on `session/prompt`
 

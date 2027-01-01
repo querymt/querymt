@@ -762,10 +762,13 @@ pub(crate) async fn compact_history_with(
 ) -> Result<CompactionOutcome, anyhow::Error> {
     let session_id = &env.session_id;
     // The run's history is the stored one: nothing else writes it.
-    let messages = turn.history.as_slice().to_vec();
+    let mut messages = turn.history.as_slice().to_vec();
     if messages.is_empty() {
         return Ok(CompactionOutcome::NothingToCompact);
     }
+    let pending = querymt_agent_core::history::unanswered_attachment(&messages)
+        .filter(|_| messages.len() > 1)
+        .map(|index| (index, messages.remove(index)));
 
     let prompt_limit = env.execution_config().and_then(|cfg| cfg.max_prompt_bytes);
     let tool_changes = env.model.profile.capabilities.tool_updates;
@@ -826,6 +829,10 @@ pub(crate) async fn compact_history_with(
         let error = anyhow::anyhow!("Failed to store compaction boundary: {}", error);
         emit_compaction_failure(config, session_id, &compaction_id, &error).await;
         return Err(error);
+    }
+
+    if let Some((index, prompt)) = pending {
+        messages.insert(index, prompt);
     }
 
     // Re-establish a bounded set of recently relevant repository cards under

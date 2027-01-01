@@ -909,6 +909,11 @@
 
 ### Fixed
 
+- **Unanswered attachments survive context compaction.** The latest unanswered
+  prompt or steer containing a picture, recording, or embedded file follows the
+  summary whole and exactly once, including after reopening. Declined inputs
+  stay out of context. A separate summarizer without audio support still cannot
+  summarize speech from recordings.
 - **A delegate receives its planning context.** When a delegation summary was
   configured, the summary was refused with a logged warning ("session LLM config
   must be changed through session control") because the delegate's reasoning
