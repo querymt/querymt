@@ -68,7 +68,7 @@ sequenceDiagram
         A-->>D: Reason, input unchanged
     else Accepted
         A-->>D: Acknowledge request
-        A->>M: Separate accounted request, no tools
+        A->>M: Separate accounted request with remembered schemas; no tool execution
         loop Visible answer
             M-->>A: Text
             A-->>D: Private delta
@@ -94,7 +94,7 @@ Use a separate `ChatCall` with no shared writable conversation state. Never feed
 
 ## Accounting and privacy
 
-Reuse the invocation pattern of `crates/agent/src/session_title/request.rs` `Titles::request` and `send`, not the service, prompts, model, length rules or title deadline. Keep tool-free stream consumption and settlement in `querymt-agent-services` where possible. Process legacy and structured chunks with `ChatStreamAccumulator` and their correct terminal semantics. Emit visible text once, never reasoning or tool arguments. Drain trailing usage; preserve available usage on cancellation or failure. Do not turn a response failure into a second model call.
+Reuse the invocation pattern of `crates/agent/src/session_title/request.rs` `Titles::request` and `send`, not the service, prompts, model, length rules or title deadline. Keep stream consumption and settlement in `querymt-agent-services`; never execute tool calls from the side stream. Process legacy and structured chunks with `ChatStreamAccumulator` and their correct terminal semantics. Emit visible text once, never reasoning or tool arguments. Drain trailing usage; preserve available usage on cancellation or failure. Do not turn a response failure into a second model call.
 
 `crates/agent-services/src/accounting/cycle.rs` `CycleAccounting::begin_maintenance` and `crates/agent-services/src/accounting/dispatch.rs` `AttemptOperation` give the owning session an independent cycle, pricing and durable settlement. Use a distinct `AttemptPurpose::Btw` with the established `crates/agent-protocol-types/src/accounting/mod.rs` `AttemptRefWire` encoding (`compaction` with optional `service: "btw"` on the wire, mapped back on read). This discriminator does not create a global service. Older readers group it under auxiliary compaction; they must still read totals and continue. Keep `_meta.querymt.usage` main-only, deliver accounting through existing channels. Do not save raw provider errors in the ledger.
 

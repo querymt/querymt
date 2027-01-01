@@ -3246,6 +3246,7 @@ struct SideAnswerProvider {
     release: Arc<tokio::sync::Notify>,
     nonstreaming: bool,
     resumed: Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    leading: Arc<std::sync::Mutex<Vec<querymt::chat::Tool>>>,
 }
 
 #[async_trait::async_trait]
@@ -3266,7 +3267,7 @@ impl querymt::chat::ChatProvider for SideAnswerProvider {
             self.nonstreaming,
             "a side stream never falls back to a second call"
         );
-        assert_eq!(call.tools, Some(&[][..]));
+        assert_eq!(call.tools, Some(self.leading.lock().unwrap().as_slice()));
         Ok(crate::test_utils::MockChatResponse::text_only("single reply").into())
     }
 
@@ -3278,6 +3279,7 @@ impl querymt::chat::ChatProvider for SideAnswerProvider {
         use querymt::chat::{FinishReason, StreamChunk};
         let prompt = serde_json::to_string(call.messages.last().unwrap()).unwrap();
         if prompt.contains("ordinary-resume-991") {
+            *self.leading.lock().unwrap() = call.tools.unwrap().to_vec();
             *self.resumed.lock().unwrap() = Some(
                 serde_json::json!({"messages": call.messages, "tools": call.tools, "options": format!("{:?}", call.options)}),
             );
@@ -3288,6 +3290,8 @@ impl querymt::chat::ChatProvider for SideAnswerProvider {
             )));
         }
         if prompt.contains("ordinary-structured-714") {
+            *self.leading.lock().unwrap() = call.tools.unwrap().to_vec();
+            assert!(!self.leading.lock().unwrap().is_empty());
             return Ok(Box::pin(stream::iter(
                 structured_answer("ordinary", ["recorded ordinary", " answer"])
                     .into_iter()
@@ -3295,6 +3299,7 @@ impl querymt::chat::ChatProvider for SideAnswerProvider {
             )));
         }
         if prompt.contains("hold-foreground") {
+            *self.leading.lock().unwrap() = call.tools.unwrap().to_vec();
             self.started.notify_one();
             let release = self.release.clone();
             return Ok(Box::pin(
@@ -3308,7 +3313,11 @@ impl querymt::chat::ChatProvider for SideAnswerProvider {
                     })])),
             ));
         }
-        assert_eq!(call.tools, Some(&[][..]));
+        if prompt.contains("unrelated") {
+            assert_eq!(call.tools, Some(&[][..]));
+        } else {
+            assert_eq!(call.tools, Some(self.leading.lock().unwrap().as_slice()));
+        }
         if prompt.contains("check-file-projection") {
             let input = serde_json::to_value(call.messages.last().unwrap()).unwrap();
             let parts = input["input"].as_array().unwrap();

@@ -107,12 +107,18 @@ struct SideStream {
     chunks: Vec<querymt::chat::StreamChunk>,
     wait: bool,
     single: Option<ChatOutput>,
+    tool_updates: bool,
 }
 
 #[async_trait::async_trait]
 impl querymt::chat::ChatProvider for SideStream {
     fn capabilities(&self) -> querymt::chat::ChatCapabilities {
-        querymt::chat::ChatCapabilities::NONE.with_streaming(self.single.is_none())
+        use querymt::chat::{ChatCapabilities, GenerationOptionSupport, PromptCacheCapabilities};
+        ChatCapabilities::NONE
+            .with_streaming(self.single.is_none())
+            .with_tool_updates(self.tool_updates)
+            .with_options(GenerationOptionSupport::ALL)
+            .with_prompt_cache(PromptCacheCapabilities::BREAKPOINTS.with_max_ttl_secs(3600))
     }
 
     async fn chat(&self, call: &querymt::chat::ChatCall<'_>) -> Result<ChatOutput, LLMError> {
@@ -193,6 +199,7 @@ async fn count_a_concurrent_answer_once() {
     let provider = SideStream {
         wait: false,
         single: None,
+        tool_updates: false,
         chunks: vec![
             StreamChunk::Text("temporary answer".into()),
             StreamChunk::Done {
@@ -244,6 +251,223 @@ async fn count_a_concurrent_answer_once() {
     let after = SessionAccounting::hydrate(SESSION, journal).await.unwrap();
     assert_eq!(after.read(|r| r.attempt_count()), 2);
     assert_eq!(after.read(|r| r.session().clone()), expected);
+}
+
+#[tokio::test]
+async fn side_projection_reuses_the_leading_list_and_marks_only_history() {
+    use crate::btw::{Key, ModelInput, Question, Request};
+    use querymt::chat::{
+        CacheHint, ChatOutputItem, ChatOutputProvenance, ChatRole, FinishReason, FunctionTool,
+        ReasoningEffort, Tool,
+    };
+    use querymt_agent_core::model::{AgentMessage, MessagePart};
+    use querymt_agent_core::protocol::ContentBlock;
+    use querymt_agent_core::session::store::LLMConfig;
+
+    let f = fixture().await;
+    let sink = EventSink::new(f.journal, Arc::new(EventFanout::new()));
+    let mut output = ChatOutput::from_projections(
+        Some("thinking".into()),
+        Some("latest committed reply".into()),
+        None,
+        None,
+        Some(FinishReason::Stop),
+    );
+    let ChatOutputItem::Reasoning(reasoning) = &mut output.items[0] else {
+        panic!("expected reasoning")
+    };
+    reasoning.signature = Some("fixture signature".into());
+    output.provenance = Some(ChatOutputProvenance {
+        provider: "p".into(),
+        model: "m".into(),
+        protocol: "fixture".into(),
+        endpoint: "fixture".into(),
+    });
+    let tool = Tool {
+        tool_type: "function".into(),
+        function: FunctionTool {
+            name: "offered".into(),
+            description: "Fixture".into(),
+            parameters: serde_json::json!({"type":"object"}),
+            strict: None,
+        },
+    };
+    let leading: Arc<[_]> = vec![tool.clone()].into();
+    let stored = |role, part| {
+        let mut message = AgentMessage::new(SESSION.into(), role);
+        message.parts.push(part);
+        message
+    };
+    let history = vec![
+        stored(
+            ChatRole::User,
+            MessagePart::ToolBaseline {
+                tools: vec![tool],
+                origin: "p/m".into(),
+            },
+        ),
+        stored(
+            ChatRole::User,
+            MessagePart::Text {
+                content: "committed question".into(),
+            },
+        ),
+        stored(ChatRole::Assistant, MessagePart::Output { output }),
+        stored(
+            ChatRole::User,
+            MessagePart::ToolChange {
+                added: vec![],
+                removed: vec!["offered".into()],
+            },
+        ),
+    ];
+    for (remembered, records, tool_updates, model) in [
+        (None, false, true, "m"),
+        (Some(Arc::from([])), false, true, "m"),
+        (Some(Arc::clone(&leading)), false, true, "m"),
+        (Some(Arc::clone(&leading)), true, true, "m"),
+        (Some(Arc::clone(&leading)), true, false, "switched"),
+    ] {
+        let request = Request::prepare(
+            &sink,
+            Question {
+                key: Key {
+                    session_id: SESSION.into(),
+                    request_id: "side".into(),
+                },
+                prompt: vec![ContentBlock::from("side question")],
+            },
+            ModelInput {
+                selected: LLMConfig {
+                    id: 0,
+                    name: None,
+                    provider: "p".into(),
+                    model: model.into(),
+                    protocol: "fixture".into(),
+                    endpoint: "fixture".into(),
+                    params: None,
+                    created_at: None,
+                    updated_at: None,
+                    provider_node_id: None,
+                },
+                provider: Arc::new(SideStream {
+                    chunks: vec![],
+                    wait: false,
+                    single: None,
+                    tool_updates,
+                }),
+                basis: basis(),
+                reasoning_effort: Some(ReasoningEffort::High),
+                max_prompt_bytes: None,
+                leading_tools: remembered.clone().map(|tools| (tools, records)),
+                cache_ttl_secs: 7200,
+            },
+            std::future::ready(Ok::<_, String>(history.clone())),
+        )
+        .await
+        .unwrap();
+        let messages = &request.messages;
+        assert_eq!(messages.len(), 4 + usize::from(records && tool_updates));
+        assert_eq!(messages[1].text(), "latest committed reply");
+        let ChatOutputItem::Reasoning(thinking) = &messages[1].output().unwrap().items[0] else {
+            panic!("expected reasoning")
+        };
+        assert_eq!(
+            thinking.signature.is_some(),
+            remembered.is_some() && model == "m"
+        );
+        for (index, message) in messages.iter().enumerate() {
+            assert_eq!(
+                message.cache,
+                (index < 2).then_some(CacheHint::Ephemeral {
+                    ttl_seconds: Some(3600)
+                })
+            );
+        }
+        assert!(
+            messages[messages.len() - 2]
+                .text()
+                .contains("Do not call tools.")
+        );
+        assert_eq!(messages.last().unwrap().text(), "side question");
+        assert_eq!(
+            request.options.reasoning_effort,
+            Some(ReasoningEffort::High)
+        );
+        assert_eq!(&*request.tools, remembered.as_deref().unwrap_or_default());
+    }
+}
+
+#[tokio::test]
+async fn side_tool_attempts_only_deliver_visible_text_or_a_plain_failure() {
+    use crate::btw::{self, Outcome};
+    use querymt::chat::{ChatCall, FinishReason, StreamChunk};
+    let tool = querymt::ToolCall {
+        id: "side-tool".into(),
+        call_type: "function".into(),
+        function: querymt::FunctionCall {
+            name: "forbidden".into(),
+            arguments: "{\"hidden\":true}".into(),
+        },
+    };
+    for (streaming, text) in [
+        (true, Some("visible")),
+        (false, Some("visible")),
+        (false, None),
+    ] {
+        let f = fixture().await;
+        let sink = EventSink::new(f.journal.clone(), Arc::new(EventFanout::new()));
+        let op = btw::operation(&sink, SESSION, "p", "m").await.unwrap();
+        let usage = sample_settlement().usage.unwrap();
+        let provider = SideStream {
+            wait: false,
+            tool_updates: false,
+            single: (!streaming).then(|| {
+                ChatOutput::from_projections(
+                    Some("hidden reasoning".into()),
+                    text.map(str::to_owned),
+                    Some(vec![tool.clone()]),
+                    Some(usage.clone()),
+                    Some(FinishReason::ToolCalls),
+                )
+            }),
+            chunks: vec![
+                StreamChunk::Text("visible".into()),
+                StreamChunk::ToolUseComplete {
+                    index: 0,
+                    tool_call: tool.clone(),
+                    extensions: Default::default(),
+                },
+                StreamChunk::Done {
+                    finish_reason: FinishReason::ToolCalls,
+                },
+                StreamChunk::Usage(usage),
+            ],
+        };
+        let mut visible = String::new();
+        let outcome = btw::answer(
+            &op,
+            basis(),
+            &provider,
+            ChatCall::new(&[]),
+            &CancellationToken::new(),
+            |delta| {
+                visible.push_str(&delta);
+                std::future::ready(())
+            },
+        )
+        .await;
+        assert_eq!(visible, text.unwrap_or_default());
+        match (text, outcome) {
+            (Some(_), Outcome::Done) => {}
+            (None, Outcome::Failed(message)) => assert_eq!(
+                message,
+                "The model tried to use a tool instead of answering. Ask again."
+            ),
+            _ => panic!("unexpected side result"),
+        }
+        assert_eq!(ledger(&f.journal).await, ["started", "settled"]);
+    }
 }
 
 #[tokio::test]

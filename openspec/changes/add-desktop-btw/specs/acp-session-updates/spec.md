@@ -6,7 +6,7 @@
 
 Agents SHALL advertise supported `querymt/session/btw` and `querymt/session/btwCancel` methods. Each session allows one pending or active question, owned by its submitting connection.
 
-ACP's draft `session/fork` is closest: it uses the conversation without extending the original history. A fork is a full, persisted, listed session with tools, not a private, tool-free temporary answer.
+ACP's draft `session/fork` is closest: it uses the conversation without extending the original history. A fork is a full, persisted, listed session with tools, not a private temporary answer that cannot execute tools.
 
 #### Scenario: Accept privately without taking the foreground
 - **WHEN** one client asks a valid question over stdio or WebSocket via `_querymt/session/btw` with `sessionId`, a client-generated `requestId` and `prompt` (ACP blocks without the prefix), while the agent is working and another client observes the session
@@ -21,7 +21,17 @@ ACP's draft `session/fork` is closest: it uses the conversation without extendin
 
 ### Requirement: Answer from a coherent snapshot
 
-At acceptance the agent SHALL take a read-only snapshot of effective committed history through the last complete step, including the current stored user prompt where applicable. Omit unfinished tool exchanges, incomplete compaction pairs, queued input and uncommitted stream fragments. Do not repair history, fabricate cancelled tool results, trigger compaction or wait for pending tools. Only the side request receives the appended question. Offer and execute no tools.
+At acceptance the agent SHALL take a read-only snapshot of effective committed history through the last complete step, including the current stored user prompt where applicable. Omit unfinished tool exchanges, incomplete compaction pairs, queued input and uncommitted stream fragments. Do not repair history, fabricate cancelled tool results, trigger compaction or wait for pending tools. Only the side request receives the appended reminder and question.
+
+#### Scenario: Reuse the main request's schemas and cache hints
+- **WHEN** preparing a side request
+- **THEN** reuse the remembered leading schemas and project stored tool changes only if the remembered request used them and the current provider supports them
+- **AND** before a leading list is remembered, project without native signed thinking, tool changes or tools
+- **AND** mark only eligible history messages as for the main request, never the appended reminder or question
+
+#### Scenario: Ignore a side tool call
+- **WHEN** the side response contains a tool call
+- **THEN** the agent never executes it and keeps only visible answer text, or reports a brief explanation if there is none
 
 #### Scenario: Ask during an incomplete exchange
 - **WHEN** a question arrives during a streaming reply, a partially returned parallel tool batch or an unfinished compaction

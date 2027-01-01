@@ -455,7 +455,8 @@ question. A disconnect cancels outstanding work without a terminal notice.
 
 There is one pending or active question per session. A session attached through
 mesh must be asked on a direct connection to its owner. Remote model inference
-on an owned session is distinct. The single tool-free request uses the selected
+on an owned session is distinct. The side request cannot execute tools, even
+when it carries the main request's remembered schemas. It uses the selected
 model and a read-only snapshot of committed history through the last complete
 step at acceptance. This can include the current stored user prompt, but not
 uncommitted text, incomplete tool batches or unfinished compaction. The side

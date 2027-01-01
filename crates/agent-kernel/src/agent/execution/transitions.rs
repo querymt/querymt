@@ -253,6 +253,7 @@ pub(super) async fn transition_before_llm_call(
             ),
             _ => (Arc::clone(&tools), tools_json),
         };
+    *env.runtime.last_leading_tools.lock() = Some((Arc::clone(&leading), tool_changes));
     let offered_tools: Arc<[querymt::chat::Tool]> = if tool_changes {
         let offered = super::tool_history::offered_refs(turn.history.as_slice());
         if offered.iter().copied().eq(leading.iter()) {
@@ -370,7 +371,9 @@ pub(super) async fn transition_before_llm_call(
         "agent.request.cache_breakpoints",
         message_count = messages.len() as u64
     )
-    .in_scope(|| super::cache_hints::apply_cache_breakpoints(&mut messages, hint_ttl_seconds));
+    .in_scope(|| {
+        querymt_agent_core::cache_hints::apply_cache_breakpoints(&mut messages, hint_ttl_seconds)
+    });
     // The tail follows the hinted durable messages and carries no hint.
     messages.reserve(usize::from(request_tail.is_some()));
     messages.extend(request_tail);
@@ -2911,7 +2914,7 @@ mod tests {
         ttl_seconds: Option<u64>,
     ) -> Vec<ChatMessage> {
         let mut hinted = messages.to_vec();
-        crate::agent::execution::cache_hints::apply_cache_breakpoints(&mut hinted, ttl_seconds);
+        querymt_agent_core::cache_hints::apply_cache_breakpoints(&mut hinted, ttl_seconds);
         hinted
     }
 

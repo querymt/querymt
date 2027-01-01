@@ -19,7 +19,7 @@ fn is_tool_change_only(message: &ChatMessage) -> bool {
 /// context hook has restructured gets its hints in the right places.
 ///
 /// A request with fewer than two conversation messages gets no hint.
-pub(crate) fn apply_cache_breakpoints(messages: &mut [ChatMessage], ttl_seconds: Option<u64>) {
+pub fn apply_cache_breakpoints(messages: &mut [ChatMessage], ttl_seconds: Option<u64>) {
     let mut conversation = messages
         .iter_mut()
         .rev()

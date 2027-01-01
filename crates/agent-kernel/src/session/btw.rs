@@ -6,7 +6,9 @@ use kameo::{
     message::{Context, Message},
     reply::DelegatedReply,
 };
-use querymt_agent_services::btw::{Admission, Admit, Cancel, Connection, ModelInput, Request};
+use querymt_agent_services::btw::{
+    Admission, Admit, Cancel, Connection, LeadingTools, ModelInput, Request,
+};
 use std::sync::Arc;
 
 pub(super) type RunSelection = Arc<parking_lot::Mutex<Option<SessionHandle>>>;
@@ -20,6 +22,7 @@ impl Message<Admit> for SessionActor {
         let source = self.config.clone();
         let id = self.session_id.clone();
         let pinned = self.run_selection.lock().clone();
+        let leading_tools = self.runtime.last_leading_tools.lock().clone();
         ctx.spawn(querymt_agent_services::btw::prepare_admission(
             reservation,
             async move {
@@ -31,7 +34,14 @@ impl Message<Admit> for SessionActor {
                         .await
                         .map_err(|error| error.to_string())?,
                 };
-                prepare(&source.event_sink, question, handle).await
+                prepare(
+                    &source.event_sink,
+                    question,
+                    handle,
+                    leading_tools,
+                    source.execution_policy.prompt_cache.ttl_secs,
+                )
+                .await
             },
         ))
     }
@@ -50,6 +60,8 @@ async fn prepare(
     sink: &querymt_agent_services::event_sink::EventSink,
     question: querymt_agent_services::btw::Question,
     handle: SessionHandle,
+    leading_tools: Option<LeadingTools>,
+    cache_ttl_secs: u32,
 ) -> Result<Request, String> {
     let selected = handle.llm_config();
     querymt_agent_services::model_info::validate_prompt_images(&question.prompt, selected)?;
@@ -63,6 +75,8 @@ async fn prepare(
         provider: resolved.provider,
         basis: handle.billing_basis(),
         reasoning_effort: resolved.profile.reasoning_effort,
+        leading_tools,
+        cache_ttl_secs,
         max_prompt_bytes: handle
             .execution_config()
             .and_then(|config| config.max_prompt_bytes),

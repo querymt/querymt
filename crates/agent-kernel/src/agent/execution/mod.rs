@@ -39,7 +39,6 @@ fn format_stop_hook_continuation_message(
     message
 }
 
-pub(crate) mod cache_hints;
 mod error;
 pub(crate) mod llm_retry;
 mod maintenance;
