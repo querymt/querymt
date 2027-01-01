@@ -868,10 +868,11 @@ pub(crate) async fn compact_history_with(
     // What the provider counted for the last request described the history
     // this compaction just replaced; the next request is sized from scratch.
     turn.prompt_basis = None;
-    let new_context_tokens = match crate::session::pruning::estimate_history_tokens(
+    let new_context_tokens = match crate::session::pruning::estimate_history_tokens_for_audio(
         turn.history.as_slice(),
         prompt_limit,
         tool_changes,
+        env.model.profile.capabilities.audio_input,
     ) {
         Ok(tokens) => tokens,
         Err(error) => {

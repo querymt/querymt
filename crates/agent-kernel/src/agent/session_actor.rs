@@ -4,7 +4,7 @@
 //! `Cancel`, `SetMode`, and other messages between turns.
 
 use crate::acp::client_bridge::ClientBridgeSender;
-use crate::acp::protocol::{PromptResponse, StopReason};
+use crate::acp::protocol::{ContentBlock, PromptResponse, StopReason};
 use crate::agent::agent_config::KernelContext;
 use crate::agent::core::{AgentMode, SessionRuntime, ToolConfig, TurnSnapshot};
 use crate::agent::execution::TurnError;
@@ -25,6 +25,7 @@ use crate::session::run_lease::{RunLease, RunLeaseRoot};
 use querymt_agent_core::events::{AgentEventKind, RunOutcome};
 use querymt_agent_core::model::{AgentMessage, MessagePart, validate_prompt_blocks};
 use querymt_agent_core::session::projection::SelectionRepeat;
+use querymt_agent_services::model_info::validate_model_image_support;
 
 /// How long a run start waits for a momentarily held run lease (a reconciler
 /// or session delete) before treating the session as running elsewhere.
@@ -2378,8 +2379,15 @@ impl Message<SubmitSessionInput> for SessionActor {
                     );
                     expansion.reject_steered(&cx, &text.text)?;
                 }
-                let session = self.config.provider.with_session(&self.session_id).await?;
-                check_prompt_media(&input.prompt, &session).await?;
+                let llm_config = self
+                    .config
+                    .provider
+                    .history_store()
+                    .get_session_llm_config(&self.session_id)
+                    .await
+                    .map_err(|e| AgentError::Internal(e.to_string()))?;
+                validate_model_image_support(&input.prompt, llm_config.as_ref())
+                    .map_err(|message| AgentError::InvalidPromptContent { message })?;
                 let run = self
                     .run
                     .active()
@@ -3348,17 +3356,6 @@ fn execute_prompt_inner(
     ))
 }
 
-async fn check_prompt_media(
-    prompt: &[crate::acp::protocol::ContentBlock],
-    session: &crate::session::provider::SessionHandle,
-) -> Result<(), AgentError> {
-    querymt_agent_services::model_info::validate_prompt_media(prompt, session.llm_config(), async {
-        session.provider().await.ok()
-    })
-    .await
-    .map_err(|message| AgentError::InvalidPromptContent { message })
-}
-
 #[expect(
     clippy::excessive_nesting,
     clippy::too_many_lines,
@@ -3513,8 +3510,8 @@ async fn execute_prompt_inner_unboxed(
         session_handle
     };
 
-    // Slash-command expansion can alter text, but never attachment capability.
-    check_prompt_media(&req.prompt, &session_handle).await?;
+    validate_model_image_support(&req.prompt, session_handle.llm_config())
+        .map_err(|message| AgentError::InvalidPromptContent { message })?;
 
     // Create and load RuntimeContext
     let mut runtime_context =
@@ -3581,18 +3578,22 @@ async fn execute_prompt_inner_unboxed(
         turn.state.active_task = Some(task.clone());
     }
 
+    let emit_error = |message: &str| {
+        config.emit_event(
+            &session_id,
+            AgentEventKind::Error {
+                message: message.to_owned(),
+            },
+        );
+    };
     // The run reads the stored history once, here. From now on it is the only
     // writer of its session's conversation, so it holds what the store holds.
     turn.history = match crate::agent::execution::turn::History::load(&session_handle).await {
         Ok(history) => history,
         Err(error) => {
-            config.emit_event(
-                &session_id,
-                AgentEventKind::Error {
-                    message: error.to_string(),
-                },
-            );
-            return Err(AgentError::Internal(error.to_string()));
+            let message = error.to_string();
+            emit_error(&message);
+            return Err(AgentError::Internal(message));
         }
     };
 
@@ -3774,12 +3775,7 @@ async fn execute_prompt_inner_unboxed(
         let reason = hook_result
             .block_reason
             .unwrap_or_else(|| "prompt blocked by hook".to_string());
-        config.emit_event(
-            &session_id,
-            AgentEventKind::Error {
-                message: reason.clone(),
-            },
-        );
+        emit_error(&reason);
         return Err(AgentError::Internal(reason));
     }
 
@@ -3810,14 +3806,10 @@ async fn execute_prompt_inner_unboxed(
         source_model: None,
     };
 
-    if let Err(e) = turn.history.commit(&session_handle, vec![agent_msg]).await {
-        config.emit_event(
-            &session_id,
-            AgentEventKind::Error {
-                message: e.to_string(),
-            },
-        );
-        return Err(AgentError::Internal(e.to_string()));
+    if let Err(error) = turn.history.commit(&session_handle, vec![agent_msg]).await {
+        let message = error.to_string();
+        emit_error(&message);
+        return Err(AgentError::Internal(message));
     }
 
     // The blocks reach clients only once `PromptReceived` is stored, so a
@@ -3929,12 +3921,7 @@ async fn execute_prompt_inner_unboxed(
             }
             Err(error) => {
                 let message = error.to_string();
-                config.emit_event(
-                    &session_id,
-                    AgentEventKind::Error {
-                        message: message.clone(),
-                    },
-                );
+                emit_error(&message);
                 return Err(provider_failure_from_execution_error(
                     &error,
                     session_handle.llm_config(),
@@ -3943,6 +3930,18 @@ async fn execute_prompt_inner_unboxed(
                 .unwrap_or(AgentError::Internal(message)));
             }
         };
+    if !model.profile.capabilities.audio_input
+        && req
+            .prompt
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Audio(_)))
+    {
+        let message =
+            "The selected model can't hear recordings. Choose one that can, or send text."
+                .to_string();
+        emit_error(&message);
+        return Err(AgentError::InvalidPromptContent { message });
+    }
     announce_reported_window(&config, &session_id, &session_handle, &model.profile).await;
     let env = make_env(model);
 

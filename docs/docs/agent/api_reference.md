@@ -808,12 +808,14 @@ and waits up to 300 seconds per call, including provider initialization.
 Send a recording as a `session/prompt` content block with `type: audio`,
 `mimeType: audio/wav`, and standard base64 `data` containing a complete PCM WAV.
 The decoded limits are 10 MiB per attachment and 20 MiB across the prompt. The
-speech service is not required. New audio, including steering, requires an
-audio-capable chat target; a target with unknown support rejects the new input.
+speech service is not required. If the selected model cannot hear a recording in
+a new prompt, the turn ends with an error after the prompt and recording are
+stored. Switch to a capable model, or send text instead.
 
 Changing providers or models can resend earlier recordings still in effective
 context to the new audio-capable target, including a cloud chat target. A target
-without audio support receives a short omission note instead.
+without audio support receives a short omission note for recordings from earlier
+prompts or steering. Steering does not discard the stored recording.
 
 If the latest prompt or steering message contains an attachment and has no
 assistant reply yet, compaction keeps the entire message once, immediately after

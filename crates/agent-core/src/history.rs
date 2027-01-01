@@ -38,6 +38,7 @@ pub fn filter_to_effective_history(mut messages: Vec<AgentMessage>) -> Vec<Agent
     let filtered: Vec<AgentMessage> = match last_compaction_idx {
         Some(idx) => {
             let mut effective = messages.split_off(idx);
+            let mut messages = drop_declined_turns(messages, false);
             if let Some(pending) = unanswered_attachment(&messages)
                 && let Some(summary) = effective.iter().position(is_compaction_summary)
             {
@@ -129,7 +130,7 @@ fn drop_declined_turns(messages: Vec<AgentMessage>, mut after_prompt: bool) -> V
     let mut kept = Vec::with_capacity(messages.len());
     let mut turn = Vec::new();
     for message in messages {
-        if opens_turn(&message, after_prompt) {
+        if opens_turn(&message, after_prompt, &turn) {
             keep_unless_declined(&mut kept, std::mem::take(&mut turn));
         }
         after_prompt |= is_prompt(&message);
@@ -140,16 +141,16 @@ fn drop_declined_turns(messages: Vec<AgentMessage>, mut after_prompt: bool) -> V
 }
 
 /// Whether `message` starts what a refusal takes back: a prompt, or the
-/// compaction a run continues from.
+/// compaction a run continues from unless it carries an unanswered attachment.
 ///
 /// Older sessions store prompts as text. Once a session has a
 /// [`MessagePart::Prompt`], text from the user role is what a run was waiting
 /// for, such as a delegation's result, and belongs to the turn it is in.
-fn opens_turn(message: &AgentMessage, after_prompt: bool) -> bool {
+fn opens_turn(message: &AgentMessage, after_prompt: bool, turn: &[AgentMessage]) -> bool {
     is_prompt(message)
         || message.role == ChatRole::User
             && message.parts.iter().any(|part| match part {
-                MessagePart::CompactionRequest { .. } => true,
+                MessagePart::CompactionRequest { .. } => unanswered_attachment(turn).is_none(),
                 MessagePart::Text { .. } => !after_prompt,
                 _ => false,
             })
@@ -392,6 +393,8 @@ mod tests {
             reply("answer", FinishReason::Stop),
             picture,
             snapshot_patch("snapshot", 0),
+            prompt("later"),
+            reply("declined", FinishReason::ContentFilter),
         ];
         let mut live = stored.clone();
         for (request, summary) in [("c1", "s1"), ("c2", "s2")] {

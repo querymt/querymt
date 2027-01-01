@@ -436,7 +436,11 @@ async fn send_sound_with_or_without_text_after_target_switch() {
                 json!({"sessionId":id,"prompt":[mixed_voice_prompt().remove(0)]}),
             )
             .await;
-        assert!(rejected["error"].is_object());
+        assert_eq!(rejected["error"]["code"], -32602);
+        assert_eq!(
+            rejected["error"]["message"],
+            "The selected model can't hear recordings. Choose one that can, or send text."
+        );
     }
     stdio.close().await;
     ws.close().await;

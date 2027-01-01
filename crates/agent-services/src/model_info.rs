@@ -197,15 +197,12 @@ pub fn get_model_info(provider: &str, model: &str) -> Option<ModelInfo> {
     }
 }
 
-/// Validate prompt attachments against the selected target. Resolve the provider
-/// only for audio, where the model catalog alone cannot establish support.
-pub async fn validate_prompt_media(
+/// Validate image attachments against the selected model's catalog entry, if known.
+pub fn validate_model_image_support(
     prompt: &[querymt_agent_core::protocol::ContentBlock],
     llm_config: Option<&querymt_agent_core::session::store::LLMConfig>,
-    provider: impl std::future::Future<Output = Option<std::sync::Arc<dyn querymt::LLMProvider>>>,
 ) -> Result<(), String> {
     use querymt_agent_core::model::prompt_contains_images;
-    use querymt_agent_core::protocol::ContentBlock;
     if prompt_contains_images(prompt)
         && let Some(llm_config) = llm_config
         && !model_supports_images(get_model_info(&llm_config.provider, &llm_config.model).as_ref())
@@ -214,15 +211,6 @@ pub async fn validate_prompt_media(
             "selected model {}/{} does not support image attachments",
             llm_config.provider, llm_config.model
         ));
-    }
-    if prompt
-        .iter()
-        .any(|block| matches!(block, ContentBlock::Audio(_)))
-        && !provider
-            .await
-            .is_some_and(|provider| provider.capabilities().audio_input)
-    {
-        return Err("selected model does not support audio attachments; choose a capable model or transcribe explicitly".into());
     }
     Ok(())
 }
