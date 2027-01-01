@@ -146,6 +146,8 @@ For a server that accepts Chat Completions, reuse the OpenAI plugin under a uniq
 `name` in `providers.toml`. Keep the plugin `path` and change the API root and model
 ID together.
 
+See [OpenAI-compatible providers](external-providers.md#openai-compatible-providers).
+
 The CLI loads only one provider file. In the default configuration directory,
 `providers.toml` takes precedence over the downloaded `providers.json`.
 Keep an entry for every provider you still need, including `openai`, in the same

@@ -10,6 +10,16 @@ QueryMT connects to remote HTTP APIs and local HTTP services through plugins. Se
 | [Codex](https://developers.openai.com/codex) | `codex`: `qmt auth login codex` | Not measured | Yes | Yes | Yes |
 | [xAI](https://docs.x.ai/docs) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Not measured | Yes | Yes | Yes |
 
+## OpenAI-compatible providers
+
+See [OpenAI-compatible endpoints](available-providers.md#openai-compatible-endpoints) for setup.
+Both servers use `Qwen/Qwen2.5-1.5B-Instruct` with a `/v1` API root.
+
+| Provider | Setup | Remote model list | Chat | Streaming | Tool call and reply |
+|---|---|---|---|---|---|
+| llama.cpp `llama-server` b13865 | Q4_K_M GGUF, `--jinja` | Yes | Yes | Yes | Not measured |
+| vLLM 0.11.2 | FP16, `--enable-auto-tool-choice --tool-call-parser hermes` | Yes | Not measured | Yes | Not measured |
+
 ## Available plugins (not tested)
 
 | Provider | Setup |
