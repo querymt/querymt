@@ -2416,23 +2416,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Speech (ACP)">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#headless-dictation" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Headless dictation
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
         
           <li class="md-nav__item">
@@ -3903,38 +3886,15 @@ media to discover availability.</p>
 <span class="normal"><a href="#__codelineno-38-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1"></a><span class="p">{</span><span class="nt">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="nt">"id"</span><span class="p">:</span><span class="mi">4</span><span class="p">,</span><span class="nt">"method"</span><span class="p">:</span><span class="s2">"_querymt/services/call"</span><span class="p">,</span><span class="nt">"params"</span><span class="p">:{</span><span class="nt">"service"</span><span class="p">:</span><span class="s2">"speech"</span><span class="p">,</span><span class="nt">"operation"</span><span class="p">:</span><span class="s2">"transcribe"</span><span class="p">,</span><span class="nt">"input"</span><span class="p">:{</span><span class="nt">"mimeType"</span><span class="p">:</span><span class="s2">"audio/wav"</span><span class="p">,</span><span class="nt">"data"</span><span class="p">:</span><span class="s2">"&lt;standard base64 WAV&gt;"</span><span class="p">,</span><span class="nt">"segment"</span><span class="p">:</span><span class="mi">0</span><span class="p">}}}</span>
 <a id="__codelineno-38-2" name="__codelineno-38-2"></a><span class="p">{</span><span class="nt">"jsonrpc"</span><span class="p">:</span><span class="s2">"2.0"</span><span class="p">,</span><span class="nt">"id"</span><span class="p">:</span><span class="mi">4</span><span class="p">,</span><span class="nt">"result"</span><span class="p">:{</span><span class="nt">"output"</span><span class="p">:{</span><span class="nt">"segment"</span><span class="p">:</span><span class="mi">0</span><span class="p">,</span><span class="nt">"text"</span><span class="p">:</span><span class="s2">"Example"</span><span class="p">,</span><span class="nt">"final"</span><span class="p">:</span><span class="kc">true</span><span class="p">}}}</span>
 </code></pre></div></td></tr></table></div>
-<p>Transcription is local native Izwi only. Send a complete, nonempty PCM WAV of
-at most 10 MiB decoded. Omit <code>segment</code> for a single recording or send a
-nonnegative integer. The final flag applies to
-that recording, not to the end of capture. Use a fresh RPC ID for each call.</p>
-<p><code>{"text":"Example"}</code> is the only input to <code>synthesize</code>. Text must be nonblank
-and at most 16 KiB UTF-8. A successful reply carries <code>data</code> (standard base64)
-and <code>mimeType</code> under <code>output</code>. The service requests and validates complete
-PCM WAV output of at most 10 MiB; this does not establish support by any
-particular voice or provider.</p>
-<p>Invalid input and unconfigured directions are rejected (<code>-32602</code>). A disabled
-or failed service returns <code>-32603</code> with <code>data.reason</code> <code>unavailable</code>; an admitted
-request that cannot complete returns <code>-32603</code> with <code>data.reason</code> <code>failed</code>.
-Neither operation sends a chat turn or falls back to the chat model. Speech
-accepts at most four concurrent jobs across both directions and waits up to
-300 seconds per call, including provider initialization. Disconnecting discards
-that connection's pending replies. A timed-out or disconnected job can still
-finish at the provider and counts against the limit while it runs.</p>
-<h4 id="headless-dictation">Headless dictation</h4>
-<p><code>querymt_agent::dictation::DictationDraft</code> accepts up to 20 ms of 16 kHz mono
-PCM16 at a time. Send the JSON-RPC messages returned by <code>next_request</code> on
-an existing ACP connection and feed back responses by ID. There is no
-capture session on the server. With one request in flight, the caller can
-keep feeding frames until the bounded audio queue reports backpressure.
-Handle that error explicitly: the frame was not consumed.</p>
-<p>Stop only ends capture. It flushes any unfinished speech once; continue
-sending and receiving until <code>is_drained</code>. The ordered slots may still have
-visible gaps. A retry sends the same recording again with a fresh request
-ID, so it can incur the same cost and disclosure as a new transcription.
-Discard an unwanted retry to release its recording without hiding the gap.
-Cancel discards the local draft and unsent audio and invalidates outstanding
-replies; it does not cancel chat or recall any bytes already sent. No draft
-or recording is saved or sent as a chat message by this driver.</p>
+<p>Send one complete, nonempty PCM WAV of at most 10 MiB decoded per transcription
+request. <code>segment</code> is a nonnegative integer and defaults to zero. <code>final</code> refers
+to the segment, not the end of capture. Transcription was tested with native
+Izwi; HTTP transcription is not supported yet.</p>
+<p>For <code>synthesize</code>, send <code>{"text":"Example"}</code> as <code>input</code>. The text must be nonblank
+and at most 16 KiB UTF-8. <code>output</code> contains nonempty audio (standard base64,
+at most 10 MiB decoded) and the provider's <code>mimeType</code>. Neither operation sends
+a chat turn. Speech accepts at most four concurrent jobs across both directions
+and waits up to 300 seconds per call, including provider initialization.</p>
 <h3 id="turn-usage-on-sessionprompt">Turn usage on <code>session/prompt</code></h3>
 <p>The <code>session/prompt</code> response carries <code>usage</code> with the token counts of the execution cycle that answered the prompt:</p>
 <table>

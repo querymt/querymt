@@ -2884,20 +2884,11 @@ profile reload does not change them. Restart <code>qmtcode</code> after editing 
 <a id="__codelineno-2-6" name="__codelineno-2-6"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"izwi"</span>
 <a id="__codelineno-2-7" name="__codelineno-2-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Qwen3-TTS-12Hz-0.6B-Base-4bit"</span>
 </code></pre></div></td></tr></table></div>
-<p>These are example model selections, not an inventory of installed models.
-Transcription requires a local native Izwi binding and an explicit model. Use
-an existing binding to the installed Izwi library, not an OCI or Wasm binding.
-Cloud transcription is not supported, including when a cloud provider is
-configured under an alias. Synthesis accepts an optional <code>voice</code> preset;
-omit it to use the configured provider's default. To disable both directions,
-remove the section or set <code>enable = false</code> under <code>[services.speech]</code>.</p>
-<div class="admonition warning">
-<p class="admonition-title">Local chat does not make synthesis local</p>
-<p>An explicit transcription call passes only the selected recording to
-local Izwi. An explicit synthesis call sends its text to the configured
-synthesizer, which can be a cloud provider even when chat runs locally.
-Discovery never sends sample media.</p>
-</div>
+<p>Both directions require a provider binding and an explicit model. Transcription
+requires a native provider implementing STT; it was tested with Izwi. HTTP
+transcription is not supported yet. Synthesis uses the configured provider, which
+can be remote, and accepts an optional <code>voice</code> preset. Remove the section or set
+<code>enable = false</code> under <code>[services.speech]</code> to disable both directions.</p>
 <h2 id="loading-configuration">Loading Configuration</h2>
 <h3 id="from-file">From File</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-3-1">1</a></span>
