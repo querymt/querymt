@@ -9,10 +9,10 @@ These checks ran on 2027-01-01 UTC with `qmt compat` in a QueryMT **2.0.0 develo
 | Provider | Setup | Remote model list | Chat | Streaming | Tool then answer |
 |---|---|---|---|---|---|
 | [Anthropic](https://docs.anthropic.com/en/api/overview) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `anthropic`: `ANTHROPIC_API_KEY` or `qmt auth login anthropic` | Yes (16 models) | Yes | Yes | Yes |
-| [Codex](https://developers.openai.com/codex) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `codex`: `qmt auth login codex` | Unverified | Yes | Yes | Yes |
-| [xAI](https://docs.x.ai/docs) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Unverified | Yes | Yes | Yes |
+| [Codex](https://developers.openai.com/codex) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `codex`: `qmt auth login codex` | Not measured (from QueryMT's own catalog) | Yes | Yes | Yes |
+| [xAI](https://docs.x.ai/docs) ([evidence](https://github.com/querymt/querymt/pull/1508)) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Not measured (model not in the provider's remote list) | Yes | Yes | Yes |
 
-Anthropic's `claude-haiku-4-5-20251001` passed 4 of 4 checks and streamed 4 pieces of assistant text. Codex's `gpt-5.6-luna` and xAI's `grok-composer-2.5-fast` each passed 3 of 4 checks and streamed 12 pieces. All three returned a chat reply and used the built-in test tool's result in a final answer. The recorded output did not retain the model-list results for Codex or xAI, so their exact verdicts are unverified.
+Anthropic's `claude-haiku-4-5-20251001` passed 4 of 4 checks and streamed 4 pieces of assistant text. Codex's `gpt-5.6-luna` and xAI's `grok-composer-2.5-fast` each passed 3 of 4 checks and streamed 12 pieces. All three returned a chat reply and used the built-in test tool's result in a final answer. The xAI plugin can add the model locally, but the model-list check requires its ID in the provider response.
 
 ## Plugin available, not tested yet
 
