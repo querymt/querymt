@@ -3395,8 +3395,6 @@ request does not repair or write history. Its content never enters chat history,
 replay or subsequent model input. Usage goes to a
 separate maintenance cycle (<code>purpose: "compaction", service: "btw"</code> on the
 wire), not the foreground cycle or prompt-response usage metadata.</p>
-<p>See the <a href="https://github.com/querymt/querymt/blob/main/crates/agent/tests/it/desktop_btw_live.rs">opt-in Desktop acceptance test</a>
-for the isolated fixture and run instructions.</p>
 <h3 id="provider-accounts-acp">Provider accounts (ACP)</h3>
 <p><code>querymt/auth/account</code> reports what each provider says about the credential QueryMT uses for it: an optional plan, usage limits and credits. This is provider-reported data (for example a subscription's weekly window), not QueryMT's own cost accounting. Servers that support it list the method under <code>methods</code> in <code>querymt/capabilities</code> and set <code>features.auth_account: true</code>.</p>
 <p>Request params are optional: <code>provider</code> limits the answer to one configured provider (an unknown name is an invalid-params error) and <code>refresh: true</code> ignores cached answers.</p>
