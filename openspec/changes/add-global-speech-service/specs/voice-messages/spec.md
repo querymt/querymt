@@ -75,17 +75,46 @@ The existing request-fit path SHALL count every included WAV using the existing 
 - **WHEN** a follow-up would fit without recordings, but multiple earlier recordings and a current recording that the target would receive push it over the automatic compaction ceiling
 - **THEN** ordinary request fit counts each included recording and triggers compaction before an oversized dispatch
 
-### Requirement: Summaries use the summarizer's audio capability
+### Requirement: Compaction retains unanswered attachment input
 
-Compaction and handoff summaries SHALL project effective audio using the summary target's own capability. Capable summary targets include sound; a separate model without audio support omits the recordings and cannot summarize their spoken content. Document that limitation without adding a durable disclosure marker. Keep original bytes and media type for explicit replay, without implicit transcription or reintroducing cut audio to later chat.
+Compaction SHALL keep the last effective prompt or steer if it contains a picture, recording or embedded file and no assistant message follows it. Keep the whole message exactly once immediately after the summary, including after reload. Exclude it from summarization unless it is the only effective message. Use ordinary projection and capability checks for the next request.
+
+#### Scenario: Unanswered attachment survives compaction and reload
+- **WHEN** compaction runs with an unanswered last prompt or steer containing an attachment
+- **THEN** it retains the message with its original ID, block order and bytes, immediately after the summary, with no duplication on repeated compaction or reload
+- **AND** the summary input excludes the message unless it is the only effective message
+
+#### Scenario: Answered, declined and text-only input keep existing compaction behavior
+- **WHEN** compaction encounters an answered picture, a declined turn or only text history
+- **THEN** an answered picture is not retained by the unanswered-input rule, declined input does not reappear, and text-only history follows the existing compaction rules
+
+#### Scenario: A single input still exceeds the context budget
+- **WHEN** a single attachment input is too large to fit
+- **THEN** the existing context-budget error still applies
+
+#### Scenario: A picture that triggers compaction reaches the next request
+- **WHEN** a new picture prompt triggers compaction immediately before dispatch
+- **THEN** the next model request contains that entire prompt exactly once with the original picture bytes
 
 #### Scenario: Compact before first dispatch
-- **WHEN** a real audio-capable model handles a recording and automatic compaction runs immediately before the first chat call with a capable summary target
-- **THEN** the answer reflects what was spoken using the ordinary attachment and compaction paths, not a supplied transcript
+- **WHEN** an unanswered recording with a typed question triggers immediate compaction before the main request to a capable model
+- **THEN** that request receives the whole prompt with its original recording, and the answer reflects what was spoken without a supplied transcript
+
+#### Scenario: Compact before answering a spoken question
+- **WHEN** a recording containing a spoken question, without accompanying text, triggers immediate compaction before the main request to a capable model
+- **THEN** that request receives the original recording and answers the spoken question correctly without a supplied transcript
+
+### Requirement: Summaries use the summarizer's audio capability
+
+Compaction and handoff SHALL use the summary target's audio capability. Only when a capable target receives recordings in the summary request, include: "Write down word for word what the user says in each recording, because the recordings are not kept." This refers to compacted context, not stored originals. Do not transcribe implicitly.
+
+#### Scenario: An answered recording is summarized for a later question
+- **WHEN** a capable summarizer compacts a recording that already received an assistant answer, and the user asks a later typed question about the recording
+- **THEN** the summary request includes the recording and the spoken-word instruction; the saved summary preserves the relevant spoken content and the model answers the later question from that summary, without resending the recording
 
 #### Scenario: A separate summarizer cannot hear
 - **WHEN** a separate summary target cannot accept audio, even though chat can
-- **THEN** the summary request omits recordings and does not receive an implicit transcript; original recordings remain available for explicit replay
+- **THEN** its summary request omits recordings and receives neither the spoken-word instruction nor an implicit transcript; original recordings remain available for explicit replay
 
 ### Requirement: Stored sound remains available for explicit transcription
 
