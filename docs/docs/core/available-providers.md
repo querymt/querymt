@@ -2,7 +2,7 @@
 
 QueryMT ships WASM plugins for remote HTTP APIs and local HTTP services, and native plugins for local inference on your hardware. This page covers how to configure each type, how to pick the right build variant for your hardware, and provides copy-pasteable configuration recipes.
 
-Live QueryMT results, credential names, and hosts for HTTP plugins are on [External Providers](external-providers.md).
+For tested providers and how to set them up, see [External Providers](external-providers.md).
 
 ---
 
