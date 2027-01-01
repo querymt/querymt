@@ -1599,6 +1599,7 @@ mod tests {
         let projected = querymt_agent_core::projection::project_request(
             &history,
             &querymt_agent_core::projection::RequestTarget {
+                audio: false,
                 output: None,
                 max_prompt_bytes: None,
                 tool_changes: true,
@@ -2649,6 +2650,7 @@ mod tests {
             let request = project_request(
                 &effective,
                 &RequestTarget {
+                    audio: false,
                     output: None,
                     max_prompt_bytes: None,
                     tool_changes: false,
@@ -2684,6 +2686,7 @@ mod tests {
             let first_request = project_request(
                 next_run.as_slice(),
                 &RequestTarget {
+                    audio: false,
                     output: None,
                     max_prompt_bytes: None,
                     tool_changes: false,

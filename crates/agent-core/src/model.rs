@@ -155,7 +155,15 @@ pub fn validate_prompt_blocks(blocks: &[ContentBlock]) -> Result<(), PromptConte
     let mut total_attachment_bytes = 0usize;
     for (index, block) in blocks.iter().enumerate() {
         match block {
-            ContentBlock::Text(_) | ContentBlock::ResourceLink(_) | ContentBlock::Audio(_) => {}
+            ContentBlock::Text(_) | ContentBlock::ResourceLink(_) => {}
+            ContentBlock::Audio(audio) => {
+                decode_voice(
+                    index,
+                    &audio.mime_type,
+                    &audio.data,
+                    &mut total_attachment_bytes,
+                )?;
+            }
             ContentBlock::Image(image) => {
                 let bytes = validate_encoded_attachment(index, &image.data, false)?;
                 validate_attachment_size(index, bytes, &mut total_attachment_bytes)?;
@@ -191,6 +199,14 @@ pub fn validate_prompt_blocks(blocks: &[ContentBlock]) -> Result<(), PromptConte
 pub fn convert_prompt_blocks(
     blocks: &[ContentBlock],
     max_text_bytes: Option<usize>,
+) -> Result<Vec<ChatInputPart>, PromptContentError> {
+    project_prompt_blocks(blocks, max_text_bytes, false)
+}
+
+fn project_prompt_blocks(
+    blocks: &[ContentBlock],
+    max_text_bytes: Option<usize>,
+    include_voice: bool,
 ) -> Result<Vec<ChatInputPart>, PromptContentError> {
     if blocks.is_empty() {
         return Err(PromptContentError::EmptyPrompt);
@@ -286,10 +302,24 @@ pub fn convert_prompt_blocks(
                 media.filename = Some(link.name.clone());
                 converted.push(ChatInputPart::attachment(media));
             }
-            ContentBlock::Audio(audio) => {
-                let marker = format!("[Audio attachment: {}]", audio.mime_type);
+            ContentBlock::Audio(audio) if include_voice => {
+                let data = decode_voice(
+                    index,
+                    &audio.mime_type,
+                    &audio.data,
+                    &mut total_attachment_bytes,
+                )?;
+                converted.push(inline_attachment(
+                    MediaKind::Audio,
+                    &audio.mime_type,
+                    data,
+                    index,
+                )?);
+            }
+            ContentBlock::Audio(_) => {
+                let marker = "[Recording omitted: the selected model does not support audio.]";
                 converted.push(ChatInputPart::text(limit_text(
-                    &marker,
+                    marker,
                     &mut remaining_text_bytes,
                 )));
             }
@@ -298,6 +328,99 @@ pub fn convert_prompt_blocks(
     }
 
     Ok(converted)
+}
+
+/// Decode and validate one incoming recording, subject to the attachment limit.
+pub fn decode_recording(mime: &str, data: &str) -> Result<Vec<u8>, PromptContentError> {
+    decode_voice(0, mime, data, &mut 0)
+}
+
+fn decode_voice(
+    index: usize,
+    mime: &str,
+    encoded: &str,
+    total: &mut usize,
+) -> Result<Vec<u8>, PromptContentError> {
+    if mime != "audio/wav" {
+        return Err(PromptContentError::InvalidMedia {
+            index,
+            reason: "use audio/wav for a PCM WAV recording".into(),
+        });
+    }
+    let data = decode_attachment(index, encoded)?;
+    validate_attachment_size(index, data.len(), total)?;
+    if !valid_pcm_wav(&data) {
+        return Err(PromptContentError::InvalidMedia {
+            index,
+            reason: "send one complete, nonempty PCM WAV recording".into(),
+        });
+    }
+    Ok(data)
+}
+
+/// Check the RIFF envelope, PCM format, and nonempty frame-aligned data chunk.
+fn valid_pcm_wav(bytes: &[u8]) -> bool {
+    pcm_wav_frames(bytes).is_some()
+}
+
+/// Validated sample frames per channel and source sample rate.
+pub fn pcm_wav_frames(bytes: &[u8]) -> Option<(u64, u32)> {
+    fn le16(bytes: &[u8]) -> u16 {
+        u16::from_le_bytes([bytes[0], bytes[1]])
+    }
+    fn le32(bytes: &[u8]) -> u32 {
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+    }
+    if bytes.len() < 12
+        || &bytes[..4] != b"RIFF"
+        || &bytes[8..12] != b"WAVE"
+        || le32(&bytes[4..8]) as usize != bytes.len() - 8
+    {
+        return None;
+    }
+    let mut remaining = &bytes[12..];
+    let mut format = None;
+    let mut samples = None;
+    while !remaining.is_empty() {
+        if remaining.len() < 8 {
+            return None;
+        }
+        let length = le32(&remaining[4..8]) as usize;
+        let padded = length.checked_add(length % 2)?;
+        if padded > remaining.len() - 8 {
+            return None;
+        }
+        match &remaining[..4] {
+            b"fmt " if format.is_none() && samples.is_none() && length >= 16 => {
+                let fmt = &remaining[8..8 + length];
+                let channels = u32::from(le16(&fmt[2..]));
+                let rate = le32(&fmt[4..]);
+                let width = u32::from(le16(&fmt[12..]));
+                let bits = u32::from(le16(&fmt[14..]));
+                if le16(fmt) != 1
+                    || channels == 0
+                    || rate == 0
+                    || !matches!(bits, 8 | 16 | 24 | 32)
+                    || channels * (bits / 8) != width
+                    || rate.checked_mul(width) != Some(le32(&fmt[8..]))
+                {
+                    return None;
+                }
+                format = Some((width as usize, rate));
+            }
+            b"data" if samples.is_none() => {
+                let (width, rate) = format?;
+                if length == 0 || !length.is_multiple_of(width) {
+                    return None;
+                }
+                samples = Some(((length / width) as u64, rate));
+            }
+            b"fmt " | b"data" => return None,
+            _ => {}
+        }
+        remaining = &remaining[8 + padded..];
+    }
+    samples
 }
 
 /// Build a validated inline attachment input part.
@@ -932,6 +1055,15 @@ impl AgentMessage {
         target: Option<&OutputTarget>,
         max_prompt_bytes: Option<usize>,
     ) -> Result<ChatMessage, PromptContentError> {
+        self.project_chat_message(target, max_prompt_bytes, false)
+    }
+
+    pub(crate) fn project_chat_message(
+        &self,
+        target: Option<&OutputTarget>,
+        max_prompt_bytes: Option<usize>,
+        include_voice: bool,
+    ) -> Result<ChatMessage, PromptContentError> {
         let mut input_parts = Vec::new();
         let mut output_items = Vec::new();
         // A canonical `Output` part, when present, is the assistant turn's sole
@@ -959,7 +1091,11 @@ impl AgentMessage {
                     input_parts.push(ChatInputPart::text(content.clone()))
                 }
                 MessagePart::Prompt { blocks } | MessagePart::Steering { blocks, .. } => {
-                    input_parts.extend(convert_prompt_blocks(blocks, max_prompt_bytes)?);
+                    input_parts.extend(project_prompt_blocks(
+                        blocks,
+                        max_prompt_bytes,
+                        include_voice,
+                    )?);
                 }
                 MessagePart::Reasoning { item, .. } => {
                     let mut item = item.clone();
@@ -1254,6 +1390,57 @@ mod tests {
     use base64::Engine as _;
     use querymt::chat::{ChatRole, ToolResultPart};
 
+    #[test]
+    fn reject_invalid_sound_at_admission() {
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let voice = |data: String, mime: &str| -> ContentBlock {
+            serde_json::from_value(serde_json::json!({"type":"audio","mimeType":mime,"data":data}))
+                .unwrap()
+        };
+        let wav = |len: usize| {
+            let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\0\0\0\0".to_vec();
+            wav.resize(len, 0);
+            wav[4..8].copy_from_slice(&((len - 8) as u32).to_le_bytes());
+            wav[40..44].copy_from_slice(&((len - 44) as u32).to_le_bytes());
+            wav
+        };
+        let audio = wav(46);
+        for block in [
+            voice("".into(), "audio/wav"),
+            voice("!".into(), "audio/wav"),
+            voice(encode(&audio[..45]), "audio/wav"),
+            voice(encode(&audio), "audio/mpeg"),
+            voice(encode(&wav(44)), "audio/wav"),
+        ] {
+            assert!(super::validate_prompt_blocks(&[block]).is_err());
+        }
+        let max = super::MAX_ATTACHMENT_BYTES;
+        assert!(
+            super::validate_prompt_blocks(&[voice(encode(&wav(max + 2)), "audio/wav")]).is_err()
+        );
+        let max_voice = voice(encode(&wav(max)), "audio/wav");
+        let image = ContentBlock::Image(ImageContent::new(encode(&vec![0; max]), "image/png"));
+        assert!(super::validate_prompt_blocks(&[max_voice.clone(), image.clone()]).is_ok());
+        assert!(matches!(
+            super::validate_prompt_blocks(&[max_voice, image, voice(encode(&audio), "audio/wav")]),
+            Err(PromptContentError::AttachmentsTooLarge { .. })
+        ));
+        let blocks = [
+            ContentBlock::Text(TextContent::new("before")),
+            voice(encode(&audio), "audio/wav"),
+            ContentBlock::Text(TextContent::new("after")),
+        ];
+        let projected = super::project_prompt_blocks(&blocks, None, true).unwrap();
+        assert_eq!(projected[0].as_text(), Some("before"));
+        assert_eq!(projected[2].as_text(), Some("after"));
+        let super::ChatInputPart::Attachment(media) = &projected[1] else {
+            panic!("expected original voice attachment");
+        };
+        assert_eq!(media.kind, super::MediaKind::Audio);
+        assert_eq!(media.media_type().unwrap().as_ref(), "audio/wav");
+        assert!(matches!(media.source(), super::MediaSource::Inline { data } if data == &audio));
+    }
+
     /// Typed ids must not change the released stored or wire format.
     #[test]
     fn snapshot_ids_serialize_as_plain_strings() {
@@ -1375,6 +1562,7 @@ mod tests {
         let mut message = AgentMessage::new("s".into(), ChatRole::User);
         message.parts.push(part);
         let target = crate::projection::RequestTarget {
+            audio: false,
             output: None,
             max_prompt_bytes: None,
             tool_changes: false,

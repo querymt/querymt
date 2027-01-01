@@ -266,7 +266,12 @@ pub trait ContentCostEstimator: Send + Sync {
         data.len().saturating_div(4)
     }
 
-    fn estimate_audio(&self, _mime_type: &str, data: &[u8]) -> usize {
+    fn estimate_audio(&self, mime_type: &str, data: &[u8]) -> usize {
+        if mime_type == "audio/wav"
+            && let Some((frames, rate)) = querymt_agent_core::model::pcm_wav_frames(data)
+        {
+            return frames.saturating_mul(32).div_ceil(u64::from(rate)) as usize;
+        }
         data.len().saturating_div(4)
     }
 
@@ -381,9 +386,20 @@ pub fn estimate_history_tokens(
     max_prompt_bytes: Option<usize>,
     tool_changes: bool,
 ) -> Result<usize, querymt_agent_core::model::PromptContentError> {
+    estimate_history_tokens_for_audio(history, max_prompt_bytes, tool_changes, false)
+}
+
+/// Estimate stored history for a recipient with the specified audio support.
+pub fn estimate_history_tokens_for_audio(
+    history: &[AgentMessage],
+    max_prompt_bytes: Option<usize>,
+    tool_changes: bool,
+    audio: bool,
+) -> Result<usize, querymt_agent_core::model::PromptContentError> {
     let projected = querymt_agent_core::projection::project_request(
         history,
         &querymt_agent_core::projection::RequestTarget {
+            audio,
             output: None,
             max_prompt_bytes,
             tool_changes,

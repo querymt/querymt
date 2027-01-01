@@ -23,9 +23,7 @@ use crate::extension::hook_stages::HookNotice;
 use crate::session::provider::ResolvedModel;
 use crate::session::run_lease::{RunLease, RunLeaseRoot};
 use querymt_agent_core::events::{AgentEventKind, RunOutcome};
-use querymt_agent_core::model::{
-    AgentMessage, MessagePart, prompt_contains_images, validate_prompt_blocks,
-};
+use querymt_agent_core::model::{AgentMessage, MessagePart, validate_prompt_blocks};
 use querymt_agent_core::session::projection::SelectionRepeat;
 
 /// How long a run start waits for a momentarily held run lease (a reconciler
@@ -2380,14 +2378,8 @@ impl Message<SubmitSessionInput> for SessionActor {
                     );
                     expansion.reject_steered(&cx, &text.text)?;
                 }
-                let llm_config = self
-                    .config
-                    .provider
-                    .history_store()
-                    .get_session_llm_config(&self.session_id)
-                    .await
-                    .map_err(|e| AgentError::Internal(e.to_string()))?;
-                validate_model_image_support(&input.prompt, llm_config.as_ref())?;
+                let session = self.config.provider.with_session(&self.session_id).await?;
+                check_prompt_media(&input.prompt, &session).await?;
                 let run = self
                     .run
                     .active()
@@ -3047,42 +3039,6 @@ fn editor_bridge_for_workspace(
     None
 }
 
-fn validate_model_image_support(
-    prompt: &[crate::acp::protocol::ContentBlock],
-    llm_config: Option<&LLMConfig>,
-) -> Result<(), AgentError> {
-    if !prompt_contains_images(prompt) {
-        return Ok(());
-    }
-    let Some(llm_config) = llm_config else {
-        return Ok(());
-    };
-    if !model_supports_images(
-        querymt_agent_services::model_info::get_model_info(&llm_config.provider, &llm_config.model)
-            .as_ref(),
-    ) {
-        return Err(AgentError::InvalidPromptContent {
-            message: format!(
-                "selected model {}/{} does not support image attachments",
-                llm_config.provider, llm_config.model
-            ),
-        });
-    }
-    Ok(())
-}
-
-fn model_supports_images(model_info: Option<&querymt::providers::ModelInfo>) -> bool {
-    model_info.is_none_or(|info| {
-        info.capabilities.attachment
-            || info
-                .capabilities
-                .modalities
-                .input
-                .iter()
-                .any(|modality| modality == "image")
-    })
-}
-
 async fn validate_execution_task(
     store: &dyn crate::session::store::SessionStore,
     execution_origin: &ExecutionOrigin,
@@ -3392,6 +3348,17 @@ fn execute_prompt_inner(
     ))
 }
 
+async fn check_prompt_media(
+    prompt: &[crate::acp::protocol::ContentBlock],
+    session: &crate::session::provider::SessionHandle,
+) -> Result<(), AgentError> {
+    querymt_agent_services::model_info::validate_prompt_media(prompt, session.llm_config(), async {
+        session.provider().await.ok()
+    })
+    .await
+    .map_err(|message| AgentError::InvalidPromptContent { message })
+}
+
 #[expect(
     clippy::excessive_nesting,
     clippy::too_many_lines,
@@ -3547,7 +3514,7 @@ async fn execute_prompt_inner_unboxed(
     };
 
     // Slash-command expansion can alter text, but never attachment capability.
-    validate_model_image_support(&req.prompt, session_handle.llm_config())?;
+    check_prompt_media(&req.prompt, &session_handle).await?;
 
     // Create and load RuntimeContext
     let mut runtime_context =
@@ -6110,6 +6077,7 @@ mod tests {
             ..Default::default()
         };
 
+        use querymt_agent_services::model_info::model_supports_images;
         assert!(model_supports_images(None));
         assert!(!model_supports_images(Some(&text_only)));
         assert!(model_supports_images(Some(&multimodal)));

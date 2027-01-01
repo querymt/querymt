@@ -292,17 +292,8 @@ impl Recording {
         let input: RecordingInput = serde_json::from_value(input).map_err(|_| {
             rejected("expected data, audio/wav mimeType and optional nonnegative integer segment")
         })?;
-        if input.mime_type != WAV || input.data.len() > MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 {
-            return Err(rejected("expected audio/wav not exceeding 10 MiB decoded"));
-        }
-        let audio = STANDARD
-            .decode(input.data)
-            .map_err(|_| rejected("data must be standard base64"))?;
-        if audio.len() > MAX_ATTACHMENT_BYTES || !valid_pcm_wav(&audio) {
-            return Err(rejected(
-                "data must be one complete nonempty PCM WAV not exceeding 10 MiB",
-            ));
-        }
+        let audio = querymt_agent_core::model::decode_recording(&input.mime_type, &input.data)
+            .map_err(|error| rejected(&error.to_string()))?;
         Ok(Self {
             audio,
             segment: input.segment,
@@ -375,70 +366,4 @@ impl Request {
             }
         }
     }
-}
-
-fn le16(bytes: &[u8]) -> u16 {
-    u16::from_le_bytes([bytes[0], bytes[1]])
-}
-fn le32(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-}
-
-fn valid_pcm_wav(bytes: &[u8]) -> bool {
-    if bytes.len() < 12
-        || &bytes[..4] != b"RIFF"
-        || &bytes[8..12] != b"WAVE"
-        || le32(&bytes[4..8]) as usize != bytes.len() - 8
-    {
-        return false;
-    }
-    let mut remaining = &bytes[12..];
-    let mut align = None;
-    let mut samples = false;
-    while !remaining.is_empty() {
-        if remaining.len() < 8 {
-            return false;
-        }
-        let length = le32(&remaining[4..8]) as usize;
-        let Some(padded) = length.checked_add(length % 2) else {
-            return false;
-        };
-        if padded > remaining.len() - 8 {
-            return false;
-        }
-        match &remaining[..4] {
-            b"fmt " if align.is_none() && !samples => {
-                align = pcm_alignment(&remaining[8..8 + length])
-            }
-            b"data"
-                if !samples
-                    && align.is_some_and(|align| length != 0 && length.is_multiple_of(align)) =>
-            {
-                samples = true
-            }
-            b"fmt " | b"data" => return false,
-            _ => {}
-        }
-        if &remaining[..4] == b"fmt " && align.is_none() {
-            return false;
-        }
-        remaining = &remaining[8 + padded..];
-    }
-    samples
-}
-
-fn pcm_alignment(fmt: &[u8]) -> Option<usize> {
-    if fmt.len() < 16 || le16(fmt) != 1 {
-        return None;
-    }
-    let channels = u32::from(le16(&fmt[2..]));
-    let rate = le32(&fmt[4..]);
-    let align = u32::from(le16(&fmt[12..]));
-    let bits = u32::from(le16(&fmt[14..]));
-    (channels > 0
-        && rate > 0
-        && matches!(bits, 8 | 16 | 24 | 32)
-        && channels * (bits / 8) == align
-        && rate.checked_mul(align) == Some(le32(&fmt[8..])))
-    .then_some(align as usize)
 }

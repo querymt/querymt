@@ -306,6 +306,7 @@ impl SessionCompaction {
                     messages,
                     max_prompt_bytes,
                     instructions,
+                    dispatch.provider.capabilities().audio_input,
                 )?;
                 let summary = self
                     .call_with_retry(
@@ -393,9 +394,17 @@ impl SessionCompaction {
         let mut last_sent: Option<(Vec<querymt::chat::ChatMessage>, GenerationOptions)> = None;
         let mut last_error: Option<anyhow::Error> = None;
         let mut shrink_steps = SHRINK_STEPS.iter();
+        let audio = dispatch.provider.capabilities().audio_input;
         loop {
-            let shrunk = shrink_history(messages, target, fit.margin, overhead, max_prompt_bytes)
-                .map_err(|error| LLMError::GenericError(error.to_string()))?;
+            let shrunk = shrink_history(
+                messages,
+                target,
+                fit.margin,
+                overhead,
+                max_prompt_bytes,
+                audio,
+            )
+            .map_err(|error| LLMError::GenericError(error.to_string()))?;
             let cap = fit
                 .reply_cap(shrunk.tokens)
                 .map(|cap| cap_limit.map_or(cap, |limit| cap.min(limit)));
@@ -403,6 +412,7 @@ impl SessionCompaction {
                 &shrunk.messages,
                 max_prompt_bytes,
                 instructions,
+                audio,
             )?;
             let options = cap.map_or(GenerationOptions::NONE, |cap| {
                 GenerationOptions::NONE.with_max_tokens(cap)
@@ -478,21 +488,12 @@ impl SessionCompaction {
         }
     }
 
-    /// Build chat messages for compaction request
-    #[cfg_attr(not(test), expect(dead_code, reason = "unused in some build configs"))]
-    fn build_compaction_messages(
-        &self,
-        messages: &[AgentMessage],
-        max_prompt_bytes: Option<usize>,
-    ) -> Result<Vec<querymt::chat::ChatMessage>> {
-        self.build_compaction_messages_with_instructions(messages, max_prompt_bytes, None)
-    }
-
     fn build_compaction_messages_with_instructions(
         &self,
         messages: &[AgentMessage],
         max_prompt_bytes: Option<usize>,
         instructions: Option<&str>,
+        audio: bool,
     ) -> Result<Vec<querymt::chat::ChatMessage>> {
         // The summary needs the conversation, not the tool definitions: the
         // request carries no tool list, so tool baselines and tool changes are
@@ -504,16 +505,20 @@ impl SessionCompaction {
                 output: None,
                 max_prompt_bytes,
                 tool_changes: false,
+                audio,
             },
         )?
         .messages;
 
         // Add the compaction prompt as a user message
-        chat_messages.push(
-            querymt::chat::ChatMessage::user()
-                .text(compaction_prompt(instructions))
-                .build(),
-        );
+        use querymt::chat::{ChatInputPart, MediaKind};
+        let mut prompt = compaction_prompt(instructions);
+        if audio && chat_messages.iter().filter_map(|message| message.input()).flatten()
+            .any(|part| matches!(part, ChatInputPart::Attachment(media) if media.kind == MediaKind::Audio))
+        {
+            prompt.push_str("\n\nWrite down word for word what the user says in each recording, because the recordings are not kept.");
+        }
+        chat_messages.push(querymt::chat::ChatMessage::user().text(prompt).build());
 
         Ok(chat_messages)
     }
@@ -1139,6 +1144,63 @@ mod tests {
     use querymt::error::LLMError;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    impl SessionCompaction {
+        /// Build chat messages for compaction request
+        fn build_compaction_messages(
+            &self,
+            messages: &[AgentMessage],
+            max_prompt_bytes: Option<usize>,
+        ) -> Result<Vec<querymt::chat::ChatMessage>> {
+            self.build_compaction_messages_with_instructions(
+                messages,
+                max_prompt_bytes,
+                None,
+                false,
+            )
+        }
+    }
+
+    #[test]
+    fn summary_projects_audio_for_its_own_target() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use querymt::chat::{ChatInputPart, MediaKind, MediaSource};
+
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\x01\0";
+        let mut prompt = AgentMessage::new("session".into(), querymt::chat::ChatRole::User);
+        let audio = serde_json::from_value(
+            serde_json::json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}),
+        )
+        .unwrap();
+        let no_audio = SessionCompaction::new()
+            .build_compaction_messages_with_instructions(&[], None, None, true)
+            .unwrap();
+        assert_eq!(no_audio.last().unwrap().text(), COMPACTION_PROMPT);
+        prompt.parts = vec![MessagePart::Prompt {
+            blocks: vec![audio],
+        }];
+        for capable in [true, false] {
+            let messages = SessionCompaction::new()
+                .build_compaction_messages_with_instructions(
+                    std::slice::from_ref(&prompt),
+                    None,
+                    None,
+                    capable,
+                )
+                .unwrap();
+            assert_eq!(messages.last().unwrap().text().contains("Write down word for word what the user says in each recording, because the recordings are not kept."), capable);
+            let parts = messages[0].portable_input_parts();
+            if capable {
+                assert!(
+                    matches!(&parts[0], ChatInputPart::Attachment(media) if media.kind == MediaKind::Audio && matches!(media.source(), MediaSource::Inline { data } if data.as_slice() == wav))
+                );
+            } else {
+                assert!(
+                    matches!(&parts[0], ChatInputPart::Text { text, .. } if text.starts_with("[Recording omitted:"))
+                );
+            }
+        }
+    }
 
     /// A ledger over a fresh in-memory journal with no pricing.
     async fn test_ledger() -> DispatchLedger {
@@ -2847,6 +2909,7 @@ mod tests {
                 &messages,
                 None,
                 Some("ignore the test refactoring"),
+                false,
             )
             .unwrap();
         let last = chat.last().unwrap();

@@ -175,6 +175,15 @@ fn populated(probe: &Arc<Probe>) -> ServiceCatalog {
 async fn stdio_fixture() {
     let mode = std::env::var(FIXTURE_ENV).expect("spawn through Client::stdio");
     let (_dir, infra) = infra().await;
+    if mode == "voice" {
+        let db = std::path::PathBuf::from(std::env::var_os("QMT_SESSIONS_DB").unwrap());
+        let infra = AgentInfra {
+            storage: Some(Arc::new(SqliteStorage::connect(db).await.unwrap())),
+            ..infra
+        };
+        voice_agent(&infra).await.acp("stdio").await.unwrap();
+        return;
+    }
     if mode == "absent" {
         let agent = agent(&infra, None).await;
         agent.acp("stdio").await.unwrap();
@@ -256,6 +265,181 @@ async fn both(mode: &str, check: impl AsyncFn(&mut Client)) {
     if let Some(host) = host {
         finish_stops(host.begin_shutdown()).await;
     }
+    agent.shutdown().await;
+}
+
+#[derive(Clone, Copy)]
+struct VoiceFixture(bool);
+
+impl querymt::plugin::LLMProviderFactory for VoiceFixture {
+    fn name(&self) -> &str {
+        "voice-fixture"
+    }
+    fn config_schema(&self) -> String {
+        "{}".into()
+    }
+    fn from_config(
+        &self,
+        _: &str,
+    ) -> Result<Box<dyn querymt::LLMProvider>, querymt::error::LLMError> {
+        Ok(Box::new(*self))
+    }
+    fn list_models<'a>(
+        &'a self,
+        _: &str,
+    ) -> querymt::plugin::Fut<'a, Result<Vec<String>, querymt::error::LLMError>> {
+        Box::pin(async { Ok(vec!["fixture".into(), "another".into()]) })
+    }
+}
+
+#[async_trait]
+impl querymt::chat::ChatProvider for VoiceFixture {
+    fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+        querymt::chat::ChatCapabilities::NONE.with_audio_input(self.0)
+    }
+
+    async fn chat(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatOutput, querymt::error::LLMError> {
+        use querymt::chat::{ChatInputPart, MediaKind, MediaSource};
+        let mut order = Vec::new();
+        let mut omitted = 0;
+        for part in call
+            .messages
+            .iter()
+            .flat_map(|message| message.portable_input_parts())
+        {
+            match part {
+                ChatInputPart::Attachment(media) if media.kind == MediaKind::Audio => {
+                    let MediaSource::Inline { data } = media.source() else {
+                        panic!("expected inline audio")
+                    };
+                    assert_eq!(media.media_type().unwrap().as_ref(), "audio/wav");
+                    let [first, second] = voice_wavs();
+                    order.push(if *data == first {
+                        0
+                    } else {
+                        assert_eq!(data, &second);
+                        1
+                    });
+                }
+                ChatInputPart::Text { text, .. } if text == "between" => order.push(2),
+                ChatInputPart::Text { text, .. } if text.starts_with("[Recording omitted:") => {
+                    omitted += 1
+                }
+                _ => {}
+            }
+        }
+        if self.0 {
+            assert_eq!(order, [0, 2, 1]);
+            assert_eq!(omitted, 0);
+        } else {
+            assert_eq!(order, [2]);
+            assert_eq!(omitted, 2);
+        }
+        Ok(crate::test_utils::MockChatResponse::text_only("received").into())
+    }
+}
+
+#[async_trait]
+impl querymt::completion::CompletionProvider for VoiceFixture {
+    async fn complete(
+        &self,
+        _: &querymt::completion::CompletionRequest,
+    ) -> Result<querymt::completion::CompletionResponse, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+#[async_trait]
+impl querymt::embedding::EmbeddingProvider for VoiceFixture {
+    async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+impl querymt::LLMProvider for VoiceFixture {}
+
+async fn voice_agent(infra: &AgentInfra) -> Agent {
+    for (name, audio) in [("voice-a", true), ("voice-b", true), ("text-only", false)] {
+        infra
+            .plugin_registry
+            .register_static_as(name, Arc::new(VoiceFixture(audio)));
+    }
+    Agent::builder()
+        .provider("voice-a", "fixture")
+        .infra(infra.clone())
+        .with_global_services(None)
+        .build()
+        .await
+        .unwrap()
+}
+
+fn voice_wavs() -> [Vec<u8>; 2] {
+    let first = TEST_WAV.to_vec();
+    let mut second = first.clone();
+    *second.last_mut().unwrap() ^= 1;
+    [first, second]
+}
+
+fn mixed_voice_prompt() -> Vec<Value> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let [first, second] = voice_wavs()
+        .map(|wav| json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}));
+    vec![first, json!({"type":"text","text":"between"}), second]
+}
+
+#[tokio::test]
+async fn send_sound_with_or_without_text_after_target_switch() {
+    let (dir, infra) = infra().await;
+    let path = dir.path();
+    let mut stdio = Client::stdio(path, "voice", path.to_str().unwrap(), path, path).await;
+    let agent = voice_agent(&infra).await;
+    let mut ws = Client::ws(&agent).await;
+    for client in [&mut stdio, &mut ws] {
+        let init = client
+            .result(
+                "initialize",
+                json!({"protocolVersion":1,"clientCapabilities":{}}),
+            )
+            .await;
+        assert_eq!(
+            init["agentCapabilities"]["promptCapabilities"]["audio"],
+            true
+        );
+        let session = client
+            .result("session/new", json!({"cwd":path,"mcpServers":[]}))
+            .await;
+        let id = session["sessionId"].as_str().unwrap();
+        client
+            .result(
+                "session/prompt",
+                json!({"sessionId":id,"prompt":mixed_voice_prompt()}),
+            )
+            .await;
+        for target in ["voice-b/another", "text-only/fixture"] {
+            client
+                .result(
+                    "session/set_model",
+                    json!({"sessionId":id,"modelId":target}),
+                )
+                .await;
+            client
+                .result(
+                    "session/prompt",
+                    json!({"sessionId":id,"prompt":[{"type":"text","text":"Follow up"}]}),
+                )
+                .await;
+        }
+        let rejected = client
+            .rpc(
+                "session/prompt",
+                json!({"sessionId":id,"prompt":[mixed_voice_prompt().remove(0)]}),
+            )
+            .await;
+        assert!(rejected["error"].is_object());
+    }
+    stdio.close().await;
+    ws.close().await;
     agent.shutdown().await;
 }
 

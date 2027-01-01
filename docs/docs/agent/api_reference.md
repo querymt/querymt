@@ -803,6 +803,23 @@ at most 10 MiB decoded) and the provider's `mimeType`. Neither operation sends
 a chat turn. Speech accepts at most four concurrent jobs across both directions
 and waits up to 300 seconds per call, including provider initialization.
 
+### Audio attachments in chat
+
+Send a recording as a `session/prompt` content block with `type: audio`,
+`mimeType: audio/wav`, and standard base64 `data` containing a complete PCM WAV.
+The decoded limits are 10 MiB per attachment and 20 MiB across the prompt. The
+speech service is not required. New audio, including steering, requires an
+audio-capable chat target; a target with unknown support rejects the new input.
+
+Changing providers or models can resend earlier recordings still in effective
+context to the new audio-capable target, including a cloud chat target. A target
+without audio support receives a short omission note instead. Compaction uses
+the summary target's own capability: a separate summarizer that cannot hear
+omits recordings and cannot summarize their spoken content. None of these
+operations transcribes automatically or rewrites stored recordings. To
+transcribe a selected recording, call `speech.transcribe` explicitly and decide
+whether to submit the returned text to chat.
+
 ### Turn usage on `session/prompt`
 
 The `session/prompt` response carries `usage` with the token counts of the execution cycle that answered the prompt:

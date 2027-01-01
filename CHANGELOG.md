@@ -4,6 +4,9 @@
 
 ### Added
 
+- **Audio attachments in ACP chat.** Compatible models receive WAV recordings
+  in prompt order, including earlier recordings still in context after a
+  model switch. Recordings remain available for explicit replay or transcription.
 - **Opt-in speech service.** `[services.speech]` in the application configuration
   selects native transcription and an independent one-shot synthesis target.
   ACP clients can submit WAV recordings and request synthesis without a chat

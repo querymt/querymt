@@ -1187,6 +1187,7 @@ async fn history_in_the_old_steering_order_still_loads() {
     let mut request = project_request(
         &loaded,
         &RequestTarget {
+            audio: false,
             output: None,
             max_prompt_bytes: None,
             tool_changes: false,
