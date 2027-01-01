@@ -8,17 +8,8 @@ QueryMT connects to remote HTTP APIs and local HTTP services through plugins. Se
 |---|---|---|---|---|---|
 | [Anthropic](https://docs.anthropic.com/en/api/overview) | `anthropic`: `ANTHROPIC_API_KEY` or `qmt auth login anthropic` | Yes | Yes | Yes | Yes |
 | [Codex](https://developers.openai.com/codex) | `codex`: `qmt auth login codex` | Not measured | Yes | Yes | Yes |
+| [Groq](https://console.groq.com/docs/overview) | `groq`: `GROQ_API_KEY` | Yes | Yes | Yes | Yes |
 | [xAI](https://docs.x.ai/docs) | `xai`: `XAI_API_KEY` or `qmt auth login xai` | Not measured | Yes | Yes | Yes |
-
-## OpenAI-compatible providers
-
-See [OpenAI-compatible endpoints](available-providers.md#openai-compatible-endpoints) for setup.
-Both servers use `Qwen/Qwen2.5-1.5B-Instruct` with a `/v1` API root.
-
-| Provider | Setup | Remote model list | Chat | Streaming | Tool call and reply |
-|---|---|---|---|---|---|
-| llama.cpp `llama-server` b13865 | Q4_K_M GGUF, `--jinja` | Yes | Yes | Yes | Not measured |
-| vLLM 0.11.2 | FP16, `--enable-auto-tool-choice --tool-call-parser hermes` | Yes | Not measured | Yes | Not measured |
 
 ## Available plugins (not tested)
 
@@ -27,7 +18,6 @@ Both servers use `Qwen/Qwen2.5-1.5B-Instruct` with a `/v1` API root.
 | [Alibaba Cloud](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions) | `alibaba`. `ALIBABA_API_KEY`. |
 | [DeepSeek](https://api-docs.deepseek.com/) | `deepseek`. `DEEPSEEK_API_KEY`. |
 | [Google](https://ai.google.dev/gemini-api/docs) | `google`. `GEMINI_API_KEY`. |
-| [Groq](https://console.groq.com/docs/overview) | `groq`. `GROQ_API_KEY`. |
 | [Kimi Code](https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html) | `kimi-code`. `qmt auth login kimi-code`. |
 | [Mistral](https://docs.mistral.ai/api/) | `mistral`. `MISTRAL_API_KEY`. |
 | [Moonshot](https://platform.kimi.ai/docs) | `moonshot`. `MOONSHOT_API_KEY`. |
