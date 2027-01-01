@@ -1017,10 +1017,21 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#toml-example-pluginstoml" class="md-nav__link">
+  <a href="#toml-example-providerstoml" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        TOML Example (<code>plugins.toml</code>)
+        TOML Example (<code>providers.toml</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reusing-a-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reusing a plugin
       </span>
     </span>
   </a>
@@ -1932,8 +1943,8 @@
 <h1 id="plugin-configuration">Plugin Configuration</h1>
 <p>QueryMT uses a single configuration file to discover and manage all types of plugins, whether they are Native (shared libraries) or Extism (Wasm). This file tells QueryMT where to find the plugin artifacts and any specific settings they require.</p>
 <h2 id="configuration-file-format">Configuration File Format</h2>
-<p>The configuration can be in TOML, JSON, or YAML format. By default, QueryMT looks for a file named <code>plugins.toml</code>. The host determines the plugin type automatically based on the file extension (<code>.wasm</code>, <code>.so</code>, <code>.dll</code>, <code>.dylib</code>) or from metadata within OCI images.</p>
-<h3 id="toml-example-pluginstoml">TOML Example (<code>plugins.toml</code>)</h3>
+<p>The configuration can be in TOML, JSON, or YAML format. By default, QueryMT looks for a file named <code>providers.toml</code>. The host determines the plugin type automatically based on the file extension (<code>.wasm</code>, <code>.so</code>, <code>.dll</code>, <code>.dylib</code>) or from metadata within OCI images.</p>
+<h3 id="toml-example-providerstoml">TOML Example (<code>providers.toml</code>)</h3>
 <p>This example shows the configuration for both an Extism/Wasm plugin and a Native plugin.</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-0-2"> 2</a></span>
@@ -1969,9 +1980,7 @@
 <span class="normal"><a href="#__codelineno-0-32">32</a></span>
 <span class="normal"><a href="#__codelineno-0-33">33</a></span>
 <span class="normal"><a href="#__codelineno-0-34">34</a></span>
-<span class="normal"><a href="#__codelineno-0-35">35</a></span>
-<span class="normal"><a href="#__codelineno-0-36">36</a></span>
-<span class="normal"><a href="#__codelineno-0-37">37</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="c1"># Optional: Configuration for OCI image downloader</span>
+<span class="normal"><a href="#__codelineno-0-35">35</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="c1"># Optional: Configuration for OCI image downloader</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="k">[oci]</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="n">insecure_skip_signature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="w"> </span><span class="c1"># Set to true to disable signature verification (not recommended for production)</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4"></a><span class="n">use_sigstore_tuf_data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">    </span><span class="c1"># Use official Sigstore TUF data for verification</span>
@@ -1988,27 +1997,31 @@
 <a id="__codelineno-0-15" name="__codelineno-0-15"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/openai_plugin.wasm"</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16"></a><span class="c1"># Optional plugin-specific configuration</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18"></a><span class="n">api_key_env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"MY_OPENAI_API_KEY"</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"gpt-4"</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20"></a><span class="n">timeout_ms</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">30000</span>
-<a id="__codelineno-0-21" name="__codelineno-0-21"></a>
-<a id="__codelineno-0-22" name="__codelineno-0-22"></a><span class="c1"># Example 2: A Native (shared library) plugin</span>
-<a id="__codelineno-0-23" name="__codelineno-0-23"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-0-24" name="__codelineno-0-24"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_anthropic_native_plugin"</span>
-<a id="__codelineno-0-25" name="__codelineno-0-25"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/anthropic_plugin.so"</span><span class="w"> </span><span class="c1"># On Linux. Use .dll on Windows, .dylib on macOS</span>
-<a id="__codelineno-0-26" name="__codelineno-0-26"></a><span class="c1"># Optional: the native plugin ABI this entry requires (must equal the host's)</span>
-<a id="__codelineno-0-27" name="__codelineno-0-27"></a><span class="n">plugin_api</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span>
-<a id="__codelineno-0-28" name="__codelineno-0-28"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-0-29" name="__codelineno-0-29"></a><span class="n">api_key_env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"MY_ANTHROPIC_API_KEY"</span>
-<a id="__codelineno-0-30" name="__codelineno-0-30"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-3-opus-20240229"</span>
-<a id="__codelineno-0-31" name="__codelineno-0-31"></a>
-<a id="__codelineno-0-32" name="__codelineno-0-32"></a><span class="c1"># Example 3: An Extism (Wasm) plugin from an OCI registry</span>
-<a id="__codelineno-0-33" name="__codelineno-0-33"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-0-34" name="__codelineno-0-34"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"secure_oci_plugin"</span>
-<a id="__codelineno-0-35" name="__codelineno-0-35"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/my-org/my-plugin:latest"</span>
-<a id="__codelineno-0-36" name="__codelineno-0-36"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-0-37" name="__codelineno-0-37"></a><span class="c1"># Config specific to this OCI plugin</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"gpt-4"</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19"></a>
+<a id="__codelineno-0-20" name="__codelineno-0-20"></a><span class="c1"># Example 2: A Native (shared library) plugin</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-0-22" name="__codelineno-0-22"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_anthropic_native_plugin"</span>
+<a id="__codelineno-0-23" name="__codelineno-0-23"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/anthropic_plugin.so"</span><span class="w"> </span><span class="c1"># On Linux. Use .dll on Windows, .dylib on macOS</span>
+<a id="__codelineno-0-24" name="__codelineno-0-24"></a><span class="c1"># Optional: the native plugin ABI this entry requires (must equal the host's)</span>
+<a id="__codelineno-0-25" name="__codelineno-0-25"></a><span class="n">plugin_api</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span>
+<a id="__codelineno-0-26" name="__codelineno-0-26"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-0-27" name="__codelineno-0-27"></a><span class="n">api_key_env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"MY_ANTHROPIC_API_KEY"</span>
+<a id="__codelineno-0-28" name="__codelineno-0-28"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-3-opus-20240229"</span>
+<a id="__codelineno-0-29" name="__codelineno-0-29"></a>
+<a id="__codelineno-0-30" name="__codelineno-0-30"></a><span class="c1"># Example 3: An Extism (Wasm) plugin from an OCI registry</span>
+<a id="__codelineno-0-31" name="__codelineno-0-31"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-0-32" name="__codelineno-0-32"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"secure_oci_plugin"</span>
+<a id="__codelineno-0-33" name="__codelineno-0-33"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/my-org/my-plugin:latest"</span>
+<a id="__codelineno-0-34" name="__codelineno-0-34"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-0-35" name="__codelineno-0-35"></a><span class="c1"># Config specific to this OCI plugin</span>
 </code></pre></div></td></tr></table></div>
+<h3 id="reusing-a-plugin">Reusing a plugin</h3>
+<p>Multiple <code>[[providers]]</code> entries can use the same plugin <code>path</code>. Give each a
+different <code>name</code> and put its own <code>[providers.config]</code> immediately below it.
+The OpenAI plugin accepts <code>base_url</code> here. See
+<a href="../../core/available-providers/#openai-compatible-endpoints">OpenAI-compatible endpoints</a>
+for two instances with separate API roots, model IDs and credentials.</p>
 <h2 id="configuration-fields">Configuration Fields</h2>
 <h3 id="root-level">Root Level</h3>
 <ul>
