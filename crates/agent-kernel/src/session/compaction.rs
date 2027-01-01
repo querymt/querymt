@@ -516,7 +516,8 @@ impl SessionCompaction {
         if audio && chat_messages.iter().filter_map(|message| message.input()).flatten()
             .any(|part| matches!(part, ChatInputPart::Attachment(media) if media.kind == MediaKind::Audio))
         {
-            prompt.push_str("\n\nWrite down word for word what the user says in each recording, because the recordings are not kept.");
+            let end_of_list = COMPACTION_PROMPT.find("\n\n").expect("compaction prompt has a footer");
+            prompt.insert_str(end_of_list, "\n7. Recordings - word for word what the user says in each one, because they are not kept.");
         }
         chat_messages.push(querymt::chat::ChatMessage::user().text(prompt).build());
 
@@ -1188,7 +1189,12 @@ mod tests {
                     capable,
                 )
                 .unwrap();
-            assert_eq!(messages.last().unwrap().text().contains("Write down word for word what the user says in each recording, because the recordings are not kept."), capable);
+            let prompt = messages.last().unwrap().text();
+            if capable {
+                assert_eq!(prompt.matches("7. Recordings - word for word what the user says in each one, because they are not kept.\n\nIf needed output").count(), 1);
+            } else {
+                assert_eq!(prompt, COMPACTION_PROMPT);
+            }
             let parts = messages[0].portable_input_parts();
             if capable {
                 assert!(
