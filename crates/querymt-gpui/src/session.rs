@@ -1033,6 +1033,14 @@ pub struct PendingInput {
 /// copied from the core's header after a change or plain client state the UI
 /// and the store set directly. `items` and the turn tables are reached
 /// through `Deref` to the projection.
+/// The current model's window and auto-compact point, kept together so a
+/// switch cannot leave a mark from the previous window.
+#[derive(Clone, Copy, Default)]
+struct ModelContext {
+    limit: Option<u64>,
+    compact_at: querymt_agent_session_core::view::CompactAtTokens,
+}
+
 #[derive(Default)]
 pub struct SessionView {
     pub agent_id: String,
@@ -1057,8 +1065,9 @@ pub struct SessionView {
     pub last_used: Option<u64>,
     /// The core's current measurement `(used, size)`.
     measured: Option<(u64, u64)>,
-    /// Context size of the current model, as the agent reports it.
-    context_limit: Option<u64>,
+    /// Context size of the current model, as the agent reports it, and the
+    /// effective auto-compact point (`_meta.querymt.compactAtTokens`).
+    model_context: ModelContext,
     /// Latest-request / session-total token breakdown.
     pub breakdown: Option<Breakdown>,
     /// API-spend accounting.

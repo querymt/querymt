@@ -2145,6 +2145,7 @@ pub(crate) mod select_tests {
             context_limit: None,
             provider_node_id: None,
             model_id: f.reported(&stored).map(str::to_string),
+            compact_at: None,
         };
         let mut projection =
             querymt_agent_kernel::session::config_projection::SessionConfigProjection::default();
@@ -2233,6 +2234,7 @@ pub(crate) mod select_tests {
                 context_limit: None,
                 provider_node_id: None,
                 model_id: model_id.clone(),
+                compact_at: None,
             });
         }
         let options = serde_json::to_value(projection.options()).unwrap();

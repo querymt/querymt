@@ -9,6 +9,7 @@ pub use querymt_agent_protocol_types::events::{
     SlashCommandEffect, SlashCommandRecord, SlashCommandSource,
 };
 use querymt_agent_protocol_types::protocol::PlanEntry;
+pub use querymt_agent_protocol_types::replay::CompactAtTokens;
 use querymt_agent_protocol_types::runtime_status::SessionRuntimeStatus;
 use querymt_agent_protocol_types::session::history::{
     PendingInputSummary, SummaryProvider, UsageBreakdown,
@@ -277,6 +278,11 @@ pub struct SessionHeader {
     /// reported it. History pages do not change it.
     pub active_time: Option<ActiveTime>,
     pub history: HistoryPaging,
+    /// Effective auto-compact point (`_meta.querymt.compactAtTokens`).
+    /// Not on the header JSON: it arrives through ACP `_meta`.
+    #[serde(skip)]
+    #[typeshare(skip)]
+    pub compact_at: CompactAtTokens,
 }
 
 /// Why an input did not apply.

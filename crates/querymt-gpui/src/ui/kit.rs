@@ -9,6 +9,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+use querymt_agent_session_core::view::CompactAtTokens;
+
 use crate::store::ConnState;
 use crate::theme::Palette;
 
@@ -1851,23 +1855,198 @@ pub fn context_colour(fraction: f32, p: &Palette) -> Hsla {
 }
 
 /// What the context ring's tooltip says: the tokens used, the size and the
-/// percentage.
-pub fn context_tip(used: u64, size: u64) -> String {
-    format!(
+/// percentage, then the auto-compact point when the agent reports it.
+pub fn context_tip(used: u64, size: u64, compact_at: CompactAtTokens, compacting: bool) -> String {
+    let mut tip = format!(
         "Context: {} of {} tokens ({:.0}%)",
         short_num(used),
         short_num(size),
         used as f64 * 100. / size as f64
-    )
+    );
+    let extra = compact_at_sentence(used, size, compact_at, compacting);
+    if !extra.is_empty() {
+        tip.push('\n');
+        tip.push_str(&extra);
+    }
+    tip
+}
+
+/// The one sentence naming the effective auto-compact point, or why there is
+/// none. Does not promise how soon a request will compact: the ring is the
+/// last reply, the agent checks the next request.
+pub fn compact_at_sentence(
+    used: u64,
+    size: u64,
+    compact_at: CompactAtTokens,
+    compacting: bool,
+) -> String {
+    if compacting {
+        return "Compacting now. The count changes when it is done.".into();
+    }
+    match compact_at {
+        CompactAtTokens::Disabled => "Auto-compact is off. /compact still works.".into(),
+        CompactAtTokens::Unknown => "This agent does not report when it compacts.".into(),
+        CompactAtTokens::At(point) if size > 0 => {
+            let at = format!("{:.0}%", point as f64 * 100. / size as f64);
+            if used > point {
+                format!(
+                    "Past the auto-compact point ({at}). It may compact before the next request."
+                )
+            } else {
+                format!("Auto-compacts near {at} ({} tokens).", short_num(point))
+            }
+        }
+        CompactAtTokens::At(_) => String::new(),
+    }
+}
+
+/// Half the clear space around a notch, in turns on the ring and in px on the bar.
+const RING_GAP: f32 = 0.040;
+const BAR_GAP: f32 = 3.;
+
+/// `[from, to]` pieces of a filled stretch that keep clear of the mark. Below
+/// the point the fill ends before the gap; at or past it, it goes on behind.
+pub(crate) fn notch_pieces(
+    from: f32,
+    to: f32,
+    mark: Option<f32>,
+    gap: f32,
+    passed: bool,
+) -> Vec<(f32, f32)> {
+    let Some(mark) = mark else {
+        return vec![(from, to)];
+    };
+    let mut all = vec![(from, to.min(mark - gap))];
+    if passed {
+        all.push((mark + gap, to.max(mark + gap + gap / 2.)));
+    }
+    all.retain(|(a, b)| b > a);
+    all
 }
 
 /// The context ring alone, 18 px, in its threshold colour; `None` when the
-/// size is unknown (0).
-pub fn context_ring(used: u64, size: u64, p: &Palette) -> Option<impl IntoElement> {
+/// size is unknown (0). A known auto-compact point is a thin tick with
+/// clearance; unknown and disabled draw no mark.
+pub fn context_ring(
+    used: u64,
+    size: u64,
+    compact_at: CompactAtTokens,
+    p: &Palette,
+) -> Option<impl IntoElement> {
     (size > 0).then(|| {
         let fraction = used as f32 / size as f32;
-        ring(fraction, 18., context_colour(fraction, p), p.border)
+        let color = context_colour(fraction, p);
+        let point = compact_at
+            .tokens()
+            .filter(|&n| n > 0 && n <= size)
+            .map(|n| (n as f64 / size as f64).clamp(0., 1.) as f32);
+        match point {
+            None => ring(fraction, 18., color, p.border).into_any_element(),
+            Some(point) => notched_ring(
+                fraction.min(0.999),
+                point,
+                used >= compact_at.tokens().unwrap_or(u64::MAX),
+                color,
+                p,
+            )
+            .into_any_element(),
+        }
     })
+}
+
+fn notched_ring(used: f32, point: f32, passed: bool, fill: Hsla, p: &Palette) -> impl IntoElement {
+    let track = p.border;
+    let ink = p.text;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let c = bounds.center();
+            let k = f32::from(bounds.size.width) / 18.;
+            let radius = 7.5 * k;
+            let mut arc = |a: f32, b: f32, width: f32, color: Hsla| {
+                if b - a > 0.004 {
+                    paint_arc(
+                        window,
+                        c,
+                        radius,
+                        TAU * a - FRAC_PI_2,
+                        TAU * b - FRAC_PI_2,
+                        width * k,
+                        color,
+                    );
+                }
+            };
+            arc(0., point - RING_GAP, 2., track);
+            arc(point + RING_GAP, 1., 2., track);
+            for (a, b) in notch_pieces(0., used, Some(point), RING_GAP, passed) {
+                arc(a, b, 2., fill);
+            }
+            let angle = TAU * point - FRAC_PI_2;
+            let at = |d: f32| {
+                gpui_kit::point(c.x + px(d * k * angle.cos()), c.y + px(d * k * angle.sin()))
+            };
+            let mut path = PathBuilder::stroke(px(1.5 * k));
+            path.move_to(at(4.6));
+            path.line_to(at(9.));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, ink);
+            }
+        },
+    )
+    .flex_none()
+    .size(rpx(18.))
+}
+
+/// The Context row's bar: 5 px high like today's, the notch 11 px when known.
+pub fn context_bar(
+    used: u64,
+    size: u64,
+    compact_at: CompactAtTokens,
+    p: &Palette,
+) -> impl IntoElement {
+    let used_share = ((used as f64 / size as f64).clamp(0., 1.) as f32).max(0.01);
+    let point = compact_at
+        .tokens()
+        .filter(|&n| n > 0 && n <= size)
+        .map(|n| (n as f64 / size as f64).clamp(0., 1.) as f32);
+    let passed = compact_at.tokens().is_some_and(|n| used >= n);
+    let fill_c = p.accent;
+    let track = p.card_hover;
+    let ink = p.text;
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let (w, k) = (f32::from(b.size.width), f32::from(b.size.height) / 11.);
+            let mid = b.center().y;
+            let mut piece = |x0: f32, x1: f32, h: f32, color: Hsla| {
+                let (x0, x1) = (x0.max(0.), x1.min(w));
+                if x1 - x0 > 0.3 {
+                    let rect = Bounds::new(
+                        gpui_kit::point(b.origin.x + px(x0), mid - px(h * k / 2.)),
+                        gpui_kit::size(px(x1 - x0), px(h * k)),
+                    );
+                    window.paint_quad(
+                        fill(rect, color).corner_radii(px((h * k / 2.).min((x1 - x0) / 2.))),
+                    );
+                }
+            };
+            let Some(point) = point else {
+                piece(0., w, 5., track);
+                piece(0., used_share * w, 5., fill_c);
+                return;
+            };
+            let (x, gap) = (point * w, BAR_GAP * k);
+            piece(0., x - gap, 5., track);
+            piece(x + gap, w, 5., track);
+            for (a, z) in notch_pieces(0., used_share * w, Some(x), gap, passed) {
+                piece(a, z, 5., fill_c);
+            }
+            piece(x - k, x + k, 11., ink);
+        },
+    )
+    .flex_1()
+    .min_w(rpx(16.))
+    .h(rpx(11.))
 }
 
 /// The context ring with its tooltip, for a surface that has no details panel
@@ -1876,9 +2055,15 @@ pub fn context_ring(used: u64, size: u64, p: &Palette) -> Option<impl IntoElemen
     target_family = "wasm",
     allow(dead_code, reason = "used by the desktop-only quick panel")
 )]
-pub fn context_meter(used: u64, size: u64, p: &Palette) -> Option<Stateful<Div>> {
-    let ring = context_ring(used, size, p)?;
-    let tip = context_tip(used, size);
+pub fn context_meter(
+    used: u64,
+    size: u64,
+    compact_at: CompactAtTokens,
+    compacting: bool,
+    p: &Palette,
+) -> Option<Stateful<Div>> {
+    let ring = context_ring(used, size, compact_at, p)?;
+    let tip = context_tip(used, size, compact_at, compacting);
     Some(
         div()
             .id("context-meter")
@@ -2333,11 +2518,13 @@ pub fn loading_icon_button(
 #[cfg(test)]
 mod tests {
     use super::{
-        boot_mark_nodes, context_colour, context_meter, context_tip, overlay_fill, spinner_phase,
+        boot_mark_nodes, compact_at_sentence, context_colour, context_meter, context_tip,
+        notch_pieces, overlay_fill, spinner_phase,
     };
     use crate::quick::hud::hud_palette;
     use crate::theme::Palette;
     use gpui_kit::test::TestWindowExt as _;
+    use querymt_agent_session_core::view::CompactAtTokens;
 
     fn over_glass_overlay_is_see_through() {
         for user in [Palette::dark(), Palette::light()] {
@@ -2396,15 +2583,67 @@ mod tests {
         assert_ne!(p.accent, p.warn);
         assert_ne!(p.warn, p.danger);
         // An unknown size draws nothing.
-        assert!(context_meter(10, 0, &p).is_none());
-        assert!(context_meter(10, 100, &p).is_some());
+        assert!(context_meter(10, 0, CompactAtTokens::Unknown, false, &p).is_none());
+        assert!(context_meter(10, 100, CompactAtTokens::Unknown, false, &p).is_some());
+        assert!(context_meter(10, 100, CompactAtTokens::At(75), false, &p).is_some());
     }
 
     #[test]
     fn the_context_tip_gives_tokens_size_and_percentage() {
-        let tip = context_tip(50_000, 100_000);
+        let tip = context_tip(50_000, 100_000, CompactAtTokens::Unknown, false);
         assert!(tip.starts_with("Context: "), "{tip}");
-        assert!(tip.ends_with("(50%)"), "{tip}");
+        assert!(tip.contains("(50%)"), "{tip}");
+        assert!(
+            tip.contains("This agent does not report when it compacts."),
+            "{tip}"
+        );
+        let off = context_tip(50_000, 100_000, CompactAtTokens::Disabled, false);
+        assert!(off.contains("Auto-compact is off"), "{off}");
+        let known = context_tip(148_000, 200_000, CompactAtTokens::At(150_000), false);
+        assert!(known.contains("Auto-compacts near 75%"), "{known}");
+        let at = context_tip(850_000, 1_000_000, CompactAtTokens::At(850_000), false);
+        assert!(at.contains("Auto-compacts near 85%"), "{at}");
+        assert!(!at.contains("Past the auto-compact"), "{at}");
+        let past = context_tip(850_001, 1_000_000, CompactAtTokens::At(850_000), false);
+        assert!(past.contains("Past the auto-compact point"), "{past}");
+        let running = context_tip(151_000, 200_000, CompactAtTokens::At(150_000), true);
+        assert!(running.contains("Compacting now"), "{running}");
+        assert!(!running.contains("Past the auto-compact"), "{running}");
+    }
+
+    #[test]
+    fn the_notch_leaves_clearance_and_does_not_vanish_at_the_fill() {
+        let gap = 0.040;
+        let below = notch_pieces(0., 0.74, Some(0.75), gap, false);
+        assert_eq!(below, vec![(0., 0.75 - gap)]);
+        let at = notch_pieces(0., 0.75, Some(0.75), gap, true);
+        assert!(at.iter().any(|(a, _)| *a >= 0.75), "{at:?}");
+        let above = notch_pieces(0., 0.90, Some(0.75), gap, true);
+        assert!(above.len() >= 2, "{above:?}");
+        assert!(above[0].1 <= 0.75 - gap);
+        assert!(above[1].0 >= 0.75 + gap);
+        let none = notch_pieces(0., 0.5, None, gap, false);
+        assert_eq!(none, vec![(0., 0.5)]);
+        assert!(
+            compact_at_sentence(148_000, 200_000, CompactAtTokens::Unknown, false)
+                .contains("does not report")
+        );
+        assert!(
+            compact_at_sentence(148_000, 200_000, CompactAtTokens::Disabled, false)
+                .contains("Auto-compact is off")
+        );
+        assert!(
+            compact_at_sentence(849_999, 1_000_000, CompactAtTokens::At(850_000), false)
+                .contains("Auto-compacts near 85%")
+        );
+        assert!(
+            compact_at_sentence(850_000, 1_000_000, CompactAtTokens::At(850_000), false)
+                .contains("Auto-compacts near 85%")
+        );
+        assert!(
+            compact_at_sentence(850_001, 1_000_000, CompactAtTokens::At(850_000), false)
+                .contains("Past the auto-compact point")
+        );
     }
 
     /// A view showing a spinner (`ticking` false) or asking

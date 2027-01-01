@@ -889,6 +889,7 @@ mod tests {
                 context_limit: Some(200_000),
                 provider_node_id: None,
                 model_id: None,
+                compact_at: None,
             },
         )
         .await;

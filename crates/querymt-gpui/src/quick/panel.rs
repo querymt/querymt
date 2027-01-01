@@ -1972,6 +1972,10 @@ impl QuickPanel {
         let session = pane.session().is_some();
         let can_back = pane.can_go_back();
         let usage = pane.context_usage(cx);
+        let compact_at = pane.view(cx).map(|v| v.compact_at()).unwrap_or_default();
+        let compacting = pane
+            .view(cx)
+            .is_some_and(|v| v.active_compaction().is_some());
         let run = pane.run_labels(cx);
         let title = pane
             .view(cx)
@@ -2054,7 +2058,8 @@ impl QuickPanel {
             // its percentage too. It has no details panel to open here.
             .when_some(
                 usage.and_then(|(used, size)| {
-                    kit::context_meter(used, size, &p).map(|meter| (meter, used, size))
+                    kit::context_meter(used, size, compact_at, compacting, &p)
+                        .map(|meter| (meter, used, size))
                 }),
                 |el, (meter, used, size)| {
                     let fraction = used as f32 / size as f32;

@@ -310,11 +310,11 @@ impl SessionCore {
                 // The session's model changed: the last context measurement
                 // does not apply to the new one until the next usage update,
                 // and the header names the new model.
-                if querymt
+                let invalidated = querymt
                     .and_then(|q| q.get(CONTEXT_INVALIDATED_META_KEY))
                     .and_then(serde_json::Value::as_bool)
-                    == Some(true)
-                {
+                    == Some(true);
+                if invalidated {
                     self.header.context = None;
                     if let Some(provider) = querymt
                         .and_then(|q| q.get(MODEL_META_KEY))
@@ -324,6 +324,7 @@ impl SessionCore {
                     }
                 }
                 self.set_token_usage(querymt);
+                self.set_compact_at(querymt, invalidated);
                 if let Some(accounting) = querymt
                     .and_then(|q| q.get(ACCOUNTING_META_KEY))
                     .and_then(|v| {

@@ -215,7 +215,8 @@ impl SessionView {
         self.run_id = f.run_id;
         self.plan = f.plan;
         self.measured = f.usage;
-        self.context_limit = f.context_limit;
+        self.model_context.limit = f.context_limit;
+        self.model_context.compact_at = f.compact_at;
         if let Some((used, _)) = f.usage {
             self.last_used = Some(used);
         }
@@ -287,10 +288,15 @@ impl SessionView {
     /// `used` against the current model's size. A model change makes the
     /// core drop its measurement, but the conversation is the same: the last
     /// value stands until a request with the new model reports its own.
+    /// Effective auto-compact point for this session.
+    pub fn compact_at(&self) -> querymt_agent_session_core::view::CompactAtTokens {
+        self.model_context.compact_at
+    }
+
     fn show_context(&mut self) {
         self.usage = self
             .measured
-            .or_else(|| self.last_used.zip(self.context_limit));
+            .or_else(|| self.last_used.zip(self.model_context.limit));
     }
 
     /// Only the merged list of pending inputs.
@@ -778,7 +784,7 @@ impl SessionView {
             usage: self.usage,
             last_used: self.last_used,
             measured: self.measured,
-            context_limit: self.context_limit,
+            model_context: self.model_context,
             breakdown: self.breakdown,
             accounting: self.accounting.clone(),
             active_work_ms: self.active_work_ms,

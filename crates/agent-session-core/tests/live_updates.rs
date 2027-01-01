@@ -233,6 +233,63 @@ fn usage_update_carries_the_token_breakdown() {
     assert_eq!(view.session_totals.expect("totals").cache_read_tokens, 1);
 }
 
+#[test]
+fn compact_at_tokens_three_wire_shapes() {
+    use querymt_agent_session_core::view::CompactAtTokens;
+    let mut core = SessionCore::new("s1");
+    assert_eq!(core.header().compact_at, CompactAtTokens::Unknown);
+    core.apply(&[usage(10, 100, json!({}))]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::Unknown);
+    core.apply(&[usage(
+        10,
+        100,
+        json!({ "querymt": { "compactAtTokens": 150000 } }),
+    )]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::At(150_000));
+    core.apply(&[usage(
+        10,
+        100,
+        json!({ "querymt": { "compactAtTokens": null } }),
+    )]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::Disabled);
+    // A usage_update without the key leaves the last value (title-like merge).
+    core.apply(&[usage(
+        20,
+        100,
+        json!({ "querymt": { "usage": { "version": 1 } } }),
+    )]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::Disabled);
+}
+
+#[test]
+fn model_change_clears_a_stale_compact_at_point() {
+    use querymt_agent_session_core::view::CompactAtTokens;
+    let mut core = SessionCore::new("s1");
+    core.apply(&[usage(
+        10,
+        200_000,
+        json!({ "querymt": { "compactAtTokens": 150000 } }),
+    )]);
+    core.apply(&[live(json!({
+        "sessionUpdate": "session_info_update",
+        "_meta": { "querymt": { "contextInvalidated": true,
+            "model": { "provider": "mock", "model": "mock-2", "contextLimit": 100000 } } }
+    }))]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::Unknown);
+    core.apply(&[live(json!({
+        "sessionUpdate": "session_info_update",
+        "_meta": { "querymt": { "contextInvalidated": true,
+            "model": { "provider": "mock", "model": "mock-3", "contextLimit": 200000 },
+            "compactAtTokens": 148000 } }
+    }))]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::At(148_000));
+
+    core.apply(&[live(
+        json!({ "sessionUpdate": "session_info_update", "title": "Renamed" }),
+    )]);
+    assert_eq!(core.header().compact_at, CompactAtTokens::At(148_000));
+}
+
 fn config_option(id: &str, current: &str) -> Value {
     json!({ "id": id, "name": id, "type": "select", "currentValue": current, "options": [] })
 }

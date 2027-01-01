@@ -4,7 +4,8 @@ use crate::core::SessionCore;
 use crate::view::{ContextUsage, CostView, TokenUsageView};
 use querymt_agent_protocol_types::accounting::{AccountingBillingScope, AccountingSnapshot};
 use querymt_agent_protocol_types::replay::{
-    ACCOUNTING_META_KEY, QUERYMT_META_NAMESPACE, USAGE_META_KEY,
+    ACCOUNTING_META_KEY, COMPACT_AT_TOKENS_META_KEY, CompactAtTokens, QUERYMT_META_NAMESPACE,
+    USAGE_META_KEY,
 };
 use querymt_agent_protocol_types::session::history::UsageBreakdown;
 use serde::Deserialize;
@@ -54,6 +55,16 @@ impl SessionCore {
         });
     }
 
+    /// `_meta.querymt.compactAtTokens`: present updates the header; omitted
+    /// leaves it unless `invalidate` (a model change, which must not keep a
+    /// stale mark).
+    pub(crate) fn set_compact_at(&mut self, querymt: Option<&Value>, invalidate: bool) {
+        let key = querymt.and_then(|q| q.get(COMPACT_AT_TOKENS_META_KEY));
+        if key.is_some() || invalidate {
+            self.header.compact_at = CompactAtTokens::from_wire(key);
+        }
+    }
+
     /// The token breakdown of `_meta.querymt.usage`, when present. Carried by
     /// `usage_update` and by the metadata-only `session_info_update`.
     pub(crate) fn set_token_usage(&mut self, querymt: Option<&Value>) {
@@ -81,6 +92,7 @@ impl SessionCore {
         self.header.context = Some(ContextUsage { used, size });
         let querymt = meta.and_then(|meta| meta.get(QUERYMT_META_NAMESPACE));
         self.set_token_usage(querymt);
+        self.set_compact_at(querymt, false);
         let accounting = querymt
             .and_then(|q| q.get(ACCOUNTING_META_KEY))
             .and_then(|v| AccountingSnapshot::deserialize(v).ok());

@@ -4019,6 +4019,7 @@ async fn assert_last_provider_changed_semantics(journal: &dyn EventJournal) {
         context_limit: None,
         provider_node_id: None,
         model_id: None,
+        compact_at: None,
     };
     assert!(journal.last_provider_changed("s1").await.unwrap().is_none());
 
@@ -5965,6 +5966,7 @@ async fn recent_models_view_reads_from_event_journal() {
                 context_limit: Some(200_000),
                 provider_node_id: None,
                 model_id: None,
+                compact_at: None,
             },
         })
         .await
@@ -6035,6 +6037,7 @@ async fn recent_models_view_respects_limit_per_workspace() {
                     context_limit: None,
                     provider_node_id: None,
                     model_id: None,
+                    compact_at: None,
                 },
             })
             .await
@@ -8012,6 +8015,7 @@ async fn rewind_keeps_provider_changed() {
         context_limit: Some(limit),
         provider_node_id: None,
         model_id: None,
+        compact_at: None,
     };
 
     let first = journal
@@ -9798,6 +9802,7 @@ mod journal_queries {
                 context_limit: None,
                 provider_node_id: None,
                 model_id: None,
+                compact_at: None,
             },
         )
     }
@@ -10463,6 +10468,7 @@ mod session_deletion {
                     context_limit: None,
                     provider_node_id: None,
                     model_id: None,
+                    compact_at: None,
                 },
             ))
             .await
@@ -11618,6 +11624,7 @@ mod content_sharing {
             context_limit: None,
             provider_node_id: None,
             model_id: None,
+            compact_at: None,
         };
         emit(&storage, &session, kind).await;
         assert_eq!(blob_total(&storage), 0);
@@ -13241,6 +13248,7 @@ async fn a_selection_is_recorded_only_while_current_and_new() {
                 context_limit: limit,
                 provider_node_id: node.map(str::to_owned),
                 model_id: None,
+                compact_at: None,
             },
         );
         event.session_seq = None;

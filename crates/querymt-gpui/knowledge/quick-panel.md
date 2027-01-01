@@ -189,7 +189,8 @@ otherwise never shrinks it.
   keep theirs.
 - **A conversation shows what it runs with and has no controls for it** (D20). The header
   (`run_text` in `panel.rs`, data from `SessionPane::run_labels`) has `quick-run-model`, a
-  `·` and `quick-run-effort` between the drag area and the context meter: `text_xs` muted
+  `·` and `quick-run-effort` between the drag area and the context meter (the same 18 px
+  ring and auto-compact notch as the main window, with its tooltip): `text_xs` muted
   text, no fill or chevron at rest, the bar's label hover, 60 % and inert while a change is
   pending. Click on the model opens the sheet, on the effort moves to the next one; the
   effort is absent when the agent has no reasoning option. The effort's box is as wide as

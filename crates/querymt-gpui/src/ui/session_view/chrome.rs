@@ -915,22 +915,22 @@ impl SessionPane {
             let worktree = self.worktree_details(worktree, &mono_font, p, cx);
 
             // ---- context
+            let compact_at = view.compact_at();
+            let compacting = self.view(cx).is_some_and(|s| s.active_compaction().is_some());
             let context = usage.map(|(used, size)| {
                 let exact = format!("{} / {} context tokens", usage::format_exact(used), if size > 0 { usage::format_exact(size) } else { "unknown".into() });
+                let extra = kit::compact_at_sentence(used, size, compact_at, compacting);
+                let tip = if extra.is_empty() { exact.clone() } else { format!("{exact}\n{extra}") };
                 let row = h_flex().id("usage-context").gap_2().text_xs().text_color(p.muted).child(mono(div()).child("Context"));
                 let row = if size > 0 {
                     let frac = (used as f32 / size as f32).clamp(0., 1.);
-                    row.child(
-                        div().flex_1().min_w(kit::rpx(16.)).h(kit::rpx(5.)).rounded_full().bg(p.card_hover).child(
-                            div().h_full().rounded_full().w(relative(frac.max(0.01))).bg(p.accent),
-                        ),
-                    )
+                    row.child(kit::context_bar(used, size, compact_at, p))
                     .child(mono(div()).font_semibold().text_color(p.text).child(format!("{:.0}%", frac * 100.)))
                     .child(mono(div()).child(format!("{} free", usage::format_tokens(size.saturating_sub(used)))))
                 } else {
                     row.child(div().flex_1()).child(mono(div()).font_semibold().text_color(p.text).child(format!("{} tokens", usage::format_tokens(used))))
                 };
-                row.tooltip(move |window, cx| kit::wrap_tip(exact.clone()).build(window, cx))
+                row.tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
             });
 
             // ---- token rings
@@ -1448,6 +1448,10 @@ impl SessionPane {
             ("Ready", p.success)
         };
         let usage = self.context_usage(cx);
+        let compacting = self
+            .view(cx)
+            .is_some_and(|s| s.active_compaction().is_some());
+        let compact_at = view.compact_at();
         let title = self.title_group(&view, title, (status_label, status_color), running, p, cx);
 
         let details_trigger = {
@@ -1457,7 +1461,10 @@ impl SessionPane {
                     el.tooltip(move |window, cx| {
                         let text = match usage {
                             Some((used, size)) => {
-                                format!("Session details\n{}", kit::context_tip(used, size))
+                                format!(
+                                    "Session details\n{}",
+                                    kit::context_tip(used, size, compact_at, compacting)
+                                )
                             }
                             None => "Session details".to_string(),
                         };
@@ -1466,7 +1473,7 @@ impl SessionPane {
                 })
                 .child(
                     usage
-                        .and_then(|(used, size)| kit::context_ring(used, size, p))
+                        .and_then(|(used, size)| kit::context_ring(used, size, compact_at, p))
                         .map_or_else(
                             || {
                                 kit::icon(IconName::Info, kit::TITLE_ICON, p.muted)

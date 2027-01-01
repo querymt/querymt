@@ -136,6 +136,7 @@ impl SelectionRepeat {
                 context_limit,
                 provider_node_id,
                 model_id,
+                compact_at,
             },
             AgentEventKind::ProviderChanged {
                 provider: new_provider,
@@ -144,6 +145,7 @@ impl SelectionRepeat {
                 context_limit: new_context_limit,
                 provider_node_id: new_node_id,
                 model_id: new_model_id,
+                compact_at: new_compact_at,
             },
         ) = (last, new)
         else {
@@ -154,7 +156,9 @@ impl SelectionRepeat {
             && config_id == new_config_id
             && provider_node_id == new_node_id
             && (self == Self::SameBinding
-                || (context_limit == new_context_limit && model_id == new_model_id))
+                || (context_limit == new_context_limit
+                    && model_id == new_model_id
+                    && compact_at == new_compact_at))
     }
 }
 

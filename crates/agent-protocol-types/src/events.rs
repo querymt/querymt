@@ -508,6 +508,23 @@ impl std::fmt::Debug for ToolImagePreview {
     }
 }
 
+/// Journal form of the session's effective auto-compact point.
+///
+/// Absent on [`AgentEventKind::ProviderChanged`] means unknown (older events,
+/// or a point that is not authoritative). `Disabled` is auto-compact off;
+/// `At` is the ceiling in tokens. Tagged so a nested optional cannot conflate
+/// omitted and JSON `null`.
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CompactAtRecord {
+    Disabled,
+    At {
+        #[typeshare(serialized_as = "number")]
+        tokens: u64,
+    },
+}
+
 /// All agent event kinds.
 /// Typeshare-annotated: generated for TypeScript and Swift.
 /// Uses adjacently tagged serde (`tag = "type", content = "data"`) for typeshare compatibility.
@@ -780,6 +797,12 @@ pub enum AgentEventKind {
         /// recipes existed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model_id: Option<String>,
+        /// Effective auto-compact point for this selection. Absent on events
+        /// written before it was recorded, and when the point is not
+        /// authoritative. Tagged so JSON `null` is not used (that would
+        /// conflate unknown with disabled).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact_at: Option<CompactAtRecord>,
     },
     ToolCallStart {
         tool_call_id: String,
@@ -1837,6 +1860,45 @@ mod tests {
         assert_eq!(*model_id, None);
         // And an absent id is not written back.
         assert!(!serde_json::to_string(&kind).unwrap().contains("model_id"));
+        let AgentEventKind::ProviderChanged { compact_at, .. } = &kind else {
+            panic!("not a provider change");
+        };
+        assert_eq!(*compact_at, None);
+        assert!(!serde_json::to_string(&kind).unwrap().contains("compact_at"));
+    }
+
+    #[test]
+    fn provider_changed_compact_at_round_trips() {
+        let stored = serde_json::json!({
+            "type": "provider_changed",
+            "data": {
+                "provider": "p",
+                "model": "m",
+                "config_id": 1,
+                "context_limit": 200000,
+                "compact_at": { "kind": "at", "tokens": 150000 }
+            }
+        });
+        let kind: AgentEventKind = serde_json::from_value(stored).unwrap();
+        let AgentEventKind::ProviderChanged { compact_at, .. } = kind else {
+            panic!("not a provider change");
+        };
+        assert_eq!(compact_at, Some(CompactAtRecord::At { tokens: 150_000 }));
+        let disabled = serde_json::json!({
+            "type": "provider_changed",
+            "data": {
+                "provider": "p",
+                "model": "m",
+                "config_id": 1,
+                "context_limit": 200000,
+                "compact_at": { "kind": "disabled" }
+            }
+        });
+        let kind: AgentEventKind = serde_json::from_value(disabled).unwrap();
+        let AgentEventKind::ProviderChanged { compact_at, .. } = kind else {
+            panic!("not a provider change");
+        };
+        assert_eq!(compact_at, Some(CompactAtRecord::Disabled));
     }
 
     /// One JSON value per `AgentEventKind` variant. Deserializing the value
