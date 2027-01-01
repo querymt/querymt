@@ -714,17 +714,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#openai-compatible-providers" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        OpenAI-compatible providers
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#available-plugins-not-tested" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1935,45 +1924,20 @@
 <td>Yes</td>
 </tr>
 <tr>
+<td><a href="https://console.groq.com/docs/overview">Groq</a></td>
+<td><code>groq</code>: <code>GROQ_API_KEY</code></td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
 <td><a href="https://docs.x.ai/docs">xAI</a></td>
 <td><code>xai</code>: <code>XAI_API_KEY</code> or <code>qmt auth login xai</code></td>
 <td>Not measured</td>
 <td>Yes</td>
 <td>Yes</td>
 <td>Yes</td>
-</tr>
-</tbody>
-</table>
-<h2 id="openai-compatible-providers">OpenAI-compatible providers</h2>
-<p>See <a href="../available-providers/#openai-compatible-endpoints">OpenAI-compatible endpoints</a> for setup.
-Both servers use <code>Qwen/Qwen2.5-1.5B-Instruct</code> with a <code>/v1</code> API root.</p>
-<table>
-<thead>
-<tr>
-<th>Provider</th>
-<th>Setup</th>
-<th>Remote model list</th>
-<th>Chat</th>
-<th>Streaming</th>
-<th>Tool call and reply</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>llama.cpp <code>llama-server</code> b13865</td>
-<td>Q4_K_M GGUF, <code>--jinja</code></td>
-<td>Yes</td>
-<td>Yes</td>
-<td>Yes</td>
-<td>Not measured</td>
-</tr>
-<tr>
-<td>vLLM 0.11.2</td>
-<td>FP16, <code>--enable-auto-tool-choice --tool-call-parser hermes</code></td>
-<td>Yes</td>
-<td>Not measured</td>
-<td>Yes</td>
-<td>Not measured</td>
 </tr>
 </tbody>
 </table>
@@ -1997,10 +1961,6 @@ Both servers use <code>Qwen/Qwen2.5-1.5B-Instruct</code> with a <code>/v1</code>
 <tr>
 <td><a href="https://ai.google.dev/gemini-api/docs">Google</a></td>
 <td><code>google</code>. <code>GEMINI_API_KEY</code>.</td>
-</tr>
-<tr>
-<td><a href="https://console.groq.com/docs/overview">Groq</a></td>
-<td><code>groq</code>. <code>GROQ_API_KEY</code>.</td>
 </tr>
 <tr>
 <td><a href="https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html">Kimi Code</a></td>
