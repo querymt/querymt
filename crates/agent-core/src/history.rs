@@ -40,9 +40,6 @@ pub fn filter_to_effective_history(mut messages: Vec<AgentMessage>) -> Vec<Agent
             let mut effective = messages.split_off(idx);
             if let Some(pending) = unanswered_attachment(&messages)
                 && let Some(summary) = effective.iter().position(is_compaction_summary)
-                && !effective
-                    .iter()
-                    .any(|message| message.id == messages[pending].id)
             {
                 effective.insert(summary + 1, messages.swap_remove(pending));
             }
@@ -396,18 +393,19 @@ mod tests {
             picture,
             snapshot_patch("snapshot", 0),
         ];
+        let mut live = stored.clone();
         for (request, summary) in [("c1", "s1"), ("c2", "s2")] {
-            stored.extend([
+            let boundary = [
                 make_compaction_request_message(request, "s1"),
                 make_compaction_message(summary, "s1", "Earlier exchange"),
-            ]);
-            let effective = filter_to_effective_history(stored.clone());
-            assert_eq!(
-                effective.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-                [request, summary, "picture"]
-            );
-            assert_eq!(serde_json::to_value(&effective[2]).unwrap(), exact_input);
-            assert_eq!(unanswered_attachment(&effective), Some(2));
+            ];
+            stored.extend(boundary.clone());
+            live.extend(boundary);
+            live = filter_to_effective_history(live);
+            assert_eq!(effective_ids(stored.clone()), [request, summary, "picture"]);
+            assert_eq!(effective_ids(live.clone()), [request, summary, "picture"]);
+            assert_eq!(serde_json::to_value(&live[2]).unwrap(), exact_input);
+            assert_eq!(unanswered_attachment(&live), Some(2));
         }
     }
 
