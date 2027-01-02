@@ -357,9 +357,14 @@ fn slot(list: Option<String>) -> String {
 /// param    ::= "<parameter=K>\n" value "\n</parameter>\n"
 /// ```
 ///
-/// String values end at the first `\n</parameter>\n` and may not contain
-/// `</parameter>` at all, exactly like the GBNF `value-text` exclusion.
-pub(crate) fn qwen_function_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Option<String> {
+/// The compact variant makes the newline before `</parameter>` optional.
+/// Its schema tier also accepts inline starts for declared raw-text values.
+pub(crate) fn qwen_function_lark(
+    tools: &[Tool],
+    tag: Tag<'_>,
+    tier: Tier,
+    compact: bool,
+) -> Option<String> {
     if tools.is_empty() {
         return None;
     }
@@ -371,13 +376,17 @@ pub(crate) fn qwen_function_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Op
     let _ = writeln!(out, "open_t: {}", tag("<tool_call>").expr);
     let _ = writeln!(out, "close_t: {}", tag("</tool_call>").expr);
     let _ = writeln!(out, "alt: {}", alternatives(tools.len()).replace('c', "f"));
-    let close = lark_string("\n</parameter>\n");
+    let (close, typed_close) = if compact {
+        ("</parameter>\n", r#""\n"? "</parameter>\n""#)
+    } else {
+        ("\n</parameter>\n", r#""\n</parameter>\n""#)
+    };
     text_rule(
         &mut out,
         "text_value",
         "</parameter>",
-        &Delim::literal("\n</parameter>\n"),
-        "\n</parameter>\n",
+        &Delim::literal(close),
+        close,
     );
     push_terminals(&mut out, tier, true);
 
@@ -386,7 +395,6 @@ pub(crate) fn qwen_function_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Op
         let params: Vec<Param> = declared(schema)
             .into_iter()
             .map(|d| {
-                let open = lark_string(&format!("<parameter={}>\n", d.name));
                 let value = match classify(d.schema) {
                     Kind::Text | Kind::Any => None,
                     Kind::Enum(values) => Some(enum_expr(&values, lark_string)),
@@ -402,10 +410,16 @@ pub(crate) fn qwen_function_lark(tools: &[Tool], tag: Tag<'_>, tier: Tier) -> Op
                         Tier::Generic => "jobject".to_string(),
                     }),
                 };
+                let newline = if compact && tier == Tier::Schema && value.is_none() {
+                    ""
+                } else {
+                    "\n"
+                };
+                let open = lark_string(&format!("<parameter={}>{newline}", d.name));
                 Param {
                     expr: match value {
                         None => format!("{open} text_value"),
-                        Some(value) => format!("{open} {value} {close}"),
+                        Some(value) => format!("{open} {value} {typed_close}"),
                     },
                     required: d.required,
                 }
@@ -1121,7 +1135,8 @@ mod tests {
             let tag = vocab.tag();
             let lark = match self.format {
                 ToolFormat::Qwen3 => qwen3_lark(tools, &tag, tier),
-                ToolFormat::QwenFunction => qwen_function_lark(tools, &tag, tier),
+                ToolFormat::QwenFunction => qwen_function_lark(tools, &tag, tier, false),
+                ToolFormat::QwenFunctionCompact => qwen_function_lark(tools, &tag, tier, true),
                 ToolFormat::Ministral3 => ministral_lark(tools, &tag, tier),
                 ToolFormat::Lfm2 => lfm2_lark(tools, &tag, tier),
                 ToolFormat::FunctionGemma => function_gemma_lark(tools, &tag, tier),
@@ -1157,7 +1172,7 @@ mod tests {
                     "\n{{\"name\": \"{name}\", \"arguments\": {}}}\n</tool_call>",
                     object(args)
                 ),
-                ToolFormat::QwenFunction => format!(
+                ToolFormat::QwenFunction | ToolFormat::QwenFunctionCompact => format!(
                     "\n<function={name}>\n{}</function>\n</tool_call>",
                     join(
                         &|k, v| format!("<parameter={k}>\n{}\n</parameter>\n", raw(v)),

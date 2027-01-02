@@ -24,6 +24,7 @@ pub(crate) enum ParsedDelta {
 pub(crate) enum ToolFormat {
     Qwen3,
     QwenFunction,
+    QwenFunctionCompact,
     Flint,
     /// Muse Glimmer: `<|start|>assistant to=NAME<|message|><atem:function_calls>…`.
     MuseGlimmer,
@@ -53,6 +54,9 @@ impl ToolFormat {
             Some(Self::FunctionGemma)
         } else if template.contains("<|tool_call>") || template.contains("<tool_call|>") {
             Some(Self::Gemma4)
+        // Match llama.cpp's exact exclusion from the newline-based Qwen XML parser.
+        } else if template.contains("'<tool_call><function=' ~ tool_call.name ~ '>'") {
+            Some(Self::QwenFunctionCompact)
         } else if template.contains("<function=") || template.contains("<parameter=") {
             Some(Self::QwenFunction)
         } else if template.contains(flint::CALL_OPEN)
@@ -70,7 +74,9 @@ impl ToolFormat {
     pub(crate) fn grammar(self, tools: &[Tool]) -> Option<ToolGrammar> {
         match self {
             Self::Qwen3 => qwen3_tool_grammar(tools),
-            Self::QwenFunction => qwen_function_tool_grammar(tools),
+            Self::QwenFunction | Self::QwenFunctionCompact => {
+                qwen_function_tool_grammar(self, tools)
+            }
             Self::Flint => flint_tool_grammar(tools),
             Self::MuseGlimmer => muse_tool_grammar(tools),
             Self::Ministral3 => ministral_tool_grammar(tools),
@@ -300,8 +306,8 @@ tool-name ::= {names}
     })
 }
 
-fn qwen_function_tool_grammar(tools: &[Tool]) -> Option<ToolGrammar> {
-    let tool_rules = qwen_function_tool_rules(tools)?;
+fn qwen_function_tool_grammar(format: ToolFormat, tools: &[Tool]) -> Option<ToolGrammar> {
+    let tool_rules = qwen_function_tool_rules(tools, format == ToolFormat::QwenFunctionCompact)?;
     Some(ToolGrammar {
         grammar: format!(
             r#"root ::= toolcall+
@@ -328,7 +334,7 @@ ws ::= [ \t\n\r]*
         root: "root",
         lazy: true,
         triggers: word_trigger("<tool_call>"),
-        format: ToolFormat::QwenFunction,
+        format,
     })
 }
 
@@ -901,10 +907,15 @@ struct ToolRuleSet {
     rules: String,
 }
 
-fn qwen_function_tool_rules(tools: &[Tool]) -> Option<ToolRuleSet> {
+fn qwen_function_tool_rules(tools: &[Tool], compact: bool) -> Option<ToolRuleSet> {
     if tools.is_empty() {
         return None;
     }
+    let parameter_close = if compact {
+        r#""\n"? "</parameter>\n""#
+    } else {
+        r#""\n</parameter>\n""#
+    };
 
     let mut root_rules = Vec::with_capacity(tools.len());
     let mut rule_blocks = Vec::new();
@@ -922,7 +933,7 @@ fn qwen_function_tool_rules(tools: &[Tool]) -> Option<ToolRuleSet> {
                 let value_rule = format!("{prefix}-{}-value", sanitize_rule_name(param_name));
                 let value_expr = parameter_value_expr(param_schema, &value_rule);
                 let block = format!(
-                    "{value_rule} ::= {value_expr}\n{param_rule} ::= \"<parameter={param_name}>\\n\" {value_rule} \"\\n</parameter>\\n\""
+                    "{value_rule} ::= {value_expr}\n{param_rule} ::= \"<parameter={param_name}>\\n\" {value_rule} {parameter_close}"
                 );
                 rule_blocks.push(block);
                 if required.contains(param_name.as_str()) {
@@ -2034,6 +2045,24 @@ mod tests {
             let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
             assert_eq!(args["content"], literal, "literal {literal:?}");
         }
+    }
+
+    #[test]
+    fn qwen_function_parses_compact_parameter_values() {
+        let text = concat!(
+            "<tool_call>\n<function=write_file>\n",
+            "<parameter=path>a < b </param\n\n</parameter>\n",
+            "<parameter=content>\n</parameter>\n",
+            "<parameter=mode>\n420</parameter>\n",
+            "</function>\n</tool_call>"
+        );
+        let calls = parse_with_tools(text);
+        assert_eq!(calls.len(), 1);
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(
+            args,
+            serde_json::json!({"path": "a < b </param\n", "content": "", "mode": 420})
+        );
     }
 
     #[test]
