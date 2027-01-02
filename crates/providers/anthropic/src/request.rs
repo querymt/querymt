@@ -134,7 +134,9 @@ impl Anthropic {
         let tool_changes = has_tool_change(messages);
 
         let maybe_tool_slice: Option<&[Tool]> = tools.or(self.tools.as_deref());
-        let anthropic_tools = maybe_tool_slice.map(|slice| self.build_tools(slice));
+        let anthropic_tools = maybe_tool_slice
+            .map(|slice| self.build_tools(slice))
+            .transpose()?;
         // The strict tools in effect: tools added by a tool change count
         // against the same request-wide strict limits, tools it removes or
         // redefines no longer do.

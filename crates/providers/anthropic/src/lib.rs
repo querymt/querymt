@@ -12,6 +12,7 @@ mod model;
 mod provider;
 mod request;
 mod response;
+mod schema_compat;
 mod stream;
 mod strict_schema;
 mod thinking;

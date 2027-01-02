@@ -14594,6 +14594,7 @@ dependencies = [
  "base64 0.23.1",
  "extism-pdk",
  "http 1.6.0",
+ "jsonschema",
  "log",
  "querymt",
  "querymt-extism-macros",
