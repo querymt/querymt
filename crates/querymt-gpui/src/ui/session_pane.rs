@@ -533,6 +533,12 @@ impl SessionPane {
 
     /// Show `session`, keeping the back stack.
     pub(crate) fn show(&mut self, session: Entity<OpenSession>, cx: &mut Context<Self>) {
+        if let Some(previous) = &self.session
+            && previous != &session
+        {
+            self.transcript.remember_viewport(previous.read(cx));
+            self.transcript.discard_restore_wheel();
+        }
         self.close_panels();
         self.close_find(cx);
         self._session = Some(cx.observe(&session, |this, _, cx| {
@@ -545,6 +551,8 @@ impl SessionPane {
 
     /// Show nothing; the session closes when no other surface holds it.
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
+        self.transcript.leave_session();
+        self.transcript.discard_restore_wheel();
         self.close_panels();
         self.close_find(cx);
         self._session = None;
@@ -686,6 +694,8 @@ impl SessionPane {
                 if here.as_ref() == Some(key) {
                     self.clear(cx);
                 }
+                self.transcript.forget_return(key);
+                cx.notify();
             }
             StoreEvent::Spawned { .. } => {}
         }
@@ -749,6 +759,9 @@ impl SessionPane {
 
     /// Revert the workspace to before the user turn `message_id`.
     pub(super) fn undo_to(&mut self, message_id: String, cx: &mut Context<Self>) {
+        if let Some(key) = self.key(cx) {
+            self.transcript.invalidate_preview(&key);
+        }
         if let Some(session) = self.session.clone() {
             self.store
                 .update(cx, |s, cx| s.undo_workspace_to(&session, message_id, cx));
@@ -757,6 +770,9 @@ impl SessionPane {
 
     /// Re-apply the most recently undone turn.
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        if let Some(key) = self.key(cx) {
+            self.transcript.invalidate_preview(&key);
+        }
         if let Some(session) = self.session.clone() {
             self.store
                 .update(cx, |s, cx| s.redo_workspace(&session, cx));

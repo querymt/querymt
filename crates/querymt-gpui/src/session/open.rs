@@ -533,6 +533,7 @@ impl OpenSession {
         }
         let mcp = self.mcp.clone();
         self.load_seq += 1;
+        self.view.history_loading = false;
         let load_seq = self.load_seq;
         let title_patch_seq = self.title_patch_seq;
         let agent_line = self.link.agent_line.clone();
@@ -823,12 +824,28 @@ impl OpenSession {
 
     // ---- older history -----------------------------------------------------
 
-    /// Fetch the turns preceding the loaded transcript (`_querymt/session/history`)
-    /// and prepend them. One page in flight at a time; triggered when the user
-    /// scrolls near the top.
+    pub(crate) fn has_older_history(&self) -> bool {
+        self.view.history_more
+            && self.view.history_before.is_some()
+            && self.view.history_error.is_none()
+            && self.link.connected
+            && self.link.rpc.is_some()
+    }
+
+    /// Fetch and prepend one page when the user scrolls near the top.
     pub(crate) fn load_older(&mut self, cx: &mut Context<Self>) {
+        self.page_history(false, cx);
+    }
+
+    pub(crate) fn load_older_for_restore(&mut self, cx: &mut Context<Self>) {
+        if self.has_older_history() {
+            self.page_history(true, cx);
+        }
+    }
+
+    fn page_history(&mut self, restoring: bool, cx: &mut Context<Self>) {
         let view = &mut self.view;
-        if view.history_loading || view.history_error.is_some() {
+        if view.loading || view.history_loading || view.history_error.is_some() {
             return;
         }
         let Some(before) = view.history_before.clone() else {
@@ -847,24 +864,37 @@ impl OpenSession {
                 "loadWindow": { "maxTurns": 20, "maxBytes": 1048576, "truncateBytes": 32768 },
             }),
         );
+        let load_seq = self.load_seq;
         cx.spawn(async move |this, cx| {
             let result = req.await;
             let _ = this.update(cx, |o, cx| {
+                if o.load_seq != load_seq {
+                    return;
+                }
                 o.view.history_loading = false;
                 match result {
                     Ok(page) => {
-                        let events = page
-                            .get("events")
-                            .and_then(Value::as_array)
-                            .map_or(0, Vec::len);
-                        // The core inserts the page above and moves the paging
-                        // cursor (`history_before`, `history_more`).
+                        let events = page["events"].as_array();
+                        // The core merges the page and updates the cursor.
                         o.view.history_page(&page);
-                        crate::telemetry::record_history_load("ok");
-                        tracing::info!(events, "older history page loaded");
+                        if restoring
+                            && o.view.history_more
+                            && o.view.history_before.as_deref() == Some(&before)
+                        {
+                            o.view.history_error =
+                                Some("The older history page did not advance.".into());
+                            crate::telemetry::record_history_load("error");
+                        } else {
+                            crate::telemetry::record_history_load("ok");
+                            tracing::info!(
+                                events = events.map_or(0, Vec::len),
+                                "older history page loaded"
+                            );
+                        }
                     }
-                    // An undo rewrote history: the cursor is void, reload from scratch.
-                    Err(err) if err.contains("history_changed") => {
+                    // An undo voided the cursor. Reload for manual paging only:
+                    // an automatic restore must not restart itself indefinitely.
+                    Err(err) if !restoring && err.contains("history_changed") => {
                         crate::telemetry::record_history_load("history_changed");
                         cx.notify();
                         o.reload(cx);

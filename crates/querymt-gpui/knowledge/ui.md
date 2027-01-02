@@ -433,6 +433,20 @@ also has `body`, the start of its shown text. Markdown is
 turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash commands
 `src/ui/slash.rs`.
 
+On session changes the pane remembers the first visible transcript row by its stable key and
+pixel offset, keyed by agent and session. The anchor stays in memory without keeping the
+session open. If the first history window excludes it, the pane requests older pages one at
+a time while they advance, stopping at the anchor, the end of available history, or a
+paging error. A local notice uses a nearby visible message at its current screen offset,
+if there is one. The default without a usable anchor is to follow the latest messages.
+Manual scrolling, End, an explicit Find jump, sending a prompt and expanding a block take
+precedence over a pending restore. While a saved place is being recovered, the pane shows a
+bounded, read-only preview of recent measured prose when available, or one stable loading
+placeholder. Wheel and touchpad movement during the wait applies once, relative to the
+restored offset, after the live list measures the anchor. A newer navigation or an unavailable
+anchor discards that movement rather than replaying it on unrelated rows. Neither automatic
+nor manual history loading inserts a strip that moves the list.
+
 **Message metadata.** Front matter of a user message (`util::split_front_matter`) and an
 agent-message header of a reply (which replies have one: "Agent-message header" in
 [sessions.md](sessions.md)) are not drawn. In developer mode `front_matter_toggle` shows them

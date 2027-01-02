@@ -12,7 +12,14 @@ pub struct Transcript {
     /// of that row: the list keeps drawing a row with the keyboard in it, so
     /// typing goes on while it is scrolled away.
     pub(super) requests: Vec<(String, FocusHandle)>,
-    session: String,
+    session: Option<SessionKey>,
+    places: HashMap<SessionKey, ScrollAnchor>,
+    pending_place: Option<ScrollAnchor>,
+    warm: Vec<(SessionKey, WarmViewport)>,
+    presented: Option<(Size<Pixels>, Pixels)>,
+    preview_key: Option<SessionKey>,
+    restore_cancelled: bool,
+    restore_wheel: Pixels,
     pub(super) scroll_hooked: bool,
     /// Scroll positions of the fixed-height tool blocks, by block key. They
     /// outlive re-renders (the list re-creates items) so the scrollbars can
@@ -27,6 +34,13 @@ pub struct Transcript {
     pub(super) probe: Rc<RefCell<ScrollProbe>>,
     /// Parsed Markdown of the rows, kept while they are off screen.
     pub(crate) md: md::Kept,
+}
+
+/// The first visible transcript row, including how far it was clipped.
+/// Tail-following needs no anchor: a freshly opened transcript follows by default.
+struct ScrollAnchor {
+    row: String,
+    offset: Pixels,
 }
 
 /// Last transcript frame seen by the telemetry sampler.
@@ -211,7 +225,14 @@ impl Transcript {
             sigs: vec![],
             keys: vec![],
             requests: vec![],
-            session: String::new(),
+            session: None,
+            places: HashMap::new(),
+            pending_place: None,
+            warm: Vec::new(),
+            presented: None,
+            preview_key: None,
+            restore_cancelled: false,
+            restore_wheel: Pixels::ZERO,
             scroll_hooked: false,
             block_scrolls: Rc::default(),
             composer_h: Rc::new(Cell::new(0.)),
@@ -221,7 +242,119 @@ impl Transcript {
         }
     }
 
-    pub(super) fn sync(&mut self, session: &str, view: &[Item], rc: &RenderCtx) {
+    /// Save the rendered session's position, not the pane's possibly unrendered target.
+    pub(in crate::ui) fn leave_session(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        let anchor = self.pending_place.take().or_else(|| {
+            if self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true) {
+                return None;
+            }
+            let top = self.list.logical_scroll_top();
+            let items = self.items.borrow();
+            let row = items.get(top.item_ix)?;
+            if matches!(row.item.kind, ItemKind::Notice { .. }) {
+                // Client notices may not exist after a reload. Anchor a measured
+                // message still on screen, at its current position instead.
+                let viewport = self.list.viewport_bounds();
+                let (message, bounds) = items
+                    .iter()
+                    .enumerate()
+                    .skip(top.item_ix + 1)
+                    .map_while(|(ix, row)| Some((row, self.list.bounds_for_item(ix)?)))
+                    .take_while(|(_, bounds)| bounds.top() < viewport.bottom())
+                    .find(|(row, _)| {
+                        matches!(
+                            row.item.kind,
+                            ItemKind::User { local: false, .. } | ItemKind::Agent { .. }
+                        )
+                    })?;
+                return Some(ScrollAnchor {
+                    row: message.key.clone(),
+                    offset: viewport.top() - bounds.top(),
+                });
+            }
+            Some(ScrollAnchor {
+                row: row.key.clone(),
+                offset: top.offset_in_item,
+            })
+        });
+        if let Some(anchor) = anchor {
+            self.places.insert(session, anchor);
+        }
+    }
+
+    pub(in crate::ui) fn cancel_restore(&mut self) {
+        self.preview_key = None;
+        self.restore_cancelled = true;
+        self.pending_place = None;
+        self.restore_wheel = Pixels::ZERO;
+    }
+
+    pub(in crate::ui) fn discard_restore_wheel(&mut self) {
+        self.restore_wheel = Pixels::ZERO;
+    }
+
+    pub(super) fn has_restore_wheel(&self) -> bool {
+        self.restore_wheel != Pixels::ZERO
+    }
+
+    pub(super) fn queue_restore_wheel(&mut self, distance: Pixels) -> bool {
+        if !self.restoring_place() && !self.has_restore_wheel() {
+            return false;
+        }
+        self.restore_wheel += distance;
+        true
+    }
+
+    pub(super) fn replay_restore_wheel(&mut self, cx: &App) -> bool {
+        let top = self.list.logical_scroll_top();
+        if self
+            .keys
+            .get(top.item_ix)
+            .is_some_and(|key| !self.md.row_ready(key, cx))
+        {
+            return false;
+        }
+        let distance = std::mem::take(&mut self.restore_wheel);
+        if distance == Pixels::ZERO {
+            return false;
+        }
+        self.list.scroll_by(distance);
+        true
+    }
+
+    pub(super) fn restoring_place(&self) -> bool {
+        self.pending_place.is_some()
+    }
+
+    fn restore_place(&mut self, more_expected: bool) {
+        let Some(place) = &self.pending_place else {
+            return;
+        };
+        if let Some(item_ix) = self.keys.iter().position(|key| *key == place.row) {
+            // scroll_to pauses follow, but lets scrolling back to the end re-engage it.
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: place.offset,
+            });
+        } else if more_expected {
+            return;
+        } else {
+            // No anchor to scroll relative to: don't replay against the tail.
+            self.discard_restore_wheel();
+        }
+        self.pending_place = None;
+    }
+
+    pub(super) fn sync(
+        &mut self,
+        session: &SessionKey,
+        view: &[Item],
+        more_expected: bool,
+        rc: &RenderCtx,
+    ) {
         let specs = transcript_rows(view, rc);
         let sigs: Vec<u64> = specs.iter().map(|r| rc.row_sig(&view[r.ix], r)).collect();
         // One snapshot per item, shared by its rows; taken only for rows
@@ -240,8 +373,14 @@ impl Transcript {
             })
         };
         let keys: Vec<String> = specs.iter().map(|r| r.key.clone()).collect();
-        if session != self.session {
-            self.session = session.to_string();
+        if self.session.as_ref() != Some(session) {
+            self.leave_session();
+            self.session = Some(session.clone());
+            self.presented = None;
+            self.preview_key = Some(session.clone());
+            self.restore_cancelled = false;
+            self.discard_restore_wheel();
+            self.pending_place = self.places.remove(session);
             if crate::telemetry::enabled() {
                 let mut probe = self.probe.borrow_mut();
                 *probe = ScrollProbe {
@@ -259,7 +398,7 @@ impl Transcript {
             self.sigs = sigs;
             self.keys = keys;
             self.list.set_follow_mode(FollowMode::Tail);
-            self.list.scroll_to_end();
+            self.restore_place(more_expected);
             return;
         }
         // Rows kept at both ends (same key) update in place; the rows between
@@ -295,19 +434,33 @@ impl Transcript {
                 // inside a potentially tall row.
                 self.list.remeasure_items(old_ix..old_ix + 1);
                 crate::telemetry::record_remeasure();
+            } else if items[old_ix].ix != specs[new_ix].ix {
+                // Keep the measured row, but update the index captured by its actions.
+                Rc::make_mut(&mut items[old_ix]).ix = specs[new_ix].ix;
             }
         }
         let (old_mid, new_mid) = (head..old_len - tail, head..new_len - tail);
         if !old_mid.is_empty() || !new_mid.is_empty() {
+            // A prepend and append in one update can replace the whole list,
+            // including the visible row. Preserve its offset across that splice.
+            let top = self.list.logical_scroll_top();
+            let kept_top = (!self.list.is_following_tail() && old_mid.contains(&top.item_ix))
+                .then(|| keys.iter().position(|key| *key == self.keys[top.item_ix]))
+                .flatten();
             let fresh: Vec<Rc<Row>> = specs[new_mid.clone()].iter().map(&mut row).collect();
             items.splice(old_mid.clone(), fresh);
             self.list.splice(old_mid, new_mid.len());
+            if let Some(item_ix) = kept_top {
+                self.list.scroll_to(ListOffset { item_ix, ..top });
+            }
             if head == 0 && tail == old_len && old_len > 0 {
                 tracing::debug!(rows = new_mid.len(), "older history rows prepended");
             }
         }
+        drop(items);
         self.sigs = sigs;
         self.keys = keys;
+        self.restore_place(more_expected);
     }
 
     /// End the list with a row for each of the pending `requests`, after
@@ -462,6 +615,9 @@ pub(super) fn render_row(row: &Row, rc: &RenderCtx) -> AnyElement {
         _ => render_item(ix, item, rc),
     }
 }
+
+mod warm;
+use warm::WarmViewport;
 
 #[cfg(test)]
 mod tests;

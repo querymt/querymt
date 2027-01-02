@@ -685,6 +685,7 @@ impl SessionPane {
             && let Some(m) = current
             && let Some(row) = self.transcript.row_of_item(&m.item_key)
         {
+            self.transcript.cancel_restore();
             self.transcript.list.scroll_to_reveal_item(row);
             self.transcript.list.pause_following_tail();
         }

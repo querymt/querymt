@@ -743,6 +743,26 @@ fn push_code(out: &mut String, fence: &str, text: &str) {
     }
 }
 
+/// A warm transcript preview has no link, selection or code actions.
+pub(super) fn passive_markdown(text: SharedString, p: &Palette, mono_scale: f32) -> TextView {
+    let p = *p;
+    TextView::markdown("warm-text", text)
+        .style(view_style_scaled(&p, mono_scale))
+        .inline_code_style(inline_code_style(&p))
+        .selectable(false)
+        .on_link_click(|_, _, _, _| {})
+        .code_block_actions(move |block, _, cx| CodeHeader {
+            row: header_row("warm-code-header", &p, cx)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(code_lang(block.lang().as_deref()).to_string()),
+                )
+                .into_any_element(),
+        })
+}
+
 fn styled(
     view: TextView,
     id: SharedString,

@@ -336,8 +336,7 @@ impl SessionPane {
             self.store.update(cx, |s, cx| {
                 s.send_prompt(&session, format!("/{name}"), Vec::new(), delivery, cx)
             });
-            self.transcript.list.set_follow_mode(FollowMode::Tail);
-            self.transcript.list.scroll_to_end();
+            self.scroll_to_latest(cx);
         }
         // Sent or not, the palette is closed: hand the focus back.
         self.restore_focus(window, cx);
