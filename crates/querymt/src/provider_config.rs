@@ -48,7 +48,7 @@ impl ProviderConfigBuilder {
     }
 
     /// An alias can replace the plugin name, but still advertises its key name.
-    fn uses_openai_credentials(factory: &dyn LLMProviderFactory) -> bool {
+    pub fn uses_openai_credentials(factory: &dyn LLMProviderFactory) -> bool {
         factory.name() == "openai"
             || factory
                 .as_http()
@@ -253,7 +253,11 @@ pub fn provider_static_config_json(
     registry: &PluginRegistry,
     provider_name: &str,
 ) -> Result<Value, LLMError> {
-    let added = registry.added_provider(provider_name);
+    let added = registry.added_provider(provider_name).filter(|_| {
+        registry
+            .loaded_factory(provider_name)
+            .is_some_and(|factory| ProviderConfigBuilder::uses_openai_credentials(factory.as_ref()))
+    });
     Ok(registry
         .config
         .providers
@@ -273,17 +277,26 @@ fn apply_api_key_env_fallback(
     factory: &dyn LLMProviderFactory,
     lookup: impl FnOnce(&str) -> Option<String>,
 ) {
-    if builder
-        .value()
-        .get("api_key")
-        .is_none_or(|key| key.is_null() || key.as_str().is_some_and(|key| key.trim().is_empty()))
+    let openai = ProviderConfigBuilder::uses_openai_credentials(factory);
+    let needs_key = if openai {
+        builder.value().get("api_key").is_none_or(|key| {
+            key.is_null() || key.as_str().is_some_and(|key| key.trim().is_empty())
+        })
+    } else {
+        !builder.contains_non_empty_str("api_key")
+    };
+    if needs_key
         && builder.allows_ambient_auth(provider, factory)
         && let Some(http_factory) = factory.as_http()
         && let Some(env_var_name) = http_factory.api_key_name()
         && let Some(api_key) = lookup(&env_var_name)
-        && !api_key.trim().is_empty()
+        && (!openai || !api_key.trim().is_empty())
     {
-        builder.set("api_key", Value::String(api_key));
+        if openai {
+            builder.set("api_key", Value::String(api_key));
+        } else {
+            builder.set_if_missing("api_key", Value::String(api_key));
+        }
     }
 }
 
@@ -311,10 +324,16 @@ pub(crate) fn resolve_binding_with_overrides(
 ) -> Result<ResolvedProviderConfig, LLMError> {
     let mut builder = ProviderConfigBuilder::from_binding(binding);
     let factory = binding.factory.as_ref();
-    builder.merge_provider_overrides(factory, None, overrides);
+    let openai = ProviderConfigBuilder::uses_openai_credentials(factory);
+    if openai {
+        builder.merge_provider_overrides(factory, None, overrides);
+    }
     apply_api_key_env_fallback(&mut builder, &binding.logical_name, factory, |name| {
         env::var(name).ok()
     });
+    if !openai {
+        builder.merge_value(overrides, ConfigOverrideMode::Overwrite);
+    }
     builder.prune_for_factory(factory)
 }
 
@@ -448,6 +467,23 @@ mod tests {
                 .as_deref(),
             Some("EXAMPLE_API_KEY")
         );
+    }
+
+    #[test]
+    fn non_openai_explicit_empty_key_is_not_replaced_by_environment() {
+        let factory = crate::plugin::adapters::HTTPFactoryAdapter::new(Arc::new(DummyFactory {
+            schema: r#"{"properties":{"api_key":{}}}"#,
+            key_name: "FIXTURE_API_KEY",
+        }));
+        let mut cfg = ProviderConfigBuilder::empty();
+        cfg.set("api_key", "".into());
+
+        apply_api_key_env_fallback(&mut cfg, "dummy", &factory, |name| {
+            assert_eq!(name, "FIXTURE_API_KEY");
+            Some("synthetic-fallback".into())
+        });
+
+        assert_eq!(cfg.get_str("api_key"), Some(""));
     }
 
     #[test]

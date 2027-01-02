@@ -1106,11 +1106,7 @@ pub(crate) fn check_endpoint_auth<C: OpenAIProviderConfig>(
     Ok(())
 }
 
-fn determine_auth_type(token: &str, explicit: Option<&AuthType>, base_url: &Url) -> AuthType {
-    if !querymt::params::is_openai_api_url(base_url) {
-        return AuthType::ApiKey;
-    }
-
+fn determine_auth_type(token: &str, explicit: Option<&AuthType>) -> AuthType {
     if let Some(auth_type) = explicit {
         return auth_type.clone();
     }
@@ -1136,9 +1132,23 @@ fn determine_effective_auth(
     explicit: Option<&AuthType>,
     base_url: &Url,
 ) -> Result<AuthType, LLMError> {
+    determine_effective_auth_with_policy(token, explicit, base_url, true)
+}
+
+fn determine_effective_auth_with_policy(
+    token: &str,
+    explicit: Option<&AuthType>,
+    base_url: &Url,
+    strict: bool,
+) -> Result<AuthType, LLMError> {
+    let official = if strict {
+        querymt::params::is_openai_api_url(base_url)
+    } else {
+        base_url.host_str() == Some("api.openai.com")
+    };
     // Allow explicitly disabling auth for non-OpenAI hosts.
     if matches!(explicit, Some(AuthType::NoAuth)) {
-        if querymt::params::is_openai_api_url(base_url) {
+        if official {
             return Err(LLMError::AuthError(
                 "OpenAI (api.openai.com) requires authentication".to_string(),
             ));
@@ -1147,19 +1157,21 @@ fn determine_effective_auth(
     }
 
     // Official OpenAI host: always require a token.
-    if querymt::params::is_openai_api_url(base_url) {
+    if official {
         if token.is_empty() {
-            return Err(LLMError::AuthError(
+            let reason = if strict {
                 "OpenAI requires authentication. Set `OPENAI_API_KEY` or the provider's `api_key`."
-                    .into(),
-            ));
+            } else {
+                "Missing OpenAI auth token"
+            };
+            return Err(LLMError::AuthError(reason.into()));
         }
-        return Ok(determine_auth_type(token, explicit, base_url));
+        return Ok(determine_auth_type(token, explicit));
     }
 
     // OpenAI-compatible/self-hosted endpoints.
-    if token.trim().is_empty() {
-        if matches!(explicit, Some(AuthType::ApiKey)) {
+    if token.is_empty() || (strict && token.trim().is_empty()) {
+        if strict && matches!(explicit, Some(AuthType::ApiKey)) {
             return Err(LLMError::AuthError(
                 "Set `api_key` for this provider to use `auth_type = \"api_key\"`.".into(),
             ));
@@ -1197,8 +1209,17 @@ pub fn openai_embed_request<C: OpenAIProviderConfig>(
     cfg: &C,
     inputs: &[String],
 ) -> Result<Request<Vec<u8>>, LLMError> {
+    embed_request_with_policy(cfg, inputs, false)
+}
+
+pub(crate) fn embed_request_with_policy<C: OpenAIProviderConfig>(
+    cfg: &C,
+    inputs: &[String],
+    strict: bool,
+) -> Result<Request<Vec<u8>>, LLMError> {
     let token = cfg.api_key();
-    let auth = determine_effective_auth(token, cfg.auth_type(), cfg.base_url())?;
+    let auth =
+        determine_effective_auth_with_policy(token, cfg.auth_type(), cfg.base_url(), strict)?;
 
     let emb_format = cfg.embedding_encoding_format().unwrap_or("float");
 
@@ -1223,10 +1244,9 @@ pub fn openai_embed_request<C: OpenAIProviderConfig>(
 }
 
 pub fn openai_parse_embed<C: OpenAIProviderConfig>(
-    cfg: &C,
+    _cfg: &C,
     resp: Response<Vec<u8>>,
 ) -> Result<Vec<Vec<f32>>, LLMError> {
-    check_endpoint_auth(cfg, &resp)?;
     let json_resp: OpenAIEmbeddingResponse = serde_json::from_slice(resp.body())?;
     let embeddings = json_resp.data.into_iter().map(|d| d.embedding).collect();
     Ok(embeddings)
@@ -2988,19 +3008,30 @@ pub fn openai_list_models_request(
     base_url: &Url,
     cfg: &Value,
 ) -> Result<Request<Vec<u8>>, LLMError> {
+    list_models_request_with_policy(base_url, cfg, false)
+}
+
+pub(crate) fn list_models_request_with_policy(
+    base_url: &Url,
+    cfg: &Value,
+    strict: bool,
+) -> Result<Request<Vec<u8>>, LLMError> {
     let api_key = cfg
         .get("api_key")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
 
-    let auth_type: Option<AuthType> = cfg
+    let auth_type = cfg
         .get("auth_type")
-        .map(|v| serde_json::from_value(v.clone()))
-        .transpose()?
-        .flatten();
-
-    let effective_auth = determine_effective_auth(&api_key, auth_type.as_ref(), base_url)?;
+        .map(|v| serde_json::from_value(v.clone()));
+    let auth_type = if strict {
+        auth_type.transpose()?.flatten()
+    } else {
+        auth_type.and_then(Result::ok).flatten()
+    };
+    let effective_auth =
+        determine_effective_auth_with_policy(&api_key, auth_type.as_ref(), base_url, strict)?;
 
     let model_list_url = base_url.join("models")?;
     let builder = Request::builder()
@@ -4931,7 +4962,7 @@ mod tests {
     fn model_listing_honors_the_selected_endpoint_authentication() {
         let custom = "https://example.invalid/team/v1/".parse().unwrap();
         let canonical = "https://api.openai.com/v1/".parse().unwrap();
-        let list = super::openai_list_models_request;
+        let list = |base, cfg| super::list_models_request_with_policy(base, cfg, true);
         let required = serde_json::json!({"auth_type": "api_key", "api_key": "  "});
         assert!(
             matches!(list(&custom, &required), Err(LLMError::AuthError(message))
@@ -4955,6 +4986,17 @@ mod tests {
     }
 
     #[test]
+    fn shared_model_listing_keeps_legacy_credentials() {
+        let base = "https://example.invalid/v1/".parse().unwrap();
+        let missing = serde_json::json!({"auth_type": "api_key", "api_key": ""});
+        let request = super::openai_list_models_request(&base, &missing).unwrap();
+        assert!(!request.headers().contains_key(http::header::AUTHORIZATION));
+        let invalid = serde_json::json!({"auth_type": "invalid", "api_key": "  "});
+        let request = super::openai_list_models_request(&base, &invalid).unwrap();
+        assert_eq!(request.headers()[http::header::AUTHORIZATION], "Bearer   ");
+    }
+
+    #[test]
     fn anonymous_embedding_rejections_explain_how_to_send_a_key() {
         for (status, auth) in [(401, serde_json::Value::Null), (403, "none".into())] {
             let cfg: OpenAI = serde_json::from_value(serde_json::json!({
@@ -4965,7 +5007,7 @@ mod tests {
             .unwrap();
             let response = Response::builder().status(status).body(Vec::new()).unwrap();
             assert!(
-                matches!(super::openai_parse_embed(&cfg, response), Err(LLMError::AuthError(message))
+                matches!(querymt::embedding::http::HTTPEmbeddingProvider::parse_embed(&cfg, response), Err(LLMError::AuthError(message))
                 if message.contains("`api_key`") && message.contains("`none`, remove that setting"))
             );
         }

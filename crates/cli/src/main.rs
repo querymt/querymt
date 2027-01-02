@@ -560,14 +560,16 @@ async fn run(
                 // Load all plugins since we need to list models from all providers
                 registry.load_all_plugins().await;
                 for (name, factory) in registry.list_bindings() {
+                    let openai = ProviderConfigBuilder::uses_openai_credentials(factory.as_ref());
+                    let name = if openai { &name } else { factory.name() };
                     print!("{name}: ");
-                    let mut cfg = ProviderConfigBuilder::from_registry_provider(&registry, &name)?;
+                    let mut cfg = ProviderConfigBuilder::from_registry_provider(&registry, name)?;
                     if factory.as_http().is_some()
                         && cfg
                             .get_str("api_key")
-                            .is_none_or(|key| key.trim().is_empty())
+                            .is_none_or(|key| (if openai { key.trim() } else { key }).is_empty())
                     {
-                        match get_provider_api_key(&name, factory.as_ref(), &cfg).await {
+                        match get_provider_api_key(name, factory.as_ref(), &cfg).await {
                             Ok(Some(api_key)) => cfg.set("api_key", api_key.into()),
                             Ok(None) => {}
                             Err(e) => {

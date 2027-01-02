@@ -47,6 +47,11 @@ pub async fn get_api_key(
     let Some(factory) = registry.get(provider).await else {
         return Ok(None);
     };
+    if !ProviderConfigBuilder::uses_openai_credentials(factory.as_ref())
+        && let Some(key) = &args.api_key
+    {
+        return Ok(Some(key.clone()));
+    }
     fallback_key(provider, registry, builder, factory.as_ref(), async || {
         lookup_key(provider, factory.as_ref()).await
     })
@@ -60,9 +65,11 @@ async fn fallback_key(
     factory: &dyn querymt::plugin::LLMProviderFactory,
     lookup: impl AsyncFnOnce() -> Option<String>,
 ) -> Result<Option<String>, LLMError> {
-    // Resolve credentials against the endpoint selected by CLI and recipe options.
     let mut cfg = ProviderConfigBuilder::from_registry_provider(registry, provider)?;
-    cfg.merge_provider_overrides(factory, None, &serde_json::to_value(builder)?);
+    // Only the OpenAI group selects credential sources using CLI and recipe options.
+    if ProviderConfigBuilder::uses_openai_credentials(factory) {
+        cfg.merge_provider_overrides(factory, None, &serde_json::to_value(builder)?);
+    }
     if cfg
         .get_str("api_key")
         .is_some_and(|key| !key.trim().is_empty())

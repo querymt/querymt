@@ -360,10 +360,11 @@ impl ChatStreamParser for OpenAIResponsesStreamParser {
 
 impl HTTPEmbeddingProvider for OpenAI {
     fn embed_request(&self, inputs: &[String]) -> Result<Request<Vec<u8>>, LLMError> {
-        api::openai_embed_request(self, inputs)
+        api::embed_request_with_policy(self, inputs, true)
     }
 
     fn parse_embed(&self, resp: Response<Vec<u8>>) -> Result<Vec<Vec<f32>>, LLMError> {
+        api::check_endpoint_auth(self, &resp)?;
         api::openai_parse_embed(self, resp)
     }
 }
@@ -416,7 +417,7 @@ impl HTTPLLMProviderFactory for OpenAIFactory {
             Some(base_url_str) => normalize_base_url(Url::parse(base_url_str)?),
             None => normalize_base_url(OpenAI::default_base_url()),
         };
-        api::openai_list_models_request(&base_url, &cfg)
+        api::list_models_request_with_policy(&base_url, &cfg, true)
     }
 
     fn parse_list_models(&self, resp: Response<Vec<u8>>) -> Result<Vec<String>, LLMError> {

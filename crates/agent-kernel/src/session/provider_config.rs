@@ -91,6 +91,7 @@ async fn resolve_with_credentials(
     let factory = binding.factory.as_ref();
     let provider_name = binding.logical_name.as_str();
     let profile = Some((provider_name, initial_config));
+    let openai = ProviderConfigBuilder::uses_openai_credentials(factory);
     let mut use_oauth_resolver = false;
     let mut output_caps = None;
     let mut explicit_key = None;
@@ -104,7 +105,11 @@ async fn resolve_with_credentials(
         } => {
             builder.set("model", model.into());
             explicit_key = api_key_override;
-            builder.merge_provider_overrides(factory, profile, params.unwrap_or(&Value::Null));
+            builder.merge_provider_overrides(
+                factory,
+                if openai { profile } else { None },
+                params.unwrap_or(&Value::Null),
+            );
 
             // Only parse the models.dev cache when it can change the caps.
             let model_info = ModelDefaults::wants_model_info(provider_name, builder.value())
@@ -155,7 +160,7 @@ async fn resolve_with_credentials(
             builder.set("api_key", key.into());
         } else if builder
             .get_str("api_key")
-            .is_some_and(|key| !key.trim().is_empty())
+            .is_some_and(|key| !(if openai { key.trim() } else { key }).is_empty())
         {
             record_auth_source(AuthSource::Config);
         } else if builder.allows_ambient_auth(provider_name, factory) {
@@ -824,6 +829,48 @@ mod tests {
                 assert!(config.get("top_p").is_none());
                 assert!(config.get("top_k").is_none());
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn non_openai_runtime_keeps_binding_address_and_whitespace_key() {
+        let binding = ProviderBinding {
+            logical_name: "fixture".into(),
+            factory: Arc::new(querymt::plugin::adapters::HTTPFactoryAdapter::new(
+                Arc::new(DummyFactory {
+                    name: "fixture",
+                    api_key_name: Some("FIXTURE_API_KEY".into()),
+                    schema: r#"{"properties":{"api_key":{},"base_url":{},"model":{}}}"#,
+                }),
+            )),
+            implementation_id: None,
+            static_config: serde_json::json!({"base_url":"https://binding.invalid/v1", "api_key":" \t"}),
+        };
+        let initial = LLMParams::new()
+            .provider("fixture")
+            .base_url("https://profile.invalid/v1");
+        for (mode, expected) in [
+            (
+                ProviderConfigMode::Runtime {
+                    model: "fixture-model",
+                    params: None,
+                    api_key_override: None,
+                    session_id: "fixture-session",
+                },
+                "https://binding.invalid/v1",
+            ),
+            (
+                ProviderConfigMode::CatalogListing,
+                "https://profile.invalid/v1",
+            ),
+        ] {
+            let resolved = resolve_with_credentials(&binding, &initial, mode, async |_, _| {
+                panic!("a configured whitespace key must not access the credential store");
+            })
+            .await
+            .unwrap();
+            assert_eq!(resolved.builder_config["base_url"], expected);
+            assert_eq!(resolved.builder_config["api_key"], " \t");
         }
     }
 

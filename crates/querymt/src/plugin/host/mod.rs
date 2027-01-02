@@ -436,8 +436,7 @@ impl PluginRegistry {
     /// This method will first check if the provider is already loaded in the registry.
     /// If not, it will attempt to load it from the configuration and cache it.
     pub async fn get(&self, provider: &str) -> Option<Arc<dyn LLMProviderFactory>> {
-        // First check if already loaded
-        if let Some(factory) = self.factories.read().unwrap().get(provider).cloned() {
+        if let Some(factory) = self.loaded_factory(provider) {
             return Some(factory);
         }
 
@@ -565,6 +564,10 @@ impl PluginRegistry {
             factory.as_ref(),
         )?;
         factory.list_models(&cfg.pruned_config_str).await
+    }
+
+    pub(crate) fn loaded_factory(&self, name: &str) -> Option<Arc<dyn LLMProviderFactory>> {
+        self.factories.read().unwrap().get(name).cloned()
     }
 
     pub fn list(&self) -> Vec<Arc<dyn LLMProviderFactory>> {

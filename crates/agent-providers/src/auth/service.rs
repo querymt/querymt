@@ -182,6 +182,9 @@ pub struct AuthProviderStatus {
     pub env_var_name: Option<String>,
     pub supports_oauth: bool,
     pub preferred_method: Option<String>,
+    /// This resolved provider uses endpoint-specific rather than shared credentials.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scoped_credentials: bool,
     /// URL of the declaration of an OAuth MCP server (`mcp:<server>`), so a
     /// client can attach the server to a session; absent for model providers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -421,8 +424,7 @@ impl OAuthService {
                 let env_var_name = settings.env_name;
                 #[cfg(feature = "oauth")]
                 let (supports_oauth, oauth_status, display_name_from_oauth) = {
-                    match settings
-                        .ambient
+                    match (settings.scope == CredentialScope::Shared)
                         .then(|| crate::auth::get_oauth_provider(&provider_name, None))
                     {
                         Some(Ok(oauth_provider)) => {
@@ -485,6 +487,7 @@ impl OAuthService {
                     env_var_name,
                     supports_oauth,
                     preferred_method,
+                    scoped_credentials: settings.scope == CredentialScope::Scoped,
                     mcp_url: None,
                     mcp_profiles: Vec::new(),
                     mcp_agent_config: false,
@@ -1169,7 +1172,14 @@ fn auth_provider_names(registry: &querymt::plugin::host::PluginRegistry) -> Vec<
             names.push(provider.name.clone());
         }
     }
-    for (name, _) in registry.list_bindings() {
+    for (name, factory) in registry.list_bindings() {
+        let name = if querymt::provider_config::ProviderConfigBuilder::uses_openai_credentials(
+            factory.as_ref(),
+        ) {
+            name
+        } else {
+            factory.name().to_owned()
+        };
         if seen.insert(name.clone()) {
             names.push(name);
         }
@@ -1197,13 +1207,20 @@ fn validate_provider_configured(config: &KernelContext, provider: &str) -> Resul
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum CredentialScope {
+    #[default]
+    Unresolved,
+    Shared,
+    Scoped,
+}
+
 /// Credential sources and key settings for a provider binding.
 #[derive(Default)]
 struct ProviderKeySettings {
     stored_name: Option<String>,
     env_name: Option<String>,
-    #[cfg(feature = "oauth")]
-    ambient: bool,
+    scope: CredentialScope,
     configured_key: bool,
     key_supported: bool,
 }
@@ -1244,8 +1261,14 @@ async fn provider_key_settings(config: &KernelContext, provider: &str) -> Provid
     ProviderKeySettings {
         env_name: if ambient { stored_name.clone() } else { None },
         stored_name,
-        #[cfg(feature = "oauth")]
-        ambient,
+        scope: if ambient {
+            CredentialScope::Shared
+        } else if querymt::provider_config::ProviderConfigBuilder::uses_openai_credentials(factory)
+        {
+            CredentialScope::Scoped
+        } else {
+            CredentialScope::Unresolved
+        },
         configured_key: !ambient
             && builder
                 .get_str("api_key")
@@ -1809,6 +1832,51 @@ mod tests {
         };
         assert_eq!(settings().stored_key("fixture").unwrap(), "fixture-key");
         assert!(settings().key_for_storage("fixture").is_err());
+    }
+
+    #[tokio::test]
+    async fn scoped_credentials_require_a_resolved_provider_without_shared_credentials() {
+        let (ctx, _, _dir) =
+            crate::model_inventory::catalog_fixture::CatalogFixture::config().await;
+        let registry = ctx.provider.plugin_registry();
+        let factory = |name: &str, key: &str| {
+            let shared = querymt_agent_kernel::test_utils::SharedLlmProvider::new(
+                querymt_agent_kernel::test_utils::MockLlmProvider::new(),
+                vec![],
+            );
+            Arc::new(NamedStaticFactory {
+                name: name.into(),
+                inner: querymt_agent_kernel::test_utils::TestProviderFactory::new(shared)
+                    .with_api_key_name(key),
+            })
+        };
+        for (name, expected) in [("unresolved", false), ("fixture", false)] {
+            assert_eq!(
+                provider_key_settings(&ctx, name).await.scope == CredentialScope::Scoped,
+                expected
+            );
+        }
+        registry.register_static_as("groq", factory("groq", "GROQ_API_KEY"));
+        registry.register_static_as("alias", factory("alias", "OPENAI_API_KEY"));
+        registry.register_static_as("openai", factory("openai", "OPENAI_API_KEY"));
+        for (name, expected) in [("groq", false), ("alias", true), ("openai", false)] {
+            assert_eq!(
+                provider_key_settings(&ctx, name).await.scope == CredentialScope::Scoped,
+                expected
+            );
+        }
+        registry
+            .add_provider(querymt::plugin::host::ProviderConfig {
+                name: "no-auth".into(),
+                path: "fixture-local-artifact".into(),
+                config: Some([("auth_type".into(), toml::Value::String("none".into()))].into()),
+                ..Default::default()
+            })
+            .unwrap();
+        registry.register_static_as("no-auth", factory("no-auth", "OPENAI_API_KEY"));
+        let settings = provider_key_settings(&ctx, "no-auth").await;
+        assert!(settings.scope == CredentialScope::Scoped);
+        assert!(settings.stored_name.is_none());
     }
 
     #[tokio::test]

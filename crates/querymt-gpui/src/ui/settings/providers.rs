@@ -5,6 +5,17 @@ use super::*;
 use crate::store::AgentsStore;
 
 fn key_actions(provider: &ProviderAuth, can_set: bool, can_clear: bool) -> (bool, bool) {
+    if !provider.scoped_credentials {
+        let show_set = can_set
+            && provider
+                .env_var_name
+                .as_deref()
+                .is_some_and(|name| !name.trim().is_empty());
+        return (
+            show_set,
+            show_set && can_clear && provider.has_stored_api_key,
+        );
+    }
     // The agent validates the selected provider's key settings when saving.
     let show_set = can_set
         && !provider.needs_no_credentials()
@@ -15,7 +26,8 @@ fn key_actions(provider: &ProviderAuth, can_set: bool, can_clear: bool) -> (bool
 }
 
 fn key_entry_hint(provider: &ProviderAuth, can_set: bool) -> Option<&'static str> {
-    (key_actions(provider, can_set, false).0
+    (provider.scoped_credentials
+        && key_actions(provider, can_set, false).0
         && !provider.has_stored_api_key
         && provider.env_var_name.is_none())
     .then_some("If this provider accepts a stored key, leave api_key unset and remove auth_type = \"none\" from its configuration before saving here.")
@@ -978,9 +990,25 @@ mod key_action_tests {
     use super::{ProviderAuth, key_actions, key_entry_hint};
 
     #[test]
+    fn settings_keep_legacy_key_actions_without_scoped_credentials() {
+        let mut provider = ProviderAuth {
+            has_stored_api_key: true,
+            ..Default::default()
+        };
+        assert_eq!(key_actions(&provider, true, true), (false, false));
+        assert!(key_entry_hint(&provider, true).is_none());
+        provider.env_var_name = Some("GROQ_API_KEY".into());
+        assert_eq!(key_actions(&provider, true, true), (true, true));
+        assert_eq!(key_actions(&provider, false, true), (false, false));
+        provider.env_var_name = Some("  ".into());
+        assert_eq!(key_actions(&provider, true, true), (false, false));
+    }
+
+    #[test]
     fn settings_offer_key_entry_for_custom_providers() {
         let mut provider = ProviderAuth {
             provider: "custom".into(),
+            scoped_credentials: true,
             ..Default::default()
         };
         assert_eq!(key_actions(&provider, true, true), (true, false));

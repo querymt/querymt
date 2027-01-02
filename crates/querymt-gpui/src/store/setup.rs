@@ -205,6 +205,7 @@ impl AgentsStore {
                     && !rt.models_state.model_errors.contains_key(&model.provider)
                     && rt.auth_state.providers.iter().any(|provider| {
                         provider.provider == model.provider
+                            && provider.scoped_credentials
                             && provider.env_var_name.is_none()
                             && !provider.supports_oauth
                             && provider.oauth_status.is_none()
@@ -494,12 +495,19 @@ mod tests {
     #[test]
     fn configured_provider_can_be_ready_from_its_model_catalog() {
         let catalog = json!({"models": [{"id": "custom/m", "provider": "custom"}]});
-        let outcomes = [true, false].map(|available| {
+        let outcomes = [
+            (Some(true), true),
+            (Some(true), false),
+            (Some(false), true),
+            (None, true),
+        ]
+        .map(|(scoped, available)| {
             let mut rt = auth_agent();
-            rt.auth_state.providers = vec![ProviderAuth {
-                provider: "custom".into(),
-                ..Default::default()
-            }];
+            let mut status = json!({"providers": [{"provider": "custom"}]});
+            if let Some(scoped) = scoped {
+                status["providers"][0]["scoped_credentials"] = json!(scoped);
+            }
+            (rt.auth_state.providers, _) = super::super::parse_auth_status(&status);
             rt.models_state.models = super::super::parse_models(&catalog);
             if !available {
                 rt.models_state
@@ -512,7 +520,7 @@ mod tests {
             println!("catalog available={available}: setup ready={ready}");
             ready
         });
-        assert_eq!(outcomes, [true, false]);
+        assert_eq!(outcomes, [true, false, false, false]);
     }
 
     #[test]
