@@ -41,6 +41,40 @@ fn files(cx: &mut TestAppContext, rig: &Rig) -> usize {
         .read_with(cx, |app, cx| app.pane.read(cx).composer.attachments.len())
 }
 
+#[gpui_kit::test]
+fn browser_image_paste_stays_with_its_original_draft(cx: &mut TestAppContext) {
+    use crate::ui::start::{BrowserImagePaste, browser_image_fits, handle_browser_image_paste};
+    use gpui_kit::ImageFormat;
+
+    let rig = rig(cx, false, false);
+    let one = rig
+        .app
+        .read_with(cx, |app, cx| app.main_session_for_test(cx))
+        .expect("a session is shown");
+    let two = second_session(cx, &rig);
+    let pane = pane(cx, &rig);
+    assert!(browser_image_fits(10_485_760.0));
+    assert!(!browser_image_fits(10_485_761.0));
+
+    let (paste, send) = BrowserImagePaste::new();
+    pane.update(cx, |pane, cx| handle_browser_image_paste(pane, &paste, cx));
+    show(cx, &rig, &two);
+    send.send(vec![
+        (ImageFormat::Png, None),
+        (ImageFormat::Png, Some(vec![1])),
+    ])
+    .expect("the original composer claims the paste");
+    cx.run_until_parked();
+    assert_eq!(files(cx, &rig), 0);
+    assert!(pane.read_with(cx, |pane, _| pane.composer.attach_error.is_none()));
+
+    show(cx, &rig, &one);
+    assert_eq!(files(cx, &rig), 1);
+    pane.read_with(cx, |pane, _| {
+        assert_eq!(pane.composer.attachments[0].name, "pasted-image-2.png");
+    });
+}
+
 /// Text and files wait where they were written, in every window; sending
 /// empties the draft of that session only, and undo stays inside it.
 #[gpui_kit::test]

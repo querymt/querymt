@@ -30,6 +30,15 @@ const START_OPTIONS: &str = "start-options";
 
 /// Attachment limits, same as the desktop composer.
 const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+
+fn attachment_size_error(name: &str) -> String {
+    format!("{name}: attachments must be 10 MiB or smaller.")
+}
+
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) fn browser_image_fits(size: f64) -> bool {
+    size <= MAX_ATTACHMENT_BYTES as f64
+}
 const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_IMAGES: usize = 8;
 
@@ -78,7 +87,7 @@ fn read_attachments(paths: Vec<std::path::PathBuf>) -> (Vec<Attachment>, Vec<Str
                 continue;
             }
             Ok(meta) if meta.len() > MAX_ATTACHMENT_BYTES => {
-                errors.push(format!("{name}: attachments must be 10 MiB or smaller."));
+                errors.push(attachment_size_error(&name));
                 continue;
             }
             Err(err) => {
@@ -107,10 +116,7 @@ fn admit(existing: &[Attachment], candidates: Vec<Attachment>) -> (Vec<Attachmen
     let (mut ok, mut errors) = (Vec::new(), Vec::new());
     for a in candidates {
         if a.size > MAX_ATTACHMENT_BYTES {
-            errors.push(format!(
-                "{}: attachments must be 10 MiB or smaller.",
-                a.name
-            ));
+            errors.push(attachment_size_error(&a.name));
         } else if a.is_image() && images >= MAX_IMAGES {
             errors.push(format!(
                 "{}: no more than {MAX_IMAGES} images can be attached.",
@@ -134,6 +140,7 @@ fn admit(existing: &[Attachment], candidates: Vec<Attachment>) -> (Vec<Attachmen
 /// session pane.
 pub(super) trait AttachmentHost: Sized + 'static {
     fn attachments(&self) -> &[Attachment];
+
     /// The session whose draft the composer shows; `None`: the chat not
     /// started yet.
     fn shown_draft(&self) -> Option<SessionKey> {
@@ -387,6 +394,94 @@ pub(super) fn paste_handler<T: AttachmentHost>(
         });
         true
     }
+}
+
+// None records an oversized file without loading its buffer.
+#[cfg(any(target_family = "wasm", test))]
+type BrowserImages = Vec<(ImageFormat, Option<Vec<u8>>)>;
+
+#[cfg(any(target_family = "wasm", test))]
+#[derive(Clone, Action)]
+#[action(no_json, no_register)]
+pub(crate) struct BrowserImagePaste(
+    std::sync::Arc<std::sync::Mutex<Option<futures::channel::oneshot::Receiver<BrowserImages>>>>,
+);
+
+#[cfg(any(target_family = "wasm", test))]
+impl PartialEq for BrowserImagePaste {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[cfg(any(target_family = "wasm", test))]
+impl BrowserImagePaste {
+    pub(crate) fn new() -> (Self, futures::channel::oneshot::Sender<BrowserImages>) {
+        let (send, receive) = futures::channel::oneshot::channel();
+        (
+            Self(std::sync::Arc::new(std::sync::Mutex::new(Some(receive)))),
+            send,
+        )
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn claimed(&self) -> bool {
+        self.0.lock().is_ok_and(|receive| receive.is_none())
+    }
+}
+
+#[cfg(target_family = "wasm")]
+pub(super) fn web_image_paste<T: AttachmentHost>(
+    cx: &mut Context<T>,
+) -> impl Fn(&BrowserImagePaste, &mut Window, &mut App) + 'static {
+    cx.listener(|this, action: &BrowserImagePaste, _, cx| {
+        handle_browser_image_paste(this, action, cx);
+    })
+}
+
+#[cfg(any(target_family = "wasm", test))]
+pub(super) fn handle_browser_image_paste<T: AttachmentHost>(
+    host: &mut T,
+    action: &BrowserImagePaste,
+    cx: &mut Context<T>,
+) {
+    let Some(receive) = action.0.lock().ok().and_then(|mut slot| slot.take()) else {
+        return;
+    };
+    cx.stop_propagation();
+    let session = host.shown_draft();
+    let this = cx.entity();
+    cx.spawn(async move |_, cx| {
+        let Ok(images) = receive.await else {
+            return;
+        };
+        if images.is_empty() {
+            return;
+        }
+        let (mut loaded, mut errors) = (Vec::new(), Vec::new());
+        let count = images.len();
+        for (ix, (format, bytes)) in images.into_iter().enumerate() {
+            let ext = format.extension();
+            let name = if count > 1 {
+                format!("pasted-image-{}.{ext}", ix + 1)
+            } else {
+                format!("pasted-image.{ext}")
+            };
+            match bytes {
+                Some(bytes) => loaded.push(Attachment::from_bytes(
+                    attachment_id(),
+                    name,
+                    format.mime_type().to_string(),
+                    &bytes,
+                )),
+                None => errors.push(attachment_size_error(&name)),
+            }
+        }
+        this.update(cx, |this, cx| {
+            add_attachments(this, session, loaded, errors, cx);
+        });
+    })
+    .detach();
 }
 
 /// Wrap a composer so files dragged from the desktop can be dropped onto it,

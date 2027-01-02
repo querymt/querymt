@@ -44,6 +44,8 @@ mod sidebar;
 mod slash;
 mod smooth_scroll;
 mod start;
+#[cfg(target_family = "wasm")]
+pub(crate) use start::{BrowserImagePaste, browser_image_fits};
 mod switch;
 #[cfg(test)]
 pub(crate) mod test_window;
