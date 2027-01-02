@@ -4,6 +4,13 @@
 
 ### Added
 
+- **BREAKING (Desktop input and ACP discovery):** Desktop reserves a leading
+  `/btw` token for temporary, private questions. Supporting agents advertise
+  `querymt/session/btw` and `querymt/session/btwCancel`. Questions use the
+  selected model and committed session context without adding to chat history.
+  Rust consumers matching `AttemptPurpose` exhaustively must handle `Btw`;
+  earlier journal readers attribute those attempts to `compaction` and still count them.
+
 - **BREAKING (configuration):** serving `qmtcode` now reads `config.toml` from
   its configuration directory at startup. Only `[services]` is defined; the
   file is optional and separate from profile input.

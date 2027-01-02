@@ -815,6 +815,65 @@ mod session_scroll_position {
     }
 
     #[gpui_kit::test]
+    fn switching_with_a_btw_answer_preserves_scroll_and_undo(cx: &mut TestAppContext) {
+        let rig = Rig::new(cx);
+        let mut a = conversation(AGENT, "a", 0..60);
+        a.state_update(&json!({"sessionId": "a", "state": "running", "runId": "last-run"}));
+        a.session_update(&json!({"sessionId": "a", "update": {
+            "sessionUpdate": "user_message_chunk", "messageId": "last-user",
+            "content": {"type": "text", "text": "Last actual turn"},
+            "_meta": {"querymt": {"runId": "last-run"}}
+        }}));
+        a.state_update(&json!({"sessionId": "a", "state": "idle", "runId": "last-run", "stopReason": "end_turn"}));
+        let a = rig.adopt(cx, a);
+        let _b = rig.adopt(cx, conversation(AGENT, "b", 0..60));
+        rig.open(cx, AGENT, "a");
+        let mapping = a.read_with(cx, |a, _| {
+            assert_eq!(a.view.undo_target().as_deref(), Some("last-user"));
+            a.view.undo_rows()
+        });
+        let count = rig
+            .pane
+            .read_with(cx, |pane, _| pane.transcript.list.item_count());
+        let key = crate::session::open::SessionKey::new(AGENT, "a");
+        rig.store.update(cx, |store, cx| {
+            store.edit_draft(&key, |draft| draft.text = "/btw Just here".into(), cx);
+            store.send_btw(&key, cx);
+        });
+        cx.run_until_parked();
+        let ask = std::iter::from_fn(|| rig.requests.try_recv().ok())
+            .map(|wire| serde_json::from_str::<serde_json::Value>(&wire).unwrap())
+            .find(|request| request["method"] == "_querymt/session/btw")
+            .expect("the side question is sent");
+        rig.rpc
+            .handle(&json!({"id":ask["id"],"result":ask["params"]}).to_string());
+        test_window::settle(cx, rig.window);
+        let stamp = rig.pane.read_with(cx, |pane, _| {
+            assert_eq!(pane.transcript.list.item_count(), count + 1);
+            pane.transcript
+                .btw_stamp
+                .clone()
+                .expect("the auxiliary row is present")
+        });
+        rig.scroll(cx, 12, 17.);
+        let before = rig.place(cx);
+        assert_eq!(before.1, px(17.));
+        rig.open(cx, AGENT, "b");
+        rig.pane
+            .read_with(cx, |pane, _| assert!(pane.transcript.btw_stamp.is_none()));
+        rig.open(cx, AGENT, "a");
+        assert_eq!(rig.place(cx), before);
+        rig.pane.read_with(cx, |pane, _| {
+            assert_eq!(pane.transcript.btw_stamp.as_ref(), Some(&stamp));
+            assert_eq!(pane.transcript.list.item_count(), count + 1);
+        });
+        a.read_with(cx, |a, _| {
+            assert_eq!(a.view.undo_rows(), mapping);
+            assert_eq!(a.view.undo_target().as_deref(), Some("last-user"));
+        });
+    }
+
+    #[gpui_kit::test]
     fn sidebar_and_session_links_restore_the_place(cx: &mut TestAppContext) {
         let rig = Rig::new(cx);
         let _a = rig.adopt(cx, conversation(AGENT, "a", 0..60));

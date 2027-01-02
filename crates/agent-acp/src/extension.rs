@@ -11,6 +11,8 @@
 //! denial of a connection without recovery support comes before the
 //! invalid-params answer, as it did in the dispatcher.
 
+mod btw;
+
 use crate::elicitation_recovery::{
     AttachPendingElicitationSessionRequest, ELICITATION_RECOVERY_ATTACH_METHOD,
     ELICITATION_RECOVERY_LIST_PENDING_METHOD, ElicitationRecoveryDenialReason,
@@ -143,6 +145,7 @@ impl Extension for Acp {
         let _ = b.notification::<RecoveryAuthority>();
         let _ = b.notification::<RecoveryValidationFailed>();
         let _ = b.notification::<RecoveryCompleted>();
+        btw::install(b, &self);
         b.report(|parts, _| {
             parts.elicitation_recovery =
                 Some(crate::elicitation_recovery::ElicitationRecoveryCapability::default());

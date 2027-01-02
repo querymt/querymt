@@ -110,6 +110,413 @@ fn an_undelivered_message_comes_back(cx: &mut TestAppContext) {
     assert_eq!(files(cx, &rig), 1);
 }
 
+fn enable_side_questions(cx: &mut TestAppContext, rig: &Rig) -> Entity<crate::store::AgentsStore> {
+    let store = rig.app.read_with(cx, |app, _| app.store.clone());
+    store.update(cx, |store, _| {
+        let capabilities = store
+            .runtime_mut_for_test("test-agent")
+            .connection
+            .capabilities
+            .as_mut()
+            .unwrap();
+        capabilities["methods"].as_array_mut().unwrap().extend([
+            json!("querymt/session/btw"),
+            json!("querymt/session/btwCancel"),
+        ]);
+    });
+    store
+}
+
+fn find_request(rig: &Rig, method: &str) -> Value {
+    std::iter::from_fn(|| rig.requests.try_recv().ok())
+        .map(|wire| serde_json::from_str::<Value>(&wire).unwrap())
+        .find(|request| request["method"] == method)
+        .expect(method)
+}
+
+#[gpui_kit::test]
+fn explain_a_session_owned_elsewhere(cx: &mut TestAppContext) {
+    let rig = rig(cx, false, false);
+    enable_side_questions(cx, &rig);
+    let session = rig
+        .app
+        .read_with(cx, |app, cx| app.main_session_for_test(cx))
+        .unwrap();
+    session.update(cx, |s, cx| {
+        s.view.remote_link = Some(crate::session::RemoteLink {
+            node_id: "other-owner".into(),
+            node_label: None,
+            detached: None,
+        });
+        cx.notify();
+    });
+    type_text(cx, &rig, "/btw Check the owner");
+    attach(cx, &rig);
+    keys(cx, &rig, "enter");
+    assert!(rig.requests.try_recv().is_err());
+    pane(cx, &rig).read_with(cx, |pane, cx| {
+        let blocked = pane
+            .readiness(Some(&crate::ui::slash::btw_command()), cx)
+            .unwrap_err();
+        assert_eq!(blocked.reason(), crate::store::btw::ELSEWHERE);
+    });
+    assert_eq!(files(cx, &rig), 1);
+    assert_eq!(text(cx, &rig), "/btw Check the owner");
+    session.update(cx, |s, cx| {
+        s.view.remote_link = None;
+        cx.notify();
+    });
+    render(cx, &rig);
+    keys(cx, &rig, "enter");
+    assert_eq!(
+        find_request(&rig, "_querymt/session/btw")["params"]["sessionId"],
+        "s1"
+    );
+}
+
+#[gpui_kit::test]
+fn switch_and_dismiss(cx: &mut TestAppContext) {
+    let rig = rig(cx, true, false);
+    let store = enable_side_questions(cx, &rig);
+    let key = SessionKey::new("test-agent", "s1");
+    let open = |cx: &mut TestAppContext, session| {
+        pane(cx, &rig).update(cx, |pane, cx| {
+            pane.open(
+                SessionRef {
+                    key: SessionKey::new("test-agent", session),
+                    cwd: "/w".into(),
+                    title: "t".into(),
+                },
+                cx,
+            )
+        });
+        render(cx, &rig);
+        for wire in std::iter::from_fn(|| rig.requests.try_recv().ok()) {
+            let request: Value = serde_json::from_str(&wire).unwrap();
+            if request["method"] == "session/load" {
+                rig.rpc
+                    .handle(&json!({"id":request["id"],"result":{}}).to_string());
+            }
+        }
+        render(cx, &rig);
+    };
+    let row = |cx: &mut TestAppContext| {
+        gpui_kit::VisualTestContext::from_window(rig.handle, cx).debug_bounds("btw-answer")
+    };
+    type_text(cx, &rig, "/btw Just here");
+    keys(cx, &rig, "enter");
+    let ask = find_request(&rig, "_querymt/session/btw");
+    let id = ask["params"]["requestId"].clone();
+    rig.rpc
+        .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
+    render(cx, &rig);
+    let notify = |cx: &mut TestAppContext, update: Value| {
+        store.update(cx, |s, cx| {
+            s.notify_for_test(
+                "test-agent",
+                "_querymt/session/btwUpdate",
+                json!({
+                    "sessionId":"s1", "requestId":id, "update":update
+                }),
+                cx,
+            )
+        });
+        render(cx, &rig);
+    };
+    open(cx, "s2");
+    notify(cx, answer_chunk("Only in A"));
+    assert!(row(cx).is_none());
+    open(cx, "s1");
+    assert!(row(cx).is_some());
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.btw_visible(&key).unwrap().text, "Only in A")
+    });
+    open(cx, "s2");
+    notify(cx, answer_finished());
+    assert!(row(cx).is_none());
+    open(cx, "s1");
+    let bounds = row(cx).unwrap();
+    let mut view = gpui_kit::VisualTestContext::from_window(rig.handle, cx);
+    let point = gpui_kit::point(
+        bounds.right() - gpui_kit::px(21.),
+        bounds.origin.y + gpui_kit::px(17.),
+    );
+    view.simulate_click(point, gpui_kit::Modifiers::none());
+    render(cx, &rig);
+    assert!(row(cx).is_none());
+    store.read_with(cx, |s, _| assert!(s.btw_visible(&key).is_none()));
+}
+
+#[gpui_kit::test]
+fn keep_edits_across_a_delayed_reply(cx: &mut TestAppContext) {
+    let rig = rig(cx, true, false);
+    let store = enable_side_questions(cx, &rig);
+    let key = SessionKey::new("test-agent", "s1");
+    let quote = store.update(cx, |s, cx| s.add_quote(&key, "Synthetic quote".into(), cx));
+    type_text(cx, &rig, "/btw Original draft");
+    keys(cx, &rig, "enter");
+    let ask = find_request(&rig, "_querymt/session/btw");
+    type_text(cx, &rig, " with newer text");
+    attach(cx, &rig);
+    store.update(cx, |s, cx| {
+        s.set_quote_comment(&key, quote, "New comment".into(), cx)
+    });
+    let two = second_session(cx, &rig);
+    show(cx, &rig, &two);
+    let id = &ask["params"]["requestId"];
+    rig.rpc
+        .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
+    render(cx, &rig);
+    assert_eq!(text(cx, &rig), "");
+    pane(cx, &rig).update(cx, |pane, cx| {
+        pane.open(
+            SessionRef {
+                key: key.clone(),
+                cwd: "/w".into(),
+                title: "t".into(),
+            },
+            cx,
+        )
+    });
+    render(cx, &rig);
+    assert_eq!(text(cx, &rig), "/btw Original draft with newer text");
+    assert_eq!(files(cx, &rig), 1);
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.quotes(&key)[0].comment, "New comment");
+        assert_eq!(s.btw_visible(&key).unwrap().question, "Original draft");
+    });
+}
+
+#[gpui_kit::test]
+fn reject_the_mixed_draft_locally(cx: &mut TestAppContext) {
+    let rig = rig(cx, false, false);
+    let store = rig.app.read_with(cx, |app, _| app.store.clone());
+    let key = SessionKey::new("test-agent", "s1");
+    store.update(cx, |s, cx| {
+        s.runtime_mut_for_test("test-agent").connection.capabilities =
+            Some(json!({"methods": ["querymt/session/btw", "querymt/session/btwCancel"]}));
+        s.edit_draft(
+            &key,
+            |draft| {
+                for (id, mime) in [("json", "application/json"), ("zip", "application/zip")] {
+                    draft.attachments.push(crate::store::Attachment::from_bytes(
+                        id.into(),
+                        id.into(),
+                        mime.into(),
+                        b"synthetic",
+                    ));
+                }
+            },
+            cx,
+        );
+    });
+    render(cx, &rig);
+    type_text(cx, &rig, "/btw Is this an archive?");
+    keys(cx, &rig, "enter");
+    assert!(rig.requests.try_recv().is_err());
+    assert_eq!(files(cx, &rig), 2);
+    assert_eq!(text(cx, &rig), "/btw Is this an archive?");
+    store.read_with(cx, |s, _| assert_eq!(s.btw_error(&key), Some("Only pictures, PDFs and text files can go with /btw. Remove the other files and try again.")));
+    store.update(cx, |s, cx| {
+        s.edit_draft(
+            &key,
+            |draft| draft.attachments.retain(|file| file.id != "zip"),
+            cx,
+        );
+    });
+    render(cx, &rig);
+    assert_eq!(files(cx, &rig), 1);
+    assert_eq!(text(cx, &rig), "/btw Is this an archive?");
+    store.read_with(cx, |s, _| assert_eq!(s.btw_error(&key), None));
+    assert!(rig.requests.try_recv().is_err());
+}
+
+#[gpui_kit::test]
+fn disconnect_keeps_visible_answers_and_restores_unanswered_input(cx: &mut TestAppContext) {
+    use crate::store::btw::Terminal;
+    for (delta, done) in [
+        ("", false),
+        ("**Partial** answer", false),
+        ("Finished", true),
+    ] {
+        let rig = rig(cx, false, false);
+        let store = enable_side_questions(cx, &rig);
+        let key = SessionKey::new("test-agent", "s1");
+        let quote = store.update(cx, |s, cx| s.add_quote(&key, "Context".into(), cx));
+        type_text(cx, &rig, "/btw Check this");
+        attach(cx, &rig);
+        keys(cx, &rig, "enter");
+        let ask = find_request(&rig, "_querymt/session/btw");
+        let id = ask["params"]["requestId"].clone();
+        rig.rpc
+            .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
+        render(cx, &rig);
+        type_text(cx, &rig, "New draft");
+        store.update(cx, |s, cx| {
+            for update in std::iter::once(answer_chunk(delta)).chain(done.then(answer_finished)) {
+                s.notify_for_test(
+                    "test-agent",
+                    "_querymt/session/btwUpdate",
+                    json!({
+                        "sessionId":"s1", "requestId":id, "update":update
+                    }),
+                    cx,
+                );
+            }
+        });
+        render(cx, &rig);
+        if delta.starts_with("**") {
+            pane(cx, &rig).read_with(cx, |pane, cx| {
+                assert_eq!(
+                    pane.transcript
+                        .md
+                        .rendered(&format!("btw-markdown:{}", id.as_str().unwrap()), cx)
+                        .as_deref()
+                        .map(str::trim),
+                    Some("Partial answer")
+                );
+            });
+        }
+        store.update(cx, |s, cx| {
+            s.disconnect("test-agent", cx);
+            s.disconnect("test-agent", cx);
+        });
+        store.read_with(cx, |s, _| {
+            let answer = s.btw_visible(&key).unwrap();
+            assert_eq!(answer.text, delta);
+            assert!(matches!(
+                (&answer.terminal, done),
+                (Some(Terminal::Done), true) | (Some(Terminal::Interrupted), false)
+            ));
+            let draft = s.draft(&key).unwrap();
+            if delta.is_empty() {
+                assert_eq!(draft.text, "/btw Check this\n\nNew draft");
+                assert_eq!(draft.attachments.len(), 1);
+                assert_eq!(
+                    s.quotes(&key).iter().map(|q| q.id).collect::<Vec<_>>(),
+                    [quote]
+                );
+            } else {
+                assert_eq!(draft.text, "New draft");
+                assert!(draft.attachments.is_empty() && s.quotes(&key).is_empty());
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn restore_a_refused_question(cx: &mut TestAppContext) {
+    let rig = rig(cx, true, false);
+    let store = rig.app.read_with(cx, |app, _| app.store.clone());
+    let key = SessionKey::new("test-agent", "s1");
+    let quote = store.update(cx, |s, cx| {
+        let runtime = s.runtime_mut_for_test("test-agent");
+        runtime.connection.capabilities =
+            Some(json!({"methods": ["querymt/session/btw", "querymt/session/btwCancel"]}));
+        let quote = s.add_quote(&key, "Synthetic quote".into(), cx);
+        s.set_quote_comment(&key, quote, "Synthetic comment".into(), cx);
+        s.edit_draft(
+            &key,
+            |draft| {
+                draft.attachments.push(crate::store::Attachment::from_bytes(
+                    "pdf".into(),
+                    "test.pdf".into(),
+                    "application/pdf".into(),
+                    b"%PDF-1.7",
+                ));
+            },
+            cx,
+        );
+        quote
+    });
+    render(cx, &rig);
+    type_text(cx, &rig, "/btw What happened?");
+    keys(cx, &rig, "enter");
+    let sent: Vec<Value> = std::iter::from_fn(|| rig.requests.try_recv().ok())
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .collect();
+    let request = sent
+        .iter()
+        .find(|r| r["method"] == "_querymt/session/btw")
+        .expect("side send during a run");
+    assert!(
+        sent.iter()
+            .all(|r| r["method"] != "session/prompt" && r["method"] != "_querymt/session/queue")
+    );
+    let content = &request["params"]["prompt"];
+    assert_eq!(
+        content[0]["text"],
+        "> Synthetic quote\n\nSynthetic comment\n\n---\n\nWhat happened?"
+    );
+    assert_eq!(content[1]["resource"]["mimeType"], "application/pdf");
+    assert_eq!(text(cx, &rig), "/btw What happened?");
+    assert_eq!(store.read_with(cx, |s, _| s.quotes(&key)[0].id), quote);
+    let id = &request["params"]["requestId"];
+    rig.rpc
+        .handle(&json!({"id":request["id"], "result":{"requestId": id}}).to_string());
+    render(cx, &rig);
+    assert_eq!(text(cx, &rig), "");
+    type_text(cx, &rig, "intervening draft");
+    attach(cx, &rig);
+    store.update(cx, |s, cx| {
+        for update in [
+            answer_chunk(" \n"),
+            answer_failed("PDF not supported by this adapter"),
+        ] {
+            let params = json!({"sessionId":"s1", "requestId":id, "update":update});
+            s.notify_for_test("test-agent", "_querymt/session/btwUpdate", params, cx);
+        }
+    });
+    render(cx, &rig);
+    assert_eq!(text(cx, &rig), "/btw What happened?\n\nintervening draft");
+    assert_eq!(files(cx, &rig), 2);
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.quotes(&key)[0].comment, "Synthetic comment");
+        assert!(matches!(s.btw_visible(&key).unwrap().terminal.as_ref(), Some(crate::store::btw::Terminal::Failed(reason)) if reason == "PDF not supported by this adapter"));
+    });
+    assert!(
+        rig.requests.try_recv().is_err(),
+        "restoring never resubmits"
+    );
+
+    keys(cx, &rig, "enter");
+    let ask = find_request(&rig, "_querymt/session/btw");
+    let id = ask["params"]["requestId"].clone();
+    rig.rpc
+        .handle(&json!({"id":ask["id"],"result":{"requestId":id}}).to_string());
+    render(cx, &rig);
+    type_text(cx, &rig, "new ordinary draft");
+    store.update(cx, |s, cx| {
+        for update in [
+            answer_chunk("Visible response"),
+            answer_failed("Interrupted"),
+        ] {
+            let params = json!({"sessionId":"s1", "requestId":id, "update":update});
+            s.notify_for_test("test-agent", "_querymt/session/btwUpdate", params, cx);
+        }
+    });
+    render(cx, &rig);
+    assert_eq!(text(cx, &rig), "new ordinary draft");
+    assert_eq!(files(cx, &rig), 0);
+    store.read_with(cx, |s, _| {
+        assert!(s.quotes(&key).is_empty());
+        assert_eq!(s.btw_visible(&key).unwrap().text, "Visible response");
+    });
+    assert!(rig.requests.try_recv().is_err());
+}
+
+fn answer_chunk(text: &str) -> Value {
+    json!({"sessionUpdate":"agent_message_chunk", "messageId":"fixture-answer", "content":{"type":"text", "text":text}})
+}
+
+fn answer_finished() -> Value {
+    json!({"sessionUpdate":"state_update", "state":"idle", "stopReason":"end_turn"})
+}
+
+fn answer_failed(message: &str) -> Value {
+    json!({"sessionUpdate":"state_update", "state":"idle", "stopReason":"error", "error":{"code":-32603, "message":message}})
+}
+
 fn pane(cx: &mut TestAppContext, rig: &Rig) -> Entity<SessionPane> {
     rig.app.read_with(cx, |app, _| app.pane.clone())
 }

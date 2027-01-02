@@ -3240,6 +3240,751 @@ async fn local_prompt_updates_are_sent_before_prompt_response() {
     assert_prompt_updates_precede_response(fixture.handle.clone(), &session_id).await;
 }
 
+#[derive(Clone, Default)]
+struct SideAnswerProvider {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+    nonstreaming: bool,
+    resumed: Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    leading: Arc<std::sync::Mutex<Vec<querymt::chat::Tool>>>,
+}
+
+#[async_trait::async_trait]
+impl querymt::chat::ChatProvider for SideAnswerProvider {
+    fn output_provenance(&self) -> Option<querymt::chat::ChatOutputProvenance> {
+        Some(fixture_provenance())
+    }
+
+    fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+        querymt::chat::ChatCapabilities::NONE.with_streaming(!self.nonstreaming)
+    }
+
+    async fn chat(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatOutput, querymt::error::LLMError> {
+        assert!(
+            self.nonstreaming,
+            "a side stream never falls back to a second call"
+        );
+        assert_eq!(call.tools, Some(self.leading.lock().unwrap().as_slice()));
+        Ok(crate::test_utils::MockChatResponse::text_only("single reply").into())
+    }
+
+    async fn chat_stream(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatStream, querymt::error::LLMError> {
+        use futures_util::{StreamExt, stream};
+        use querymt::chat::{FinishReason, StreamChunk};
+        let prompt = serde_json::to_string(call.messages.last().unwrap()).unwrap();
+        if prompt.contains("ordinary-resume-991") {
+            *self.leading.lock().unwrap() = call.tools.unwrap().to_vec();
+            *self.resumed.lock().unwrap() = Some(
+                serde_json::json!({"messages": call.messages, "tools": call.tools, "options": format!("{:?}", call.options)}),
+            );
+            return Ok(Box::pin(stream::iter(
+                structured_answer("resumed", ["ordinary resumed", "!"])
+                    .into_iter()
+                    .map(Ok),
+            )));
+        }
+        if prompt.contains("ordinary-structured-714") {
+            *self.leading.lock().unwrap() = call.tools.unwrap().to_vec();
+            assert!(!self.leading.lock().unwrap().is_empty());
+            return Ok(Box::pin(stream::iter(
+                structured_answer("ordinary", ["recorded ordinary", " answer"])
+                    .into_iter()
+                    .map(Ok),
+            )));
+        }
+        if prompt.contains("hold-foreground") {
+            *self.leading.lock().unwrap() = call.tools.unwrap().to_vec();
+            self.started.notify_one();
+            let release = self.release.clone();
+            return Ok(Box::pin(
+                stream::iter([Ok(StreamChunk::Text("ordinary started".into()))])
+                    .chain(stream::once(async move {
+                        release.notified().await;
+                        Ok(StreamChunk::Text("ordinary finished once".into()))
+                    }))
+                    .chain(stream::iter([Ok(StreamChunk::Done {
+                        finish_reason: FinishReason::Stop,
+                    })])),
+            ));
+        }
+        if prompt.contains("unrelated") {
+            assert_eq!(call.tools, Some(&[][..]));
+        } else {
+            assert_eq!(call.tools, Some(self.leading.lock().unwrap().as_slice()));
+        }
+        if prompt.contains("check-file-projection") {
+            let input = serde_json::to_value(call.messages.last().unwrap()).unwrap();
+            let parts = input["input"].as_array().unwrap();
+            assert_eq!(parts.len(), 4, "{parts:?}");
+            assert!(parts[1].to_string().contains("image/png"), "{parts:?}");
+            assert!(
+                parts[2].to_string().contains("application/pdf"),
+                "{parts:?}"
+            );
+            assert_eq!(
+                parts[3]["text"],
+                "[Embedded Resource: file:///data.json]\n{\"mark\": \"\u{e9}\"}\n"
+            );
+        }
+        if prompt.contains("refuse-answer") {
+            return Err(querymt::error::LLMError::AuthError(
+                "fixture-secret-detail".into(),
+            ));
+        }
+        if prompt.contains("structured-answer") {
+            return Ok(Box::pin(stream::iter(
+                structured_answer("side", ["held ", "reply"])
+                    .into_iter()
+                    .map(Ok),
+            )));
+        }
+        let first = stream::iter([
+            Ok(StreamChunk::Thinking("non-visible marker".into())),
+            Ok(StreamChunk::Usage(querymt::Usage {
+                input_tokens: 7,
+                output_tokens: 2,
+                ..Default::default()
+            })),
+            Ok(StreamChunk::Text("held ".into())),
+        ]);
+        if prompt.contains("hold-stream") {
+            Ok(Box::pin(first.chain(stream::pending())))
+        } else if prompt.contains("cut-off-answer") {
+            Ok(Box::pin(first.chain(stream::iter([Ok(
+                StreamChunk::Done {
+                    finish_reason: FinishReason::Length,
+                },
+            )]))))
+        } else {
+            Ok(Box::pin(first.chain(stream::iter([
+                Ok(StreamChunk::Text("reply".into())),
+                Ok(StreamChunk::Done {
+                    finish_reason: FinishReason::Stop,
+                }),
+                Ok(StreamChunk::Usage(querymt::Usage {
+                    input_tokens: 7,
+                    output_tokens: 2,
+                    ..Default::default()
+                })),
+            ]))))
+        }
+    }
+}
+
+fn fixture_provenance() -> querymt::chat::ChatOutputProvenance {
+    querymt::chat::ChatOutputProvenance {
+        provider: "mock".into(),
+        model: "mock-model".into(),
+        protocol: "fixture-items".into(),
+        endpoint: "fixture-provider".into(),
+    }
+}
+
+fn structured_answer(lane: &str, deltas: [&str; 2]) -> Vec<querymt::chat::StreamChunk> {
+    use querymt::chat::{
+        ChatMessageItem, ChatMessagePart, ChatMessagePartDelta, ChatOutputItem, ChatOutputStatus,
+        ChatRole, FinishReason, StreamChunk, StructuredStreamEvent,
+    };
+    let item = |text: &str, status| {
+        ChatOutputItem::Message(ChatMessageItem {
+            id: Some(format!("{lane}-provider-item")),
+            role: ChatRole::Assistant,
+            phase: None,
+            status: Some(status),
+            parts: vec![ChatMessagePart::Text {
+                text: text.into(),
+                annotations: vec![],
+                extensions: Default::default(),
+            }],
+            extensions: Default::default(),
+        })
+    };
+    let mut chunks = vec![
+        StreamChunk::Structured(StructuredStreamEvent::ResponseMetadata {
+            response_id: Some(format!("{lane}-provider-response")),
+            status: Some(ChatOutputStatus::InProgress),
+            usage: None,
+            finish_reason: None,
+            provenance: Some(fixture_provenance()),
+        }),
+        StreamChunk::Structured(StructuredStreamEvent::ItemStarted {
+            output_index: 0,
+            item: item("", ChatOutputStatus::InProgress),
+        }),
+    ];
+    for delta in deltas {
+        chunks.push(StreamChunk::Structured(
+            StructuredStreamEvent::MessagePartDelta {
+                output_index: 0,
+                content_index: 0,
+                delta: ChatMessagePartDelta::Text {
+                    delta: delta.into(),
+                },
+            },
+        ));
+        chunks.push(StreamChunk::Text(delta.into()));
+    }
+    chunks.push(StreamChunk::Structured(
+        StructuredStreamEvent::ItemCompleted {
+            output_index: 0,
+            item: item(&deltas.concat(), ChatOutputStatus::Completed),
+        },
+    ));
+    chunks.push(StreamChunk::Structured(
+        StructuredStreamEvent::ResponseTerminal {
+            status: ChatOutputStatus::Completed,
+            usage: None,
+            finish_reason: Some(FinishReason::Stop),
+            detail: None,
+        },
+    ));
+    chunks
+}
+
+const SIDE_WIRE_CASES: [(u64, &str, &[&str], &str); 4] = [
+    (2, "legacy-answer", &["held ", "reply"], "end_turn"),
+    (40, "structured-answer", &["held ", "reply"], "end_turn"),
+    (41, "refuse-answer", &[], "error"),
+    (42, "cut-off-answer", &["held "], "max_tokens"),
+];
+
+#[derive(Default)]
+struct SideWireReply {
+    accepted: bool,
+    terminal: bool,
+    deltas: Vec<String>,
+    message_id: Option<String>,
+}
+
+impl SideWireReply {
+    fn observe(
+        &mut self,
+        message: &serde_json::Value,
+        session: &str,
+        (id, request, deltas, terminal): (u64, &str, &[&str], &str),
+    ) {
+        if message["id"] == id {
+            assert!(!self.accepted);
+            assert_eq!(message["result"]["requestId"], request, "{message}");
+            self.accepted = true;
+        }
+        if message["method"] != "_querymt/session/btwUpdate" {
+            return;
+        }
+        let params = &message["params"];
+        assert_eq!(params["sessionId"], session);
+        assert_eq!(params["requestId"], request);
+        assert!(!self.terminal, "extra update: {message}");
+        let update = &params["update"];
+        if update["sessionUpdate"] == "agent_message_chunk" {
+            let id = update["messageId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .unwrap();
+            assert_ne!(id, request);
+            assert_eq!(self.message_id.get_or_insert_with(|| id.to_owned()), id);
+            assert_eq!(update["content"]["type"], "text");
+            self.deltas
+                .push(update["content"]["text"].as_str().unwrap().into());
+            return;
+        }
+        assert_eq!(update["sessionUpdate"], "state_update", "{message}");
+        assert_eq!(update["state"], "idle");
+        assert_eq!(update["stopReason"], terminal);
+        assert_eq!(self.deltas, deltas);
+        if terminal == "error" {
+            assert_eq!(update["error"]["code"], -32603);
+            assert_eq!(
+                update["error"]["message"],
+                querymt::error::LLMError::AuthError("fixture-secret-detail".into()).to_string()
+            );
+        } else {
+            assert!(update.get("error").is_none());
+        }
+        self.terminal = true;
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::completion::CompletionProvider for SideAnswerProvider {
+    async fn complete(
+        &self,
+        _: &querymt::completion::CompletionRequest,
+    ) -> Result<querymt::completion::CompletionResponse, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::embedding::EmbeddingProvider for SideAnswerProvider {
+    async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, querymt::error::LLMError> {
+        unreachable!()
+    }
+}
+
+impl querymt::LLMProvider for SideAnswerProvider {}
+
+impl querymt::plugin::LLMProviderFactory for SideAnswerProvider {
+    fn name(&self) -> &str {
+        "mock"
+    }
+    fn config_schema(&self) -> String {
+        "{}".into()
+    }
+    fn from_config(
+        &self,
+        config: &str,
+    ) -> Result<Box<dyn querymt::LLMProvider>, querymt::error::LLMError> {
+        let config: serde_json::Value = serde_json::from_str(config).unwrap();
+        Ok(Box::new(Self {
+            nonstreaming: config["model"] == "fixture-single",
+            ..self.clone()
+        }))
+    }
+    fn list_models<'a>(
+        &'a self,
+        _: &str,
+    ) -> querymt::plugin::Fut<'a, Result<Vec<String>, querymt::error::LLMError>> {
+        Box::pin(async { Ok(vec!["mock-model".into()]) })
+    }
+}
+
+#[tokio::test]
+async fn side_answer_stays_on_the_submitting_websocket() {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    type Socket = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    async fn send(socket: &mut Socket, id: u64, method: &str, params: Value) {
+        socket
+            .send(Message::Text(
+                json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+    }
+
+    async fn next(socket: &mut Socket) -> Value {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    return serde_json::from_str(&text).unwrap();
+                }
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(SideAnswerProvider::default());
+    let registry =
+        crate::test_utils::mock_plugin_registry_for(dir.path(), provider.clone()).unwrap();
+    let storage = Arc::new(
+        querymt_agent_sqlite::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+            .await
+            .unwrap(),
+    );
+    let config = querymt_agent_kernel::agent::AgentConfigBuilder::new(
+        Arc::new(registry),
+        storage,
+        querymt::LLMParams::new()
+            .provider("mock")
+            .model("mock-model"),
+    )
+    .build();
+    let runtime = Arc::new(querymt_agent_kernel::AgentRuntime::from_config_with(
+        Arc::new(config),
+        vec![querymt_agent_acp::extension::factory()],
+    ));
+    let session = runtime
+        .new_session(crate::acp::protocol::NewSessionRequest::new(dir.path()))
+        .await
+        .unwrap()
+        .session_id
+        .to_string();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+    let app = router(runtime.clone());
+    let _server = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    }));
+    let (mut caller, _) = timeout(Duration::from_secs(5), connect_async(&url))
+        .await
+        .unwrap()
+        .unwrap();
+    let (mut observer, _) = timeout(Duration::from_secs(5), connect_async(&url))
+        .await
+        .unwrap()
+        .unwrap();
+    for socket in [&mut caller, &mut observer] {
+        send(
+            socket,
+            1,
+            "session/load",
+            json!({"sessionId":session,"cwd":std::env::temp_dir(),"mcpServers":[]}),
+        )
+        .await;
+        loop {
+            let response = next(socket).await;
+            if response["id"] == 1 {
+                assert!(response["error"].is_null(), "{response}");
+                break;
+            }
+        }
+    }
+    send(
+        &mut observer,
+        70,
+        "session/prompt",
+        json!({"sessionId":session,"prompt":[{"type":"text","text":"ordinary-structured-714"}]}),
+    )
+    .await;
+    loop {
+        let msg = next(&mut observer).await;
+        if msg["id"] == 70 {
+            assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg}");
+            break;
+        }
+    }
+    let mut message_ids = std::collections::HashSet::new();
+    for case @ (id, request, _, _) in SIDE_WIRE_CASES {
+        send(&mut caller, id, "_querymt/session/btw", json!({"sessionId":session,"requestId":request,"prompt":[{"type":"text","text":request}]})).await;
+        let mut reply = SideWireReply::default();
+        while !reply.accepted || !reply.terminal {
+            reply.observe(&next(&mut caller).await, &session, case);
+        }
+        if let Some(message_id) = reply.message_id {
+            assert!(message_ids.insert(message_id));
+        }
+    }
+    send(&mut observer, 3, "_querymt/capabilities", json!({})).await;
+    loop {
+        let message = next(&mut observer).await;
+        assert_ne!(message["method"], "_querymt/session/btwUpdate");
+        if message["id"] == 3 {
+            break;
+        }
+    }
+    let ask = |id: &str, text: &str| json!({"sessionId":session,"requestId":id,"prompt":[{"type":"text","text":text}]});
+    let foreground = tokio_util::task::AbortOnDropHandle::new(tokio::spawn({
+        let runtime = runtime.clone();
+        let request = crate::acp::protocol::PromptRequest::new(
+            session.clone(),
+            vec![crate::acp::protocol::ContentBlock::from("hold-foreground")],
+        );
+        async move { crate::send_agent::SendAgent::prompt(runtime.as_ref(), request).await }
+    }));
+    timeout(Duration::from_secs(5), provider.started.notified())
+        .await
+        .expect("ordinary provider stream entered");
+    assert!(!foreground.is_finished(), "foreground must remain open");
+    for (wire, id) in [(4, "dismissed"), (6, "disconnected")] {
+        send(
+            &mut caller,
+            wire,
+            "_querymt/session/btw",
+            ask(id, "hold-stream"),
+        )
+        .await;
+        let (mut accepted, mut delta) = (false, false);
+        while !accepted || !delta {
+            let msg = next(&mut caller).await;
+            if msg["id"] == wire {
+                assert_eq!(msg["result"]["requestId"], id, "{msg}");
+                accepted = true;
+            }
+            delta |= msg["params"]["requestId"] == id
+                && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk";
+        }
+        if id == "dismissed" {
+            send(
+                &mut observer,
+                4,
+                "_querymt/session/btw",
+                ask("competing", "ordinary side question"),
+            )
+            .await;
+            loop {
+                let msg = next(&mut observer).await;
+                assert_ne!(msg["method"], "_querymt/session/btwUpdate");
+                if msg["id"] == 4 {
+                    assert_eq!(
+                        msg["error"]["data"]["message"],
+                        "A /btw question is already active in this session."
+                    );
+                    break;
+                }
+            }
+            let other = runtime
+                .new_session(crate::acp::protocol::NewSessionRequest::new(dir.path()))
+                .await
+                .unwrap()
+                .session_id;
+            send(
+                &mut observer,
+                20,
+                "session/load",
+                json!({"sessionId":other,"cwd":dir.path(),"mcpServers":[]}),
+            )
+            .await;
+            loop {
+                let msg = next(&mut observer).await;
+                if msg["id"] == 20 {
+                    assert!(msg["error"].is_null(), "{msg}");
+                    break;
+                }
+            }
+            send(&mut observer, 21, "_querymt/session/btw", json!({"sessionId":other,"requestId":"independent","prompt":[{"type":"text","text":"unrelated"}]})).await;
+            let (mut accepted, mut done) = (false, false);
+            while !accepted || !done {
+                let msg = next(&mut observer).await;
+                if msg["id"] == 21 {
+                    assert_eq!(msg["result"]["requestId"], "independent", "{msg}");
+                    accepted = true;
+                }
+                if msg["method"] == "_querymt/session/btwUpdate" {
+                    assert_eq!(msg["params"]["requestId"], "independent");
+                    done |= msg["params"]["update"]["stopReason"] == "end_turn";
+                }
+            }
+            send(
+                &mut caller,
+                5,
+                "_querymt/session/btwCancel",
+                json!({"sessionId":session,"requestId":id}),
+            )
+            .await;
+            loop {
+                let msg = next(&mut caller).await;
+                if msg["params"]["requestId"] == id
+                    && msg["params"]["update"]["stopReason"] == "cancelled"
+                {
+                    break;
+                }
+            }
+        }
+    }
+    caller.close(None).await.unwrap();
+    drop(caller);
+    let mut done = false;
+    timeout(Duration::from_secs(5), async {
+        for wire in 7.. {
+            send(
+                &mut observer,
+                wire,
+                "_querymt/session/btw",
+                ask("after-disconnect", "ordinary side question"),
+            )
+            .await;
+            let msg = loop {
+                let msg = next(&mut observer).await;
+                done |= msg["params"]["requestId"] == "after-disconnect"
+                    && msg["params"]["update"]["stopReason"] == "end_turn";
+                if msg["id"] == wire {
+                    break msg;
+                }
+            };
+            if msg["result"]["requestId"] == "after-disconnect" {
+                return;
+            }
+            assert_eq!(
+                msg["error"]["data"]["message"],
+                "A /btw question is already active in this session.",
+                "{msg}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("disconnect releases the actor's slot");
+    assert!(
+        !foreground.is_finished(),
+        "side cancellation must not end the foreground"
+    );
+    provider.release.notify_one();
+    let completed = timeout(Duration::from_secs(5), foreground)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        completed.stop_reason,
+        crate::acp::protocol::StopReason::EndTurn
+    );
+    while !done {
+        let event = next(&mut observer).await;
+        done = event["params"]["requestId"] == "after-disconnect"
+            && event["params"]["update"]["stopReason"] == "end_turn";
+    }
+    let history = runtime
+        .config
+        .provider
+        .with_session(&session)
+        .await
+        .unwrap()
+        .get_agent_history()
+        .await
+        .unwrap();
+    let history = serde_json::to_string(&history).unwrap();
+    assert_eq!(
+        history.matches("ordinary finished once").count(),
+        1,
+        "{history}"
+    );
+    let accounting = runtime
+        .config
+        .event_sink
+        .session_accounting(&session)
+        .await
+        .unwrap();
+    let totals =
+        accounting.read(|r| r.purpose(querymt_agent_services::accounting::AttemptPurpose::Btw));
+    assert_eq!(
+        (
+            totals.tokens.input,
+            totals.tokens.output,
+            totals.unresolved_attempts
+        ),
+        (35, 10, 0)
+    );
+    use querymt_agent_services::accounting::{AttemptOutcome, AttemptPurpose};
+    let events = runtime
+        .config
+        .event_sink
+        .journal()
+        .load_session_stream(&session, None, None)
+        .await
+        .unwrap();
+    let settled: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            querymt_agent_core::events::AgentEventKind::LlmAttemptSettled { settlement }
+                if settlement.attempt.purpose == AttemptPurpose::Btw =>
+            {
+                Some(settlement)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        settled.len(),
+        7,
+        "competing pre-admission rejections must not create attempts"
+    );
+    let interrupted: Vec<_> = settled
+        .iter()
+        .filter(|s| s.outcome == AttemptOutcome::Cancelled)
+        .collect();
+    assert_eq!(interrupted.len(), 2);
+    for settlement in interrupted {
+        let usage = settlement.usage.as_ref().unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (7, 2));
+    }
+    let persisted = serde_json::to_string(&settled).unwrap();
+    for marker in [
+        "hold-stream",
+        "non-visible marker",
+        "held reply",
+        "fixture-secret-detail",
+    ] {
+        assert!(!persisted.contains(marker));
+    }
+    let (mut resumed, _) = connect_async(&url).await.unwrap();
+    send(
+        &mut resumed,
+        71,
+        "session/resume",
+        json!({"sessionId":session,"cwd":dir.path(),"mcpServers":[]}),
+    )
+    .await;
+    loop {
+        let msg = next(&mut resumed).await;
+        if msg["id"] == 71 {
+            assert!(msg["error"].is_null(), "{msg}");
+            break;
+        }
+    }
+    send(
+        &mut resumed,
+        72,
+        "session/prompt",
+        json!({"sessionId":session,"prompt":[{"type":"text","text":"ordinary-resume-991"}]}),
+    )
+    .await;
+    loop {
+        let msg = next(&mut resumed).await;
+        if msg["id"] == 72 {
+            assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg}");
+            break;
+        }
+    }
+    let request = provider
+        .resumed
+        .lock()
+        .unwrap()
+        .take()
+        .expect("provider saw the resumed prompt")
+        .to_string();
+    for marker in [
+        "ordinary-provider-item",
+        "ordinary-provider-response",
+        "recorded ordinary answer",
+        "ordinary-resume-991",
+    ] {
+        assert!(
+            request.contains(marker),
+            "ordinary {marker} missing: {request}"
+        );
+    }
+    for marker in [
+        "side-provider-item",
+        "side-provider-response",
+        "structured-answer",
+        "held reply",
+    ] {
+        assert!(!request.contains(marker), "side {marker} leaked: {request}");
+    }
+    let endpoint = runtime.local_session_ref(&session).await.unwrap();
+    endpoint
+        .set_llm_config(
+            querymt::LLMParams::new()
+                .provider("mock")
+                .model("fixture-single"),
+            None,
+        )
+        .await
+        .unwrap();
+    let case = (60, "single", &["single reply"][..], "end_turn");
+    send(
+        &mut observer,
+        case.0,
+        "_querymt/session/btw",
+        ask(case.1, "single-response question"),
+    )
+    .await;
+    let mut reply = SideWireReply::default();
+    while !reply.accepted || !reply.terminal {
+        reply.observe(&next(&mut observer).await, &session, case);
+    }
+}
+
 /// Build a fixture agent whose mock provider answers every prompt, plus one session.
 async fn prompt_fixture() -> (crate::test_utils::TestAgent, String) {
     use crate::test_utils::{MockChatResponse, MockLlmProvider, SharedLlmProvider, TestAgent};
@@ -3249,7 +3994,9 @@ async fn prompt_fixture() -> (crate::test_utils::TestAgent, String) {
         .returning(|_, _| Ok(MockChatResponse::text_only("held reply").into()));
     mock.expect_chat()
         .returning(|_| Ok(MockChatResponse::text_only("held reply").into()));
-    let fixture = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![])).await;
+    let fixture = TestAgent::with_mock_provider(SharedLlmProvider::new(mock, vec![]))
+        .await
+        .with_extensions(vec![querymt_agent_acp::extension::factory()]);
     let session_id = crate::send_agent::SendAgent::new_session(
         fixture.handle.as_ref(),
         crate::acp::protocol::NewSessionRequest::new(std::env::temp_dir()),

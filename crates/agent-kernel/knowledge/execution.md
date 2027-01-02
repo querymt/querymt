@@ -230,7 +230,11 @@ lookup of the baseline in effect (the projection, `tool_history::offered` and th
 check all use it). A model request, a compaction request and every token estimate
 (`pruning::estimate_history_tokens`, with the provider's `tool_updates`) read the history
 through the projection, so what a reload would send is what the run sends. Cache hints are
-put on the messages as they are sent (`cache_hints.rs`), after any context hook.
+put on the messages as they are sent (`querymt_agent_core::cache_hints`), after any context hook.
+The side request rebuilds coherent committed history and shares the history cache hints,
+leaving its reminder and question unmarked. It reuses the main request's remembered
+leading tool list without executing tools. Before a list is remembered, it projects
+portable history without tool changes.
 
 The identity native replay is checked against is `SessionHandle::output_target(&env.model, …)`.
 The session store records no protocol or endpoint, so it comes from the provider:
@@ -253,7 +257,7 @@ load would give it. `TurnStack::stopped` drops what the middleware queued while 
 when none of them recovers, so the loop and the test rigs share that rule.
 
 Source: `crates/agent-kernel/src/agent/execution/turn.rs`, `crates/agent-core/src/projection.rs`,
-`crates/agent-kernel/src/agent/execution/cache_hints.rs`.
+`crates/agent-core/src/cache_hints.rs`.
 
 ## Tool-call lifecycle
 

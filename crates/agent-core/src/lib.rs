@@ -24,6 +24,7 @@
 //! layer depends on. This crate must not depend on any other `querymt-agent-*`
 //! crate, nor on `rmcp`, `querymt-utils` or `rusqlite` (design D1 and D7).
 
+pub mod cache_hints;
 pub mod config;
 pub mod delegation;
 pub mod diff_paths;

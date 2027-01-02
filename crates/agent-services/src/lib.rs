@@ -35,6 +35,7 @@ pub(crate) mod knowledge {
 }
 
 pub mod accounting;
+pub mod btw;
 pub mod control;
 pub mod event_fanout;
 pub mod event_sink;

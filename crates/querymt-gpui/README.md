@@ -5,6 +5,25 @@ GPUI rebuild of QueryMT Desktop. One Rust UI, two targets: a native window and a
 (package `querymt-gpui`) and uses `querymt-agent-session-core` from it by path. Commands below
 run from the repository root.
 
+## Ask a temporary question
+
+In an open chat, type `/btw` followed by a question and send it, even while the
+agent is working. Choosing `/btw` from the command palette prefixes your whole
+draft. The question includes pending quotes and comments as well as attached
+pictures, PDFs and text files (including JSON). Ordinary file limits apply;
+whether a PDF works depends on the selected provider. A refusal before the
+answer starts returns the submitted input without replacing newer edits.
+
+The selected model sees the question and committed context up to the last
+complete step. It cannot run tools for the question. The answer stays in that
+chat while you navigate and renders Markdown like an ordinary chat reply. Dismissing
+it or explicitly reloading clears it. If the agent disconnects, finished answers stay,
+partial answers are marked interrupted, and an unanswered question returns to the draft.
+The exchange is not added to history or later model requests, but its usage
+is counted. The optional developer traffic log still shows your own traffic.
+Connect directly to the owning agent for a session on another machine; using
+remote inference from a locally owned session does not block `/btw`.
+
 ## Native
 
 ```bash

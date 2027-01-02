@@ -7,6 +7,7 @@
 pub(crate) mod accounts;
 pub(crate) mod agent_log;
 pub(crate) mod automations;
+pub(crate) mod btw;
 pub(crate) mod delegates;
 mod devtools;
 pub(crate) mod drafts;
@@ -192,6 +193,7 @@ pub struct AgentsStore {
     quotes: quotes::Quotes,
     /// What is written for each session and not sent yet.
     drafts: drafts::Drafts,
+    btw: btw::SideQuestions,
     /// Self-update: what the last check found and the schedule (native only).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) updates: updates::Updates,

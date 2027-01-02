@@ -1005,7 +1005,7 @@ impl QmtApp {
     /// and the slash scope both list exactly this group.
     pub(super) fn slash_group(&self, cx: &App) -> Option<PaletteGroup> {
         let pane = self.pane.read(cx);
-        let commands = pane.slash_commands(cx);
+        let commands = pane.slash_choices(cx);
         if self.page != Page::Session || commands.is_empty() {
             return None;
         }

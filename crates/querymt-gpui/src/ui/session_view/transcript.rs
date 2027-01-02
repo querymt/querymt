@@ -12,6 +12,7 @@ pub struct Transcript {
     /// of that row: the list keeps drawing a row with the keyboard in it, so
     /// typing goes on while it is scrolled away.
     pub(super) requests: Vec<(String, FocusHandle)>,
+    btw_stamp: Option<(String, usize, bool)>,
     session: Option<SessionKey>,
     places: HashMap<SessionKey, ScrollAnchor>,
     pending_place: Option<ScrollAnchor>,
@@ -225,6 +226,7 @@ impl Transcript {
             sigs: vec![],
             keys: vec![],
             requests: vec![],
+            btw_stamp: None,
             session: None,
             places: HashMap::new(),
             pending_place: None,
@@ -394,6 +396,7 @@ impl Transcript {
             *self.items.borrow_mut() = specs.iter().map(&mut row).collect();
             self.list.reset(specs.len());
             self.requests.clear();
+            self.btw_stamp = None;
             self.rem = rc.rem;
             self.sigs = sigs;
             self.keys = keys;
@@ -481,6 +484,19 @@ impl Transcript {
                 self.requests.push((key.clone(), focus));
             }
         }
+    }
+
+    /// Synchronize the auxiliary answer row after the conversation and input rows.
+    pub(super) fn sync_btw(&mut self, answer: Option<&crate::store::btw::Exchange>) {
+        let stamp = answer.map(|e| (e.id.clone(), e.text.len(), e.terminal.is_some()));
+        let at = self.first_request() + self.requests.len();
+        match (self.btw_stamp.as_ref(), stamp.as_ref()) {
+            (None, Some(_)) => self.list.splice(at..at, 1),
+            (Some(_), None) => self.list.splice(at..at + 1, 0),
+            (Some(old), Some(new)) if old != new => self.list.remeasure_items(at..at + 1),
+            _ => {}
+        }
+        self.btw_stamp = stamp;
     }
 
     /// The list row of the first pending request.

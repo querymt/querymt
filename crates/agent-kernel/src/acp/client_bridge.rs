@@ -186,6 +186,18 @@ impl querymt_agent_services::workspace_query::WorkspaceQueryBridge for ClientBri
     }
 }
 
+impl querymt_agent_services::btw::Connection for ClientBridgeSender {
+    fn same_connection(&self, other: &dyn querymt_agent_services::btw::Connection) -> bool {
+        (other as &dyn std::any::Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|other| self.tx.same_channel(&other.tx))
+    }
+
+    fn closed(&self) -> futures_util::future::BoxFuture<'_, ()> {
+        Box::pin(self.tx.closed())
+    }
+}
+
 impl ClientBridgeSender {
     /// Create a new bridge sender wrapping the channel.
     ///

@@ -19,6 +19,19 @@ use crate::theme::Palette;
 
 /// Rows visible at once; more scroll.
 const MAX_ROWS: usize = 8;
+
+pub(crate) fn btw_command() -> SlashCommandView {
+    SlashCommandView {
+        name: "btw".into(),
+        description: "Ask a temporary question without interrupting the agent".into(),
+        input_hint: Some("Enter a question".into()),
+        source: None,
+        effect: None,
+        input: Some(CommandInput::Required),
+        accepts: None,
+        subcommands: Vec::new(),
+    }
+}
 /// Height of a row at the default 16 px rem; laid out with [`kit::rpx`].
 const ROW_HEIGHT: f32 = 30.;
 
@@ -141,6 +154,29 @@ impl SessionPane {
             .map_or(&[], |view| view.slash_commands.as_slice())
     }
 
+    pub(crate) fn slash_choices(&self, cx: &App) -> Vec<SlashCommandView> {
+        let mut choices: Vec<_> = self
+            .slash_commands(cx)
+            .iter()
+            .filter(|command| command.name.trim_start_matches('/') != "btw")
+            .cloned()
+            .collect();
+        if self.view(cx).is_some_and(|view| {
+            view.access.is_none()
+                && self
+                    .store
+                    .read(cx)
+                    .runtime(&view.agent_id)
+                    .is_some_and(|rt| {
+                        rt.supports_method(crate::store::btw::ASK)
+                            && rt.supports_method(crate::store::btw::CANCEL)
+                    })
+        }) {
+            choices.push(btw_command());
+        }
+        choices
+    }
+
     /// The list as it would render now, or `None` when it is not shown: the
     /// composer unfocused, the text not a command word, Esc having closed it
     /// for this text, or nothing to list. Every slash key handler asks this,
@@ -155,10 +191,11 @@ impl SessionPane {
         if self.composer.slash_dismissed.as_deref() == Some(text.as_ref()) {
             return None;
         }
-        let commands = self.slash_commands(cx);
+        let mut commands = self.slash_choices(cx);
+        commands.retain(|c| c.name != "btw" || self.readiness(Some(c), cx).is_ok());
         // Names only: descriptions make short queries match unrelated
         // commands (the palette is where descriptions are searched).
-        let ranked = crate::search::rank(query, commands, |c| vec![c.name.clone()]);
+        let ranked = crate::search::rank(query, &commands, |c| vec![c.name.clone()]);
         if ranked.is_empty() {
             return None;
         }
@@ -173,17 +210,17 @@ impl SessionPane {
     /// The command to hint at below the completed `/name `, as `(name, hint)`.
     pub(super) fn slash_hint(&self, cx: &App) -> Option<(String, String)> {
         let text = self.composer.prompt.read(cx).value();
-        let commands = self.slash_commands(cx);
+        let commands = self.slash_choices(cx);
         // A command that was not sent says why, in place of its hint.
         if let Some(blocked) = self.composer.blocked
-            && let Some(c) = recognise(&text, commands)
+            && let Some(c) = recognise(&text, &commands)
         {
             return Some((
                 c.name.trim_start_matches('/').to_string(),
                 blocked.reason().into(),
             ));
         }
-        hinted(&text, commands).map(|c| (c.name.clone(), c.input_hint.clone().unwrap_or_default()))
+        hinted(&text, &commands).map(|c| (c.name.clone(), c.input_hint.clone().unwrap_or_default()))
     }
 
     /// Move the highlight (wrapping). Returns whether the list is shown.
@@ -254,6 +291,14 @@ impl SessionPane {
             let text = format!("/{name} ");
             let end = end_position(&text);
             (text, end)
+        } else if name == "btw" {
+            let text = if crate::store::btw::question(&draft).is_some() {
+                draft
+            } else {
+                format!("/btw {draft}")
+            };
+            let end = end_position(&text);
+            (text, end)
         } else if starts_with_command_word(&draft) {
             let (text, column) = complete(&draft, name);
             (text, Position::new(0, column))
@@ -318,7 +363,10 @@ impl SessionPane {
     ) {
         // Names are bare (the core trims the slash); a prefix would send `//`.
         let name = name.trim_start_matches('/');
-        if input == CommandInput::Required {
+        if name == "btw" && self.readiness(Some(&btw_command()), cx).is_err() {
+            return;
+        }
+        if name == "btw" || input == CommandInput::Required {
             self.prefill_slash(name, window, cx);
             return;
         }

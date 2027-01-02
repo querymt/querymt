@@ -69,7 +69,7 @@
     },
     "row:crates/querymt-gpui/src/store.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store.rs": "sha256-v1:7179b31ee21ed17a07337052ca3b90a78a468eb9520b1e4bf54c6a3b600279df"
+        "crates/querymt-gpui/src/store.rs": "sha256-v1:1f8b7014bf18c122387b693b4cadeb395a8b62e58b01e8526c1a20194c5b02f3"
       },
       "text": "sha256-v1:831a20584690d32b374b065b4a466e89d9ec881f6ec4e523f7cee74ec60b08d6"
     },

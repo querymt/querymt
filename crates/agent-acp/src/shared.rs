@@ -1067,6 +1067,26 @@ pub fn input_state_notification(event: &EventEnvelope) -> Option<serde_json::Val
     ))
 }
 
+pub(crate) fn is_btw_method(method: &str) -> bool {
+    matches!(
+        normalize_querymt_ext_method(method),
+        "querymt/session/btw" | "querymt/session/btwCancel"
+    )
+}
+
+pub(crate) async fn call_btw_method(
+    agent: &querymt_agent_kernel::AgentRuntime,
+    bridge: &querymt_agent_kernel::acp::client_bridge::ClientBridgeSender,
+    method: &str,
+    params: &serde_json::value::RawValue,
+) -> Result<serde_json::Value, Error> {
+    let mut extras = querymt_agent_core::type_map::TypeMap::new();
+    extras.insert(bridge.clone());
+    agent
+        .call_extension_method(normalize_querymt_ext_method(method), params, &extras)
+        .await
+}
+
 /// The QueryMT extension method name as the agent's `ext_method` handler
 /// matches it: without the leading `_` that ACP puts on extension methods.
 ///
@@ -4361,6 +4381,24 @@ fn rpc_querymt_ext_method<'a, S: SendAgent>(
         // Where the session is and whether it is attached first: the method's
         // registration says (design D4).
         let scope = agent.ext_method_scope(ext_method, &raw_params);
+        if is_btw_method(ext_method) {
+            let local = agent.local().ok_or_else(Error::method_not_found)?;
+            let bridge = context
+                .session_bridge
+                .as_ref()
+                .ok_or_else(Error::method_not_found)?;
+            if let Some(scope) = &scope
+                && !session_owners
+                    .lock()
+                    .await
+                    .get(&scope.session_id)
+                    .is_some_and(|owners| owners.contains(conn_id))
+            {
+                return Err(Error::invalid_params().data(serde_json::json!({"message": "Open the session on this connection before using /btw."})));
+            }
+            // Do not attach a new observer or replace the main session bridge.
+            return call_btw_method(local, bridge, ext_method, &raw_params).await;
+        }
         let session_id_for_owner = scope.as_ref().map(|scope| scope.session_id.clone());
         let ext_req = querymt_agent_kernel::acp::protocol::ExtRequest::new(
             ext_method,

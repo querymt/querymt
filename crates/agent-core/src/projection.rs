@@ -18,6 +18,44 @@ use crate::model::{AgentMessage, MessagePart, OutputTarget, PromptContentError};
 use querymt::chat::{ChatMessage, ChatRole, Tool};
 use std::borrow::Cow;
 
+/// Resolve native replay identity for either a foreground or a private request.
+pub fn complete_output_target(
+    llm: &crate::session::store::LLMConfig,
+    provenance: Option<&querymt::chat::ChatOutputProvenance>,
+    history: &[AgentMessage],
+) -> OutputTarget {
+    if let Some(stated) = provenance {
+        let mut target = OutputTarget::new(stated.provider.clone(), stated.model.clone())
+            .with_protocol(stated.protocol.clone())
+            .with_endpoint(stated.endpoint.clone());
+        // A declared full identity means unstamped history must replay portably.
+        target.fallback_provider_model = false;
+        return target;
+    }
+    let mut target = OutputTarget::new(llm.provider.clone(), llm.model.clone());
+    target.protocol.clone_from(&llm.protocol);
+    target.endpoint.clone_from(&llm.endpoint);
+    if target.endpoint.is_empty() {
+        let own = history
+            .iter()
+            .rev()
+            .flat_map(|message| message.parts.iter().rev())
+            .find_map(|part| match part {
+                MessagePart::Output { output } => output.provenance.as_ref().filter(|origin| {
+                    !origin.endpoint.is_empty()
+                        && origin.provider == llm.provider
+                        && origin.model == llm.model
+                }),
+                _ => None,
+            });
+        if let Some(origin) = own {
+            target.protocol.clone_from(&origin.protocol);
+            target.endpoint.clone_from(&origin.endpoint);
+        }
+    }
+    target
+}
+
 /// What a projection is built for.
 pub struct RequestTarget<'a> {
     /// Provider, protocol, model and endpoint: decides native replay. `None`

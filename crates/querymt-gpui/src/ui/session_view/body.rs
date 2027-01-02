@@ -1,4 +1,99 @@
 use super::*;
+use crate::store::btw::Terminal;
+
+fn btw_row(
+    key: &SessionKey,
+    id: &str,
+    question: &str,
+    text: &str,
+    terminal: Option<&Terminal>,
+    rc: &RenderCtx,
+) -> AnyElement {
+    let p = &rc.p;
+    let copy_key = format!("btw:{id}");
+    let answer_id = format!("btw-markdown:{id}");
+    let copied = rc.copied.as_deref() == Some(copy_key.as_str());
+    let weak = rc.weak.clone();
+    let dismiss = rc.weak.clone();
+    let key = key.clone();
+    let dismiss_key = key.clone();
+    let copy_text = text.to_owned();
+    let status = match terminal {
+        Some(Terminal::Failed(reason)) => Some(reason.as_str()),
+        Some(Terminal::Cancelled) => Some("Question cancelled"),
+        Some(Terminal::Interrupted) => Some("Answer interrupted"),
+        Some(Terminal::Done) => None,
+        None if text.trim().is_empty() => Some("Waiting for answer"),
+        None => None,
+    };
+    v_flex()
+        .id("btw-answer")
+        .debug_selector(|| "btw-answer".into())
+        .test_support()
+        .mx_4()
+        .my_2()
+        .px_3()
+        .py_2()
+        .gap_1p5()
+        .rounded_md()
+        .bg(p.surface)
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(div().flex_1().text_xs().text_color(p.muted).child("/btw"))
+                .when(!text.trim().is_empty(), |row| {
+                    row.child(
+                        kit::icon_button(
+                            "copy-btw-answer",
+                            if copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            },
+                            if copied { "Copied" } else { "Copy response" },
+                        )
+                        .xsmall()
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |pane, cx| {
+                                if pane.key(cx).as_ref() == Some(&key) {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        copy_text.clone(),
+                                    ));
+                                    pane.flash_copied(copy_key.clone(), cx);
+                                }
+                            });
+                        }),
+                    )
+                })
+                .child(
+                    kit::icon_button("dismiss-btw-answer", IconName::X, "Dismiss")
+                        .xsmall()
+                        .on_click(move |_, _, cx| {
+                            let _ = dismiss.update(cx, |pane, cx| {
+                                pane.store
+                                    .update(cx, |store, cx| store.dismiss_btw(&dismiss_key, cx));
+                            });
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(p.muted)
+                .child(question.to_owned()),
+        )
+        .when(!text.is_empty(), |el| {
+            el.child(
+                items::prose(div(), rc.density)
+                    .child(rc.md.markdown(answer_id, text.to_owned(), p).unsearched()),
+            )
+        })
+        .when_some(status, |el, reason| {
+            el.child(div().text_xs().text_color(p.muted).child(reason.to_owned()))
+        })
+        .into_any_element()
+}
 
 impl SessionPane {
     /// The per-frame render context the transcript rows are built from.
@@ -224,6 +319,17 @@ impl SessionPane {
         let rc2 = rc.clone();
         let render_items = items;
         let (requests, cards) = (self.transcript.requests.clone(), self.cards.clone());
+        let btw = self.key(cx).and_then(|key| {
+            self.store.read(cx).btw_visible(&key).map(|answer| {
+                (
+                    key,
+                    answer.id.clone(),
+                    answer.question.clone(),
+                    answer.text.clone(),
+                    answer.terminal.clone(),
+                )
+            })
+        });
         // Telemetry: time each row built and the transcript's frame.
         let timed = crate::telemetry::enabled();
         let row_probe = self.transcript.probe.clone();
@@ -256,6 +362,19 @@ impl SessionPane {
                                         }
                                         None => {
                                             let at = ix - render_items.borrow().len();
+                                            if at == requests.len()
+                                                && let Some((key, id, question, text, terminal)) =
+                                                    &btw
+                                            {
+                                                return btw_row(
+                                                    key,
+                                                    id,
+                                                    question,
+                                                    text,
+                                                    terminal.as_ref(),
+                                                    &rc2,
+                                                );
+                                            }
                                             request_row(requests.get(at), &cards, &rc2, window, cx)
                                         }
                                     }
@@ -967,6 +1086,12 @@ impl SessionPane {
         }
 
         self.transcript.sync_requests(&requests, cx);
+        let btw_key = self.key(cx);
+        let btw = btw_key
+            .as_ref()
+            .and_then(|key| self.store.read(cx).btw_visible(key));
+        self.transcript.sync_btw(btw);
+        let has_btw = btw.is_some();
 
         // Title, status, and actions live in the title bar (`session_chrome`);
         // only the context strip stays on the page.
@@ -986,9 +1111,9 @@ impl SessionPane {
                 window,
                 cx,
             )
-        } else if let Some(err) = error.clone().filter(|_| empty) {
+        } else if let Some(err) = error.clone().filter(|_| empty && !has_btw) {
             self.load_error_view(err, error_details, &p, cx)
-        } else if empty {
+        } else if empty && !has_btw {
             v_flex()
                 .flex_1()
                 .items_center()
