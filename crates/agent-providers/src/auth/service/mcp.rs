@@ -266,6 +266,7 @@ impl OAuthService {
                 env_var_name: None,
                 supports_oauth: true,
                 preferred_method: None,
+                scoped_credentials: false,
                 mcp_url: Some(server.url.clone()),
                 mcp_profiles: declaring_profiles(&sources),
                 mcp_agent_config: sources.iter().any(|s| s == AGENT_CONFIG_SOURCE),

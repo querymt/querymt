@@ -456,7 +456,9 @@ impl LLMProviderFactory for ExtismFactory {
             let http_provider: Box<dyn HTTPLLMProvider> = Box::new(provider);
             let name = LLMProviderFactory::name(self).to_string();
             return Ok(Box::new(
-                LLMProviderFromHTTP::new(http_provider).with_name(name),
+                LLMProviderFromHTTP::new(http_provider)
+                    .with_name(name)
+                    .for_openai_endpoint(crate::plugin::adapters::is_openai_http(self)),
             ));
         }
 
@@ -474,7 +476,7 @@ impl LLMProviderFactory for ExtismFactory {
         if self.supports_http_adapter_abi() {
             enum ModelList {
                 Static(Vec<String>),
-                Request(Box<http::Request<Vec<u8>>>),
+                Request(Box<http::Request<Vec<u8>>>, bool),
             }
 
             let factory = self.clone();
@@ -487,10 +489,11 @@ impl LLMProviderFactory for ExtismFactory {
                     if let Some(result) = factory.list_models_static(&cfg) {
                         return result.map(ModelList::Static);
                     }
-                    factory
-                        .list_models_request(&cfg)
-                        .map(Box::new)
-                        .map(ModelList::Request)
+                    let req = factory.list_models_request(&cfg)?;
+                    Ok(ModelList::Request(
+                        Box::new(req),
+                        crate::plugin::adapters::is_openai_http(&factory),
+                    ))
                 })
                 .await
                 .map_err(|e| {
@@ -499,11 +502,11 @@ impl LLMProviderFactory for ExtismFactory {
                     ))
                 })??;
 
-                let req = match prepared {
+                let (req, openai) = match prepared {
                     ModelList::Static(models) => return Ok(models),
-                    ModelList::Request(req) => *req,
+                    ModelList::Request(req, openai) => (*req, openai),
                 };
-                let resp = crate::outbound::call_outbound(req).await?;
+                let resp = crate::outbound::call_provider_outbound(req, openai).await?;
                 let factory = self.clone();
                 let caller_span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || {
@@ -1817,6 +1820,89 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn http_model_listing_wasi_multi_thread() {
         check_http_model_listing_wasi().await;
+    }
+
+    #[tokio::test]
+    async fn wasm_endpoint_authentication_guidance() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut matches = 0;
+        for (factory_name, status, guidance) in [
+            ("custom", "401 Unauthorized", true),
+            ("custom", "403 Forbidden", true),
+            ("other", "401 Unauthorized", false),
+        ] {
+            for path in ["models", "embeddings"] {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let url = format!("http://{addr}/v1/{path}");
+                let method = if path == "models" { "GET" } else { "POST" };
+                let request = serde_json::to_string(&SerializableHttpRequest {
+                    req: http::Request::builder()
+                        .method(method)
+                        .uri(&url)
+                        .body(Vec::new())
+                        .unwrap(),
+                })
+                .unwrap();
+                let server = tokio::spawn(async move {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut received = Vec::new();
+                    while !received.ends_with(b"\r\n\r\n") {
+                        received.push(socket.read_u8().await.unwrap());
+                        assert!(received.len() < 4096);
+                    }
+                    let headers = String::from_utf8_lossy(&received).to_ascii_lowercase();
+                    let destination = headers.starts_with(&format!(
+                        "{} /v1/{path} http/1.1\r\n",
+                        method.to_ascii_lowercase()
+                    ));
+                    let authorized = headers.contains("\r\nauthorization:");
+                    socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                    (destination, authorized)
+                });
+                let key_name = if guidance { "OPENAI_API_KEY" } else { "" };
+                let factory = ExtismFactory {
+                    plugin: Arc::new(Mutex::new(wat_plugin(&[
+                        ("prepare_chat_request", "{}"),
+                        ("parse_chat_response", "{}"),
+                        ("list_models_request", &request),
+                        ("parse_list_models_response", "[]"),
+                        ("from_config", "{}"),
+                        ("embed_request", &request),
+                        ("api_key_name", key_name),
+                    ]))),
+                    name: factory_name.into(),
+                    user_data: None,
+                    allowed_hosts: vec!["127.0.0.1".into()],
+                    account_hosts: Vec::new(),
+                };
+                let result = if path == "models" {
+                    LLMProviderFactory::list_models(&factory, "{}")
+                        .await
+                        .map(|_| ())
+                } else {
+                    LLMProviderFactory::from_config(&factory, "{}")
+                        .unwrap()
+                        .embed(vec!["text".into()])
+                        .await
+                        .map(|_| ())
+                };
+                let (destination, authorized) =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), server)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                let auth_error = matches!(&result, Err(LLMError::AuthError(_)));
+                let actionable = matches!(result, Err(LLMError::AuthError(message)) if message.contains("`api_key`") && message.contains("Remove `auth_type = \"none\"`"));
+                println!(
+                    "wasm-{factory_name}-{path}-{status}: destination={destination} authorized={authorized} auth_error={auth_error} guidance={actionable}"
+                );
+                matches +=
+                    usize::from(destination && !authorized && auth_error && actionable == guidance);
+            }
+        }
+        assert_eq!(matches, 6);
     }
 
     #[test]

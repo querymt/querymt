@@ -79,8 +79,9 @@ pub enum ApiMode {
 pub struct OpenAI {
     #[serde(default)]
     pub api_key: String,
-    /// Optional: Explicitly specify authentication type.
-    /// This is only honored when the host is api.openai.com; other hosts always use API keys.
+    /// Authentication mode for the OpenAI plugin. On compatible endpoints, omit this
+    /// to send a key only when configured, use `api_key` to require one, or use `none`
+    /// to omit authentication. Use `oauth` for the standard OpenAI API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_type: Option<AuthType>,
     #[schemars(schema_with = "api::url_schema")]
@@ -226,7 +227,9 @@ impl api::OpenAIProviderConfig for OpenAI {
 
 impl HTTPChatProvider for OpenAI {
     fn classify_chat_error(&self, response: &Response<Vec<u8>>) -> LLMError {
-        api::classify_openai_http_error(response)
+        api::check_endpoint_auth(self, response)
+            .err()
+            .unwrap_or_else(|| api::classify_openai_http_error(response))
     }
 
     fn prepare_chat_request(
@@ -357,10 +360,11 @@ impl ChatStreamParser for OpenAIResponsesStreamParser {
 
 impl HTTPEmbeddingProvider for OpenAI {
     fn embed_request(&self, inputs: &[String]) -> Result<Request<Vec<u8>>, LLMError> {
-        api::openai_embed_request(self, inputs)
+        api::embed_request_with_policy(self, inputs, true)
     }
 
     fn parse_embed(&self, resp: Response<Vec<u8>>) -> Result<Vec<Vec<f32>>, LLMError> {
+        api::check_endpoint_auth(self, &resp)?;
         api::openai_parse_embed(self, resp)
     }
 }
@@ -413,7 +417,7 @@ impl HTTPLLMProviderFactory for OpenAIFactory {
             Some(base_url_str) => normalize_base_url(Url::parse(base_url_str)?),
             None => normalize_base_url(OpenAI::default_base_url()),
         };
-        api::openai_list_models_request(&base_url, &cfg)
+        api::list_models_request_with_policy(&base_url, &cfg, true)
     }
 
     fn parse_list_models(&self, resp: Response<Vec<u8>>) -> Result<Vec<String>, LLMError> {
@@ -2830,6 +2834,63 @@ mod tests {
             }
             other => panic!("expected incomplete outcome, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn endpoint_credentials_on_prepared_requests() {
+        use querymt::{embedding::http::HTTPEmbeddingProvider, plugin::HTTPLLMProviderFactory};
+        let messages = [ChatMessage::user().text("hello").build()];
+        let call = ChatCall::new(&messages);
+        for (key, mode, expected) in [
+            (None, None, None),
+            (Some("endpoint-key"), None, Some("Bearer endpoint-key")),
+            (Some("endpoint-key"), Some("none"), None),
+        ] {
+            let mut cfg =
+                serde_json::json!({"model":"test", "base_url":"http://127.0.0.1:8080/v1"});
+            if let Some(key) = key {
+                cfg["api_key"] = key.into();
+            }
+            if let Some(mode) = mode {
+                cfg["auth_type"] = mode.into();
+            }
+            let mut provider: OpenAI = serde_json::from_value(cfg.clone()).unwrap();
+            let chat = provider.prepare_chat_request(&call, false).unwrap().request;
+            provider.api_mode = ApiMode::Responses;
+            for request in [
+                chat,
+                provider.prepare_chat_request(&call, true).unwrap().request,
+                provider.embed_request(&["hello".into()]).unwrap(),
+                super::OpenAIFactory
+                    .list_models_request(&cfg.to_string())
+                    .unwrap(),
+            ] {
+                assert_eq!(request.uri().host(), Some("127.0.0.1"));
+                assert_eq!(
+                    request
+                        .headers()
+                        .get(http::header::AUTHORIZATION)
+                        .map(|h| h.to_str().unwrap()),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_endpoint_requires_authorization() {
+        use querymt::plugin::HTTPLLMProviderFactory;
+        assert!(matches!(
+            super::OpenAIFactory.list_models_request("{}"),
+            Err(LLMError::AuthError(_))
+        ));
+        let request = super::OpenAIFactory
+            .list_models_request(r#"{"api_key":"sk-official"}"#)
+            .unwrap();
+        assert_eq!(
+            request.headers()[http::header::AUTHORIZATION],
+            "Bearer sk-official"
+        );
     }
 
     #[test]

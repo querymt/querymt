@@ -182,6 +182,9 @@ pub struct AuthProviderStatus {
     pub env_var_name: Option<String>,
     pub supports_oauth: bool,
     pub preferred_method: Option<String>,
+    /// This resolved provider uses endpoint-specific rather than shared credentials.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scoped_credentials: bool,
     /// URL of the declaration of an OAuth MCP server (`mcp:<server>`), so a
     /// client can attach the server to a session; absent for model providers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -409,23 +412,22 @@ impl OAuthService {
                 continue;
             }
 
-            let factory = registry.get(&provider_name).await;
-            let env_var_name = factory
-                .as_ref()
-                .and_then(|factory| factory.as_http())
-                .and_then(|factory| factory.api_key_name());
-            provider_configs.push((provider_name, env_var_name));
+            let settings = provider_key_settings(&self.config, &provider_name).await;
+            provider_configs.push((provider_name, settings));
         }
 
         let providers = tokio::task::spawn_blocking(move || {
             let store = crate::auth::SecretStore::new()
                 .map_err(|error| format!("Failed to open secret store: {error}"))?;
             let mut providers = Vec::new();
-            for (provider_name, env_var_name) in provider_configs {
+            for (provider_name, settings) in provider_configs {
+                let env_var_name = settings.env_name;
                 #[cfg(feature = "oauth")]
                 let (supports_oauth, oauth_status, display_name_from_oauth) = {
-                    match crate::auth::get_oauth_provider(&provider_name, None) {
-                        Ok(oauth_provider) => {
+                    match (settings.scope == CredentialScope::Shared)
+                        .then(|| crate::auth::get_oauth_provider(&provider_name, None))
+                    {
+                        Some(Ok(oauth_provider)) => {
                             let status = match store.get_oauth_tokens(&provider_name) {
                                 Some(tokens) if tokens.is_expired() => Some(OAuthStatus::Expired),
                                 Some(_) => Some(OAuthStatus::Connected),
@@ -437,7 +439,7 @@ impl OAuthService {
                                 Some(oauth_provider.display_name().to_string()),
                             )
                         }
-                        Err(_) => (false, None, None),
+                        _ => (false, None, None),
                     }
                 };
                 #[cfg(not(feature = "oauth"))]
@@ -447,7 +449,7 @@ impl OAuthService {
                     Option<String>,
                 ) = (false, None, None);
 
-                let has_stored_api_key = match env_var_name.as_deref() {
+                let has_stored_api_key = match settings.stored_name.as_deref() {
                 Some(name) => store
                     .try_get(name)
                     .map_err(|error| {
@@ -485,6 +487,7 @@ impl OAuthService {
                     env_var_name,
                     supports_oauth,
                     preferred_method,
+                    scoped_credentials: settings.scope == CredentialScope::Scoped,
                     mcp_url: None,
                     mcp_profiles: Vec::new(),
                     mcp_agent_config: false,
@@ -879,15 +882,16 @@ impl OAuthService {
             };
         }
 
-        let Some(name) = resolve_api_key_name(&self.config, &provider_name).await else {
-            return AuthMutationResult {
-                provider: provider_name.clone(),
-                success: false,
-                message: format!(
-                    "Provider '{}' does not have a known API key name",
-                    provider_name
-                ),
-            };
+        let settings = provider_key_settings(&self.config, &provider_name).await;
+        let name = match settings.key_for_storage(&provider_name) {
+            Ok(name) => name,
+            Err(message) => {
+                return AuthMutationResult {
+                    provider: provider_name,
+                    success: false,
+                    message,
+                };
+            }
         };
 
         let store = match crate::auth::SecretStore::new_async().await {
@@ -901,18 +905,14 @@ impl OAuthService {
             }
         };
 
-        let stored_name = name.clone();
         let api_key = api_key.to_owned();
-        match store
-            .run(move |store| store.set(stored_name, api_key))
-            .await
-        {
+        match store.run(move |store| store.set(name, api_key)).await {
             Ok(()) => {
                 self.invalidate_auth_caches().await;
                 AuthMutationResult {
                     provider: provider_name.clone(),
                     success: true,
-                    message: format!("API key stored for {} ({})", provider_name, name),
+                    message: format!("API key stored for {provider_name}"),
                 }
             }
             Err(err) => AuthMutationResult {
@@ -945,15 +945,16 @@ impl OAuthService {
             };
         }
 
-        let Some(name) = resolve_api_key_name(&self.config, &provider_name).await else {
-            return AuthMutationResult {
-                provider: provider_name.clone(),
-                success: false,
-                message: format!(
-                    "Provider '{}' does not have a known API key name",
-                    provider_name
-                ),
-            };
+        let settings = provider_key_settings(&self.config, &provider_name).await;
+        let name = match settings.stored_key(&provider_name) {
+            Ok(name) => name,
+            Err(message) => {
+                return AuthMutationResult {
+                    provider: provider_name,
+                    success: false,
+                    message,
+                };
+            }
         };
 
         let store = match crate::auth::SecretStore::new_async().await {
@@ -967,14 +968,13 @@ impl OAuthService {
             }
         };
 
-        let stored_name = name.clone();
-        match store.run(move |store| store.delete(&stored_name)).await {
+        match store.run(move |store| store.delete(&name)).await {
             Ok(()) => {
                 self.invalidate_auth_caches().await;
                 AuthMutationResult {
                     provider: provider_name.clone(),
                     success: true,
-                    message: format!("API key cleared for {} ({})", provider_name, name),
+                    message: format!("API key cleared for {provider_name}"),
                 }
             }
             Err(err) => AuthMutationResult {
@@ -1172,8 +1172,14 @@ fn auth_provider_names(registry: &querymt::plugin::host::PluginRegistry) -> Vec<
             names.push(provider.name.clone());
         }
     }
-    for factory in registry.list() {
-        let name = factory.name().to_string();
+    for (name, factory) in registry.list_bindings() {
+        let name = if querymt::provider_config::ProviderConfigBuilder::uses_openai_credentials(
+            factory.as_ref(),
+        ) {
+            name
+        } else {
+            factory.name().to_owned()
+        };
         if seen.insert(name.clone()) {
             names.push(name);
         }
@@ -1189,10 +1195,11 @@ fn validate_provider_configured(config: &KernelContext, provider: &str) -> Resul
         .providers
         .iter()
         .any(|configured| configured.name == provider)
+        || registry.added_provider(provider).is_some()
         || registry
-            .list()
+            .list_bindings()
             .iter()
-            .any(|factory| factory.name() == provider);
+            .any(|(name, _)| name == provider);
     if is_known {
         Ok(())
     } else {
@@ -1200,15 +1207,77 @@ fn validate_provider_configured(config: &KernelContext, provider: &str) -> Resul
     }
 }
 
-/// Resolve the secret-store key name for a provider's API token via the plugin
-/// factory's `api_key_name()`. Returns `None` for unknown or OAuth-only providers.
-async fn resolve_api_key_name(config: &KernelContext, provider: &str) -> Option<String> {
-    let registry = config.provider.plugin_registry();
-    let factory = registry.get(provider).await;
-    factory
-        .as_ref()
-        .and_then(|f| f.as_http())
-        .and_then(|h| h.api_key_name())
+#[derive(Default, PartialEq, Eq)]
+enum CredentialScope {
+    #[default]
+    Unresolved,
+    Shared,
+    Scoped,
+}
+
+/// Credential sources and key settings for a provider binding.
+#[derive(Default)]
+struct ProviderKeySettings {
+    stored_name: Option<String>,
+    env_name: Option<String>,
+    scope: CredentialScope,
+    configured_key: bool,
+    key_supported: bool,
+}
+
+impl ProviderKeySettings {
+    fn key_for_storage(mut self, provider: &str) -> Result<String, String> {
+        if self.configured_key {
+            self.stored_name = None;
+        }
+        self.stored_key(provider)
+    }
+
+    fn stored_key(self, provider: &str) -> Result<String, String> {
+        if !self.key_supported {
+            return Err(format!(
+                "Provider '{provider}' does not have a known API key name"
+            ));
+        }
+        self.stored_name.ok_or_else(|| {
+            format!("Provider '{provider}' does not use a stored API key. Check its `api_key` and `auth_type` settings.")
+        })
+    }
+}
+
+async fn provider_key_settings(config: &KernelContext, provider: &str) -> ProviderKeySettings {
+    let Ok(binding) = config.provider.provider_resolver().resolve(provider).await else {
+        return ProviderKeySettings::default();
+    };
+    let factory = binding.factory.as_ref();
+    let mut builder = querymt::provider_config::ProviderConfigBuilder::from_binding(&binding);
+    builder.merge_provider_overrides(
+        factory,
+        Some((provider, config.provider.initial_config())),
+        &serde_json::Value::Null,
+    );
+    let ambient = builder.allows_ambient_auth(provider, factory);
+    let stored_name = builder.stored_api_key_name(provider, factory);
+    ProviderKeySettings {
+        env_name: if ambient { stored_name.clone() } else { None },
+        stored_name,
+        scope: if ambient {
+            CredentialScope::Shared
+        } else if querymt::provider_config::ProviderConfigBuilder::uses_openai_credentials(factory)
+        {
+            CredentialScope::Scoped
+        } else {
+            CredentialScope::Unresolved
+        },
+        configured_key: !ambient
+            && builder
+                .get_str("api_key")
+                .is_some_and(|key| !key.trim().is_empty()),
+        key_supported: factory
+            .as_http()
+            .and_then(|http| http.api_key_name())
+            .is_some(),
+    }
 }
 
 #[cfg(feature = "oauth")]
@@ -1751,6 +1820,63 @@ mod tests {
         assert!(owned.store.try_get(&key).unwrap().is_none());
         assert!(!service.auth_status(Some(&name)).await.unwrap()[0].has_stored_api_key);
         assert!(service.clear_api_token(&name).await.success);
+    }
+
+    #[test]
+    fn inline_key_blocks_save_but_not_clear() {
+        let settings = || ProviderKeySettings {
+            stored_name: Some("fixture-key".into()),
+            configured_key: true,
+            key_supported: true,
+            ..ProviderKeySettings::default()
+        };
+        assert_eq!(settings().stored_key("fixture").unwrap(), "fixture-key");
+        assert!(settings().key_for_storage("fixture").is_err());
+    }
+
+    #[tokio::test]
+    async fn scoped_credentials_require_a_resolved_provider_without_shared_credentials() {
+        let (ctx, _, _dir) =
+            crate::model_inventory::catalog_fixture::CatalogFixture::config().await;
+        let registry = ctx.provider.plugin_registry();
+        let factory = |name: &str, key: &str| {
+            let shared = querymt_agent_kernel::test_utils::SharedLlmProvider::new(
+                querymt_agent_kernel::test_utils::MockLlmProvider::new(),
+                vec![],
+            );
+            Arc::new(NamedStaticFactory {
+                name: name.into(),
+                inner: querymt_agent_kernel::test_utils::TestProviderFactory::new(shared)
+                    .with_api_key_name(key),
+            })
+        };
+        for (name, expected) in [("unresolved", false), ("fixture", false)] {
+            assert_eq!(
+                provider_key_settings(&ctx, name).await.scope == CredentialScope::Scoped,
+                expected
+            );
+        }
+        registry.register_static_as("groq", factory("groq", "GROQ_API_KEY"));
+        registry.register_static_as("alias", factory("alias", "OPENAI_API_KEY"));
+        registry.register_static_as("openai", factory("openai", "OPENAI_API_KEY"));
+        for (name, expected) in [("groq", false), ("alias", true), ("openai", false)] {
+            assert_eq!(
+                provider_key_settings(&ctx, name).await.scope == CredentialScope::Scoped,
+                expected
+            );
+        }
+        registry
+            .add_provider(querymt::plugin::host::ProviderConfig {
+                name: "no-auth".into(),
+                path: "fixture-local-artifact".into(),
+                config: Some([("auth_type".into(), toml::Value::String("none".into()))].into()),
+                ..Default::default()
+            })
+            .unwrap();
+        registry.register_static_as("no-auth", factory("no-auth", "OPENAI_API_KEY"));
+        let settings = provider_key_settings(&ctx, "no-auth").await;
+        assert!(settings.scope == CredentialScope::Scoped);
+        assert!(settings.stored_name.is_none());
     }
 
     #[tokio::test]

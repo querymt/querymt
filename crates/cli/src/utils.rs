@@ -2,12 +2,13 @@ use colored::*;
 use log::{Level, log_enabled};
 use querymt::ToolCall;
 use querymt::chat::{ChatMessage, MediaKind, MediaPart, MediaSource};
-use querymt::plugin::HTTPLLMProviderFactory;
+use querymt::{plugin::LLMProviderFactory, provider_config::ProviderConfigBuilder};
 use querymt_provider_common::audio_file_mime;
 use rustyline::{Config, Editor, error::ReadlineError};
 use serde_json::Value;
 use std::io::{Write, stdout};
 
+use crate::provider::lookup_scoped_key;
 use crate::secret_store::SecretStore;
 
 #[derive(Clone, Debug)]
@@ -42,16 +43,22 @@ fn display_colored_prompt() -> String {
 ///
 /// Attempts to retrieve the API key in the following order:
 /// 1. OAuth access token from the keyring (if valid/not expired)
-/// 2. API key stored in the keyring under the env var name
-/// 3. Environment variable (e.g., ANTHROPIC_API_KEY)
-pub async fn get_provider_api_key<P: HTTPLLMProviderFactory + ?Sized>(
+/// 2. API key stored for this provider
+/// 3. Environment variable, if allowed for this provider
+pub async fn get_provider_api_key(
     provider_name: &str,
-    factory: &P,
-) -> Option<String> {
-    let store = SecretStore::new_async().await.ok()?;
+    factory: &dyn LLMProviderFactory,
+    cfg: &ProviderConfigBuilder,
+) -> Result<Option<String>, querymt::error::LLMError> {
+    if !cfg.allows_ambient_auth(provider_name, factory) {
+        return lookup_scoped_key(provider_name, cfg, factory).await;
+    }
+    let Ok(store) = SecretStore::new_async().await else {
+        return Ok(None);
+    };
+    let api_key_name = cfg.stored_api_key_name(provider_name, factory);
     let provider_name = provider_name.to_owned();
-    let api_key_name = factory.api_key_name();
-    store
+    Ok(store
         .run(move |store| {
             Ok(store.get_valid_access_token(&provider_name).or_else(|| {
                 let name = api_key_name?;
@@ -60,7 +67,7 @@ pub async fn get_provider_api_key<P: HTTPLLMProviderFactory + ?Sized>(
         })
         .await
         .ok()
-        .flatten()
+        .flatten())
 }
 
 /// parse raw `key=val` into `(String, Value)`

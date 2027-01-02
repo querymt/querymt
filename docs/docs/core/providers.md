@@ -40,6 +40,12 @@ This separation of concerns—the core provider traits, HTTP-specific handling, 
 
 The examples on this page load plugins from `oci://ghcr.io/querymt/<name>:stable`. `stable` is the newest release and the recommendation for release hosts. `latest` is the newest build of `main`, for nightly hosts (native plugins are rebuilt nightly, Wasm plugins on every change). `<version>` (e.g. `:0.6.0`) names one release for good, and `<version>-dev.<sha7>` names one `main` commit. HTTP providers are Wasm plugins; only local-inference providers (llama-cpp, mrs, izwi) are native plugins. See [Available Providers](available-providers.md#tag-channels-and-pinning) for pinning a release.
 
+### OpenAI-compatible endpoints
+
+Set `base_url` on the provider to use an OpenAI-compatible server. If the server requires authentication, set `api_key` in that provider's configuration or save a key for that provider in Settings. Saved keys are scoped to the provider name and endpoint. Use `OPENAI_API_KEY` for the standard OpenAI API.
+
+For OpenAI-compatible endpoints other than the standard OpenAI API, omit `auth_type` to send a key only when one is configured for that provider. Set `auth_type = "api_key"` to require a key, or `auth_type = "none"` to omit authentication even when a key is configured. These settings also apply to model listing. The standard API at `api.openai.com` always requires authentication; use an API key or set `auth_type = "oauth"` for OAuth.
+
 ## Z.AI Provider Notes
 
 QueryMT includes a `zai` HTTP provider (OpenAI-compatible request/response flow).

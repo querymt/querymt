@@ -279,6 +279,11 @@ impl OAuthService {
             Err(SessionError::ProviderError(LLMError::AuthError(_))) => {
                 return ProviderAccountStatus::unauthenticated(provider, None);
             }
+            Err(SessionError::ProviderError(LLMError::ProviderResponseError(failure)))
+                if failure.kind() == querymt::error::ProviderErrorKind::Authentication =>
+            {
+                return ProviderAccountStatus::unauthenticated(provider, None);
+            }
             Err(SessionError::CredentialRefresh {
                 relogin_required: true,
                 ..

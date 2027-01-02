@@ -9,6 +9,7 @@ pub struct ProviderAuth {
     pub has_env_api_key: bool,
     pub env_var_name: Option<String>,
     pub supports_oauth: bool,
+    pub scoped_credentials: bool,
     /// `oauth`, `api_key`, `env_var`; `None` is Auto.
     pub preferred_method: Option<String>,
     /// URL of an MCP server login's declaration (`mcp_url`): with it the
@@ -58,6 +59,7 @@ pub(in super::super) fn parse_auth_status(v: &Value) -> (Vec<ProviderAuth>, Vec<
                 has_env_api_key: flag(p, "has_env_api_key"),
                 env_var_name: text(p, "env_var_name"),
                 supports_oauth: flag(p, "supports_oauth"),
+                scoped_credentials: flag(p, "scoped_credentials"),
                 preferred_method: text(p, "preferred_method"),
                 mcp_url: text(p, "mcp_url").filter(|url| !url.is_empty()),
                 mcp_profiles: p

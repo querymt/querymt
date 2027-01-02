@@ -14,7 +14,7 @@ use crate::{
         LLMProviderFactory,
         host::{PluginRegistry, ProviderResolver},
     },
-    provider_config::{prune_config_by_schema, resolve_binding_provider_config},
+    provider_config::resolve_binding_with_overrides,
     tool_decorator::{CallFunctionTool, ToolEnabledProvider},
 };
 use serde::Serialize;
@@ -383,25 +383,8 @@ impl<State> LLMBuilder<State> {
             .map(|t| t.descriptor())
             .collect();
 
-        let resolved_cfg = resolve_binding_provider_config(&binding)?;
-
-        let mut full_cfg = match resolved_cfg.full_config {
-            Value::Object(map) => map,
-            _ => serde_json::Map::new(),
-        };
-        let builder_cfg = match serde_json::to_value(&self)? {
-            Value::Object(map) => map,
-            _ => serde_json::Map::new(),
-        };
-        for (key, value) in builder_cfg {
-            full_cfg.insert(key, value);
-        }
-
-        let schema: Value = serde_json::from_str(&factory.config_schema())?;
-        let full_cfg = Value::Object(full_cfg);
-        let pruned_cfg = prune_config_by_schema(&full_cfg, &schema);
-        let pruned_cfg_str = serde_json::to_string(&pruned_cfg)?;
-        let base = factory.from_config(&pruned_cfg_str)?;
+        let resolved = resolve_binding_with_overrides(&binding, &serde_json::to_value(&self)?)?;
+        let base = factory.from_config(&resolved.pruned_config_str)?;
 
         let provider: Box<dyn LLMProvider> = if self.tool_registry.is_empty() {
             base

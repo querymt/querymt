@@ -13,7 +13,10 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::ext_recipes::recipe_service_of;
+use querymt::error::{LLMError, ProviderErrorKind};
+use querymt::plugin::host::ProviderBinding;
 use querymt_agent_kernel::agent::agent_config::KernelContext;
+use querymt_agent_kernel::session::error::{SessionError, SessionResult};
 pub use querymt_agent_protocol_types::models::{
     ModelEntry, RecipeDownloadState, RecipeOffer, RecipeOfferVariant, RecipePin, RecipeSummary,
     RecipeVariantRef,
@@ -148,6 +151,16 @@ pub(crate) async fn enumerate_local_models(config: &KernelContext) -> Vec<ModelE
 
 /// [`enumerate_local_models`] with the per-provider listing errors.
 pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCatalog {
+    enumerate_local_catalog_with(config, |binding| async move {
+        config.provider.catalog_listing_config(&binding).await
+    })
+    .await
+}
+
+async fn enumerate_local_catalog_with<F: Future<Output = SessionResult<String>>>(
+    config: &KernelContext,
+    listing_config: impl Fn(ProviderBinding) -> F,
+) -> LocalCatalog {
     let registry = config.provider.plugin_registry();
     registry.load_all_plugins().await;
 
@@ -164,14 +177,14 @@ pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCata
     let futures: Vec<_> = factories
         .into_iter()
         .map(|(provider_name, factory)| {
-            let config = config.clone();
+            let listing_config = &listing_config;
             let host_added = added.contains(&provider_name);
             async move {
                 // A host-added provider (a trusted pinned build) lists recipe entries only.
                 if host_added {
                     return (provider_name, Vec::new(), None);
                 }
-                let (mut models, error) = match fetch_catalog_models(&config, &provider_name).await
+                let (mut models, error) = match fetch_catalog_models(config, &provider_name, listing_config).await
                 {
                     Ok(models) => (models, None),
                     Err(error) => (Vec::new(), Some(error)),
@@ -191,7 +204,7 @@ pub(crate) async fn enumerate_local_catalog(config: &KernelContext) -> LocalCata
                     let cached_count = cached.len();
                     models.extend(cached);
 
-                    let custom = fetch_custom_models(&config, &provider_name).await;
+                    let custom = fetch_custom_models(config, &provider_name).await;
                     let custom_count = custom.len();
                     models.extend(custom);
 
@@ -265,12 +278,12 @@ async fn add_recipes(config: &KernelContext, models: &mut Vec<ModelEntry>) -> Ve
 
 // ── Provider-level helpers ────────────────────────────────────────────────────
 
-/// The catalog of one provider. A provider that cannot be resolved or has no
-/// credentials is skipped (`Ok` with no models); `Err` is a listing that was
-/// attempted and failed, e.g. a rejected token.
-async fn fetch_catalog_models(
+/// List one provider's catalog. Unavailable configurations are skipped;
+/// required scoped credential diagnostics and listing failures are reported.
+async fn fetch_catalog_models<F: Future<Output = SessionResult<String>>>(
     config: &KernelContext,
     provider_name: &str,
+    listing_config: impl FnOnce(ProviderBinding) -> F,
 ) -> Result<Vec<ModelEntry>, String> {
     let resolver = config.provider.provider_resolver();
     let binding = match resolver.resolve(provider_name).await {
@@ -285,8 +298,13 @@ async fn fetch_catalog_models(
         }
     };
     let factory = binding.factory.clone();
-    let pruned_config = match config.provider.catalog_listing_config(&binding).await {
+    let pruned_config = match listing_config(binding).await {
         Ok(pruned_config) => pruned_config,
+        Err(SessionError::ProviderError(LLMError::ProviderResponseError(failure)))
+            if failure.kind() == ProviderErrorKind::Authentication =>
+        {
+            return Err(failure.message().to_owned());
+        }
         Err(err) => {
             log::debug!(
                 "fetch_catalog_models: skipping provider='{}' because config resolution failed: {}",
@@ -453,6 +471,45 @@ fn dedupe_models(models: Vec<ModelEntry>) -> Vec<ModelEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn catalog_reports_required_scoped_credentials_per_provider() {
+        use crate::model_inventory::catalog_fixture::CatalogFixture;
+        use querymt::error::ProviderFailure;
+
+        let (config, factory, _dir) = CatalogFixture::config().await;
+        for name in ["regional", "reporting", "unconfigured"] {
+            config
+                .provider
+                .plugin_registry()
+                .register_static_as(name, factory.clone());
+        }
+        let diagnostics = [
+            ("regional", "No API key found"),
+            ("reporting", "Could not read the credential store"),
+        ];
+        let ctx = config.as_ref();
+        let catalog = enumerate_local_catalog_with(ctx, |binding| async move {
+            let provider = binding.logical_name.as_str();
+            if let Some((_, reason)) = diagnostics.iter().find(|(name, _)| *name == provider) {
+                return Err(LLMError::ProviderResponseError(Box::new(ProviderFailure::new(
+                    ProviderErrorKind::Authentication,
+                    format!("{reason} for provider '{provider}'. Set `api_key` for this provider in its configuration."),
+                ))).into());
+            }
+            ctx.provider.catalog_listing_config(&binding).await
+        }).await;
+
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(catalog.models[0].provider, "fixture");
+        assert_eq!(catalog.provider_errors.len(), diagnostics.len());
+        for (provider, reason) in diagnostics {
+            let error = &catalog.provider_errors[provider];
+            assert!(
+                error.contains(reason) && error.contains(provider) && error.contains("`api_key`")
+            );
+        }
+    }
 
     #[test]
     fn cached_gguf_uses_factory_eligibility_and_binding_identity() {

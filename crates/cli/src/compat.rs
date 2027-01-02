@@ -266,7 +266,10 @@ impl Probe {
                 anyhow!("No valid provider credential found; set the provider API key or sign in again")
             })?.to_owned())
         } else if base.is_none() {
-            get_api_key(&name, args, &registry).await
+            let builder = registry.builder(name.clone());
+            get_api_key(&name, args, &registry, &builder)
+                .await
+                .map_err(|_| anyhow!("Could not resolve provider credentials"))?
         } else {
             None
         };

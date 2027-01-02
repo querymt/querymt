@@ -4,6 +4,35 @@
 use super::*;
 use crate::store::AgentsStore;
 
+fn key_actions(provider: &ProviderAuth, can_set: bool, can_clear: bool) -> (bool, bool) {
+    if !provider.scoped_credentials {
+        let show_set = can_set
+            && provider
+                .env_var_name
+                .as_deref()
+                .is_some_and(|name| !name.trim().is_empty());
+        return (
+            show_set,
+            show_set && can_clear && provider.has_stored_api_key,
+        );
+    }
+    // The agent validates the selected provider's key settings when saving.
+    let show_set = can_set
+        && !provider.needs_no_credentials()
+        && (!provider.supports_oauth
+            || provider.env_var_name.is_some()
+            || provider.has_stored_api_key);
+    (show_set, can_clear && provider.has_stored_api_key)
+}
+
+fn key_entry_hint(provider: &ProviderAuth, can_set: bool) -> Option<&'static str> {
+    (provider.scoped_credentials
+        && key_actions(provider, can_set, false).0
+        && !provider.has_stored_api_key
+        && provider.env_var_name.is_none())
+    .then_some("If this provider accepts a stored key, leave api_key unset and remove auth_type = \"none\" from its configuration before saving here.")
+}
+
 /// What the Providers page shows, copied from the primary agent's runtime
 /// once per frame.
 pub(super) struct ProvView {
@@ -531,12 +560,7 @@ impl QmtApp {
         let (agent, p, sign_in_locked) = (&v.agent, &v.p, v.sign_in_locked);
         let (can_set_key, can_clear_key) = (v.can_set_key, v.can_clear_key);
         let pkey: SharedString = pr.provider.clone().into();
-        let show_set = can_set_key
-            && pr
-                .env_var_name
-                .as_deref()
-                .is_some_and(|v| !v.trim().is_empty());
-        let show_clear = show_set && can_clear_key && pr.has_stored_api_key;
+        let (show_set, show_clear) = key_actions(pr, can_set_key, can_clear_key);
         let oauth_connected = pr.oauth_status.as_deref() == Some("connected");
         let mut actions: Vec<AnyElement> = Vec::new();
         if pr.supports_oauth && !oauth_connected {
@@ -742,6 +766,9 @@ impl QmtApp {
                                         .child(if pr.has_env_api_key { "Available" } else { "Not set" }),
                                 ),
                         )
+                    })
+                    .when_some(key_entry_hint(pr, v.can_set_key), |el, hint| {
+                        el.child(detail_row(false).child(label("Storing an API key", div().child(hint))))
                     })
                     .when(!actions.is_empty(), |el| {
                         el.child(h_flex().flex_wrap().gap(kit::rpx(7.2)).px(kit::rpx(12.)).py(kit::rpx(11.2)).border_t_1().border_color(subtle_border).children(actions))
@@ -955,5 +982,45 @@ impl QmtApp {
                     },
                 )),
             )
+    }
+}
+
+#[cfg(test)]
+mod key_action_tests {
+    use super::{ProviderAuth, key_actions, key_entry_hint};
+
+    #[test]
+    fn settings_keep_legacy_key_actions_without_scoped_credentials() {
+        let mut provider = ProviderAuth {
+            has_stored_api_key: true,
+            ..Default::default()
+        };
+        assert_eq!(key_actions(&provider, true, true), (false, false));
+        assert!(key_entry_hint(&provider, true).is_none());
+        provider.env_var_name = Some("GROQ_API_KEY".into());
+        assert_eq!(key_actions(&provider, true, true), (true, true));
+        assert_eq!(key_actions(&provider, false, true), (false, false));
+        provider.env_var_name = Some("  ".into());
+        assert_eq!(key_actions(&provider, true, true), (false, false));
+    }
+
+    #[test]
+    fn settings_offer_key_entry_for_custom_providers() {
+        let mut provider = ProviderAuth {
+            provider: "custom".into(),
+            scoped_credentials: true,
+            ..Default::default()
+        };
+        assert_eq!(key_actions(&provider, true, true), (true, false));
+        let hint = key_entry_hint(&provider, true).unwrap();
+        assert!(hint.contains("api_key") && hint.contains("auth_type") && hint.contains("none"));
+        assert!(key_entry_hint(&provider, false).is_none());
+        provider.has_stored_api_key = true;
+        assert_eq!(key_actions(&provider, true, true), (true, true));
+        assert!(key_entry_hint(&provider, true).is_none());
+        assert_eq!(key_actions(&provider, false, false), (false, false));
+        provider.has_stored_api_key = false;
+        provider.env_var_name = Some("EXAMPLE_API_KEY".into());
+        assert!(key_entry_hint(&provider, true).is_none());
     }
 }
